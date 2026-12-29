@@ -227,6 +227,7 @@ int wd_outputs(WdOutput *out)
         for (int i=0;i<n;i++) {
             WdRect r=i==1 ? (WdRect){-640,0,640,360} : i==2 ? (WdRect){640,-140,360,640} :
                     (WdRect){i ? 1000+(i-3)*640 : 0,0,640,360};
+            if (n==1) r=(WdRect){0,0,1920,1080};
             out[i]=(WdOutput){.bounds=r,.work=r,.primary=i==0};
             swprintf(out[i].key,WD_DISPLAY,L"Test-%d",i+1);
             swprintf(out[i].label,WD_LEN(out[i].label),L"Test monitor %d",i+1);
