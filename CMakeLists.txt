@@ -28,8 +28,12 @@ if(NOT WIN32)
         target_include_directories(wallpaperdesk SYSTEM PRIVATE
             ${WD_X11_INCLUDE} ${WD_SHAPE_INCLUDE} ${WD_XINERAMA_INCLUDE} ${WD_IMLIB_INCLUDE} ${WD_WAYLAND_INCLUDE}
             ${WD_EGL_INCLUDE} ${WD_MPV_INCLUDE})
-        target_compile_definitions(wallpaperdesk PRIVATE
-            _FILE_OFFSET_BITS=64 _POSIX_C_SOURCE=200809L _XOPEN_SOURCE=700)
+        target_compile_definitions(wallpaperdesk PRIVATE _FILE_OFFSET_BITS=64)
+        # FreeBSD exposes MSG_DONTWAIT and other socket extensions in its
+        # default namespace. Strict POSIX feature macros would hide them.
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_compile_definitions(wallpaperdesk PRIVATE _POSIX_C_SOURCE=200809L _XOPEN_SOURCE=700)
+        endif()
         target_compile_options(wallpaperdesk PRIVATE -Wall -Wextra -Wpedantic)
         include(GNUInstallDirs)
         option(WD_GTK "Build the GTK 3 playlist editor when headers are available" ON)

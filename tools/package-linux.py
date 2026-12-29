@@ -1,4 +1,4 @@
-"""Package a native Linux build without privileges or installation scripts."""
+"""Package a native Linux or FreeBSD build without privileges or installation scripts."""
 from argparse import ArgumentParser
 import gzip
 import io
@@ -20,6 +20,7 @@ targets = {
     "riscv64": ("riscv64", 243, 64),
     "loongarch64": ("loong64", 258, 64),
     "ppc64le": ("ppc64el", 21, 64),
+    "ppc64": (None, 21, 64),
     "s390x": ("s390x", 22, 64),
 }
 
@@ -48,19 +49,21 @@ def package(binary, arch, dest, deb):
     if code[:4] != b"\x7fELF" or code[4] != bits // 32:
         raise ValueError(f"{binary} is not a {bits}-bit ELF")
     endian = ">" if code[5] == 2 else "<"
-    if struct.unpack_from(endian + "H", code, 18)[0] != machine or (endian == ">") != (arch == "s390x"):
+    if struct.unpack_from(endian + "H", code, 18)[0] != machine or (endian == ">") != (arch in ("s390x", "ppc64")):
         raise ValueError(f"Unexpected ELF architecture for {arch}")
     musl = b"/ld-musl-" in code
-    if not musl and b"GLIBC_" not in code:
-        raise ValueError("Expected a dynamically linked glibc or musl build")
+    bsd = b"/libexec/ld-elf.so.1" in code and b"libc.so.7" in code
+    if not bsd and not musl and b"GLIBC_" not in code:
+        raise ValueError("Expected a FreeBSD binary or a glibc or musl build")
     if version.encode() not in code or b"VARNETH INTERACTIVE" not in code or b"KodKalcor" not in code:
         raise ValueError("Build version, developer or publisher missing")
     if b"gtk_builder_new_from_string" not in code:
         raise ValueError("Build with the GTK editor enabled before packaging")
-    if deb and musl:
+    if deb and (musl or bsd or not debian):
         raise ValueError("Debian packages require a glibc build")
     dest.mkdir(parents=True, exist_ok=True)
-    name = f"WallpaperDesk-{version}-linux-{arch}" + ("-musl" if musl else "")
+    system = "freebsd" if bsd else "linux"
+    name = f"WallpaperDesk-{version}-{system}-{arch}" + ("-musl" if musl else "")
     assets = [
         ("share/applications/wallpaperdesk.desktop", (root / "platforms/unix/wallpaperdesk.desktop").read_bytes(), 0o644),
         ("share/icons/hicolor/scalable/apps/wallpaperdesk.svg", (root / "res/mark.svg").read_bytes(), 0o644),
