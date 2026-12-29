@@ -67,8 +67,8 @@ static bool status(WdStatus *s,int id,int fps,int mode)
             (int)s->manual==mode && !s->screen[0].pending) return true;
         Sleep(20);
     }
-    fprintf(stderr,"State %lld pending %lld mode %d error %08lx\n",s->screen[0].asset.id,
-            s->screen[0].pending,s->manual,(DWORD)s->screen[0].error);
+    fprintf(stderr,"State %lld pending %lld mode %d fps %d error %08lx\n",s->screen[0].asset.id,
+            s->screen[0].pending,s->manual,s->prefs.fps,(DWORD)s->screen[0].error);
     return false;
 }
 
@@ -130,6 +130,27 @@ int wmain(void)
     CHECK(invoke(L"Настройки") && invoke(L"24"));
     CHECK(status(&snapshot,0,24,WD_AUTO));
     CHECK(invoke(L"30") && status(&snapshot,0,30,WD_AUTO));
+    CHECK(invoke(L"Звук видеообоев, выключено") && wait_button(L"Звук видеообоев, включено"));
+    for (int i=0;i<100 && !snapshot.prefs.sound;i++) {
+        Sleep(10);
+        CHECK(SUCCEEDED(wd_call((WdCommand){},&snapshot)));
+    }
+    CHECK(snapshot.prefs.sound && snapshot.prefs.fps==30);
+    CHECK(invoke(L"Звук видеообоев, включено") && wait_button(L"Звук видеообоев, выключено"));
+    HWND volume=wait_button(L"Громкость, 25 %");
+    CHECK(volume);
+    RECT bar;
+    CHECK(GetWindowRect(volume,&bar));
+    MapWindowPoints(nullptr,window,(POINT *)&bar,2);
+    LPARAM middle=MAKELPARAM((bar.left+bar.right)/2,(bar.top+bar.bottom)/2);
+    SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,middle);
+    SendMessageW(window,WM_LBUTTONUP,0,middle);
+    CHECK(wait_button(L"Громкость, 50 %"));
+    for (int i=0;i<100 && snapshot.prefs.volume!=50;i++) {
+        Sleep(10);
+        CHECK(SUCCEEDED(wd_call((WdCommand){},&snapshot)));
+    }
+    CHECK(snapshot.prefs.volume==50 && !snapshot.prefs.sound);
     CHECK(invoke(L"Библиотека") && wait_button(L"Тихий океан"));
     HWND search=GetDlgItem(window,UI_SEARCH);
     CHECK(search && SendMessageW(search,WM_SETTEXT,0,(LPARAM)L"леса"));

@@ -9,6 +9,7 @@
 enum { WD_MAX_OUTPUTS = 8, WD_PATH = 32768, WD_DISPLAY = 256,
        WD_TITLE = 520, WD_HOLD_MS = 30000, WD_RETRY_MS = 5000 };
 typedef enum { WD_PHOTO, WD_VIDEO } WdKind;
+typedef enum { WD_SOUND_OFF, WD_SOUND_OPENING, WD_SOUND_PLAYING, WD_SOUND_MISSING, WD_SOUND_ERROR } WdSound;
 typedef enum { WD_GPU_DISPLAY, WD_GPU_POWER, WD_GPU_SPEED } WdGpuMode;
 typedef enum { WD_COVER, WD_CONTAIN, WD_STRETCH, WD_CENTER, WD_FIT_COUNT } WdFit;
 typedef enum { WD_AUTO, WD_PAUSE, WD_UNLOAD } WdManual;
@@ -26,6 +27,8 @@ typedef struct {
     int fps;
     bool pause_covered, pause_battery, autostart;
     WdGpuMode gpu;
+    bool sound;
+    unsigned volume, speaker;
 } WdSettings;
 typedef struct {
     WdKind kind;
@@ -47,3 +50,4 @@ bool wd_fps_valid(int fps);
 int wd_limit(WdSettings prefs);
 bool wd_valid_bitmap(unsigned w, unsigned h);
 bool wd_frame_due(int64_t pts, int fps, int64_t *next);
+void wd_pcm_gain(int16_t *out,const int16_t *in,size_t samples,unsigned volume);

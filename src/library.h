@@ -12,6 +12,7 @@ enum {
     UI_PREVIEW, UI_BACK, UI_RESET, UI_CANCEL, UI_IDENTIFY, UI_COVERED, UI_BATTERY,
     UI_AUTOSTART, UI_REPORT, UI_THEME, UI_EXAMPLES, UI_STOP_IMPORT, UI_ZOOM,
     UI_MINIMIZE, UI_MAXIMIZE, UI_CLOSE, UI_OPEN_FOLDER, UI_CLEAR_SEARCH,
+    UI_SOUND, UI_VOLUME, UI_SPEAKER, UI_VOLUME_LEVEL=170, UI_SPEAKER_ID=185,
     UI_PRESET=200, UI_FPS=220, UI_TARGET=240, UI_FIT=260, UI_ORDER=280, UI_AVAILABLE=300, UI_GPU=320,
     UI_PLAYLISTS=350, UI_LIST_CHOOSE, UI_LIST_NEW, UI_LIST_RENAME, UI_LIST_DELETE, UI_LIST_PLAY,
     UI_LIST_STOP, UI_LIST_PREV, UI_LIST_ADD, UI_LIST_EDIT, UI_LIST_REMOVE, UI_LIST_UP, UI_LIST_DOWN,
@@ -91,7 +92,7 @@ typedef struct {
     int scroll, maximum, columns, row_height, hot, down, focus, pending_focus;
     int settings_scroll, settings_max;
     int64_t selected, after_load;
-    unsigned serial, use, request;
+    unsigned serial, use, request, writing_prefs;
     Action actions[UI_ACTIONS];
     int action_count;
     WdFit fit;
@@ -104,7 +105,8 @@ typedef struct {
     bool popup, testing;
     int last_index, saved_focus;
     DWORD handled;
-    int drag_offset;
+    int drag_offset, volume;
+    bool adjusting;
 } Library;
 
 bool wd_worker_start(Worker *w, HWND owner);
@@ -138,6 +140,7 @@ void ui_catalog(Library *ui,int64_t selected);
 void ui_show_active(Library *ui);
 void ui_reset(Library *ui);
 void ui_menu(Library *ui,int id);
+void ui_set_volume(Library *ui,int volume);
 void ui_command(Library *ui,WdOperation op);
 void ui_key(Library *ui,WPARAM key);
 void ui_lists_load(Library *ui,int64_t id);

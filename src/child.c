@@ -87,6 +87,12 @@ fail:
     return s->kind==WD_VIDEO ? WD_E_DECODER : WD_E_CRASH;
 }
 
+void wd_child_volume(WdChild *c,unsigned volume)
+{
+    if (!c->shared || volume>100) return;
+    if (InterlockedExchange(&c->shared->volume,(LONG)volume)!=(LONG)volume) SetEvent(c->control);
+}
+
 void wd_child_control(WdChild *c,WdControl cmd,int fps)
 {
     if (!c->shared) return;

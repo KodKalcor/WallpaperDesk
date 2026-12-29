@@ -327,6 +327,11 @@ cleanup:
     return hr;
 }
 
+int64_t wd_video_epoch(const WdVideo *v)
+{
+    return v->epoch;
+}
+
 HANDLE wd_video_event(WdVideo *v)
 {
     return v->callback->event;

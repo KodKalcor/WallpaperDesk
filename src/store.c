@@ -332,13 +332,16 @@ WdAssignment wd_store_assignment(WdStore *db,const WCHAR *key)
 
 HRESULT wd_store_settings(WdStore *db,WdSettings s)
 {
-    sqlite3_stmt *q=prepare(db,"UPDATE settings SET preset=?,fps=?,covered=?,battery=?,gpu=? WHERE id=1");
+    sqlite3_stmt *q=prepare(db,"UPDATE settings SET preset=?,fps=?,covered=?,battery=?,gpu=?,sound=?,volume=?,speaker=? WHERE id=1");
     if (!q) return WD_E_STORE;
     sqlite3_bind_int(q,1,s.preset);
     sqlite3_bind_int(q,2,s.fps);
     sqlite3_bind_int(q,3,s.pause_covered);
     sqlite3_bind_int(q,4,s.pause_battery);
     sqlite3_bind_int(q,5,s.gpu);
+    sqlite3_bind_int(q,6,s.sound);
+    sqlite3_bind_int64(q,7,s.volume);
+    sqlite3_bind_int64(q,8,s.speaker);
     int rc=step(q);
     sqlite3_finalize(q);
     return rc==SQLITE_DONE ? S_OK : WD_E_STORE;
@@ -347,13 +350,16 @@ HRESULT wd_store_settings(WdStore *db,WdSettings s)
 WdSettings wd_store_prefs(WdStore *db)
 {
     WdSettings s=wd_defaults();
-    sqlite3_stmt *q=prepare(db,"SELECT preset,fps,covered,battery,gpu FROM settings WHERE id=1");
+    sqlite3_stmt *q=prepare(db,"SELECT preset,fps,covered,battery,gpu,sound,volume,speaker FROM settings WHERE id=1");
     if (step(q)==SQLITE_ROW) {
         s.preset=(WdPreset)sqlite3_column_int(q,0);
         s.fps=sqlite3_column_int(q,1);
         s.pause_covered=sqlite3_column_int(q,2)!=0;
         s.pause_battery=sqlite3_column_int(q,3)!=0;
         s.gpu=(WdGpuMode)sqlite3_column_int(q,4);
+        s.sound=sqlite3_column_int(q,5)!=0;
+        s.volume=(unsigned)sqlite3_column_int(q,6);
+        s.speaker=(unsigned)sqlite3_column_int(q,7);
     }
     sqlite3_finalize(q);
     s.autostart=wd_autostart_enabled();

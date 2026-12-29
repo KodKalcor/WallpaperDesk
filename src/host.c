@@ -2,6 +2,7 @@
 #include "desktop.h"
 #ifdef WD_VIDEO_HOST
 #include "video.h"
+#include "audio.h"
 #endif
 #include <shellapi.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@ typedef struct {
     bool closed, shown;
 #ifdef WD_VIDEO_HOST
     WdVideo *video;
+    WdAudio *audio;
     HANDLE timer;
     int64_t origin, paused_at, pts, deadline;
     int fps;
@@ -211,6 +213,9 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             } else if (result==WAIT_OBJECT_0+1) hr=advance(p);
             if (FAILED(hr)) return hr;
         }
+        if ((current!=command || result==WAIT_OBJECT_0 || ch->volume) &&
+            (p->audio || ch->sound!=WD_SOUND_ERROR))
+            wd_audio_update(&p->audio,file,ch,p->status,p->origin+wd_video_epoch(p->video),command==WD_SHOW);
 #endif
         if (current!=command) {
             current=command;
@@ -230,6 +235,9 @@ static HRESULT play(Host *p,int64_t started)
     if (FAILED(hr)) return hr;
     if (ch->mode==WD_MODE_PROBE) hr=load_probe(p,file);
     else hr=run(p,file,started);
+#ifdef WD_VIDEO_HOST
+    wd_audio_close(p->audio);
+#endif
     CloseHandle(file);
     return hr;
 }

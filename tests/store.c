@@ -39,8 +39,14 @@ int wmain(void)
     WdSettings options=wd_defaults();
     CHECK(wd_store_prefs(db).gpu==WD_GPU_DISPLAY);
     options.gpu=WD_GPU_SPEED;
+    options.sound=true;
+    options.volume=73;
+    options.speaker=2;
     options.fps=24;
     CHECK(wd_store_settings(db,options)==S_OK);
+    options.volume=101;
+    CHECK(FAILED(wd_store_settings(other,options)));
+    options.volume=0;
     options.gpu=(WdGpuMode)3;
     CHECK(FAILED(wd_store_settings(other,options)));
     options.gpu=WD_GPU_POWER;
@@ -50,6 +56,7 @@ int wmain(void)
     wd_store_close(db);
     db=wd_store_open();
     CHECK(db && wd_store_prefs(db).fps==24 && wd_store_prefs(db).gpu==WD_GPU_SPEED);
+    CHECK(wd_store_prefs(db).volume==73 && wd_store_prefs(db).sound && wd_store_prefs(db).speaker==2);
     CHECK(wd_store_assignment(db,L"display-a").matte==0x765432);
     WdCatalog list;
     CHECK(wd_store_catalog(db,&list)==S_OK && list.count==1 && list.items[0].favorite);

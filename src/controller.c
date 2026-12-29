@@ -8,7 +8,7 @@
 
 enum { TRAY_MESSAGE=WM_APP+1, REFRESH=WM_APP+2, ID_TRAY=1, TIMER_WINDOWS=2,
        TIMER_CLOSE=3, TIMER_DISPLAY=4, TIMER_EXPLORER=5, SHELL_ICON=101,
-       MENU_OPEN=1, MENU_NEXT, MENU_HOLD, MENU_AUTO, MENU_UNLOAD, MENU_EXIT };
+       MENU_OPEN=1, MENU_NEXT, MENU_HOLD, MENU_AUTO, MENU_UNLOAD, MENU_EXIT, MENU_SOUND };
 
 typedef struct {
     WdPlaylist list;
@@ -219,6 +219,11 @@ static bool failed(WdChild *c,HRESULT *hr)
     return true;
 }
 
+static unsigned volume_for(int i)
+{
+    return app.prefs.sound && app.prefs.speaker==(unsigned)i ? app.prefs.volume : 0;
+}
+
 static void reconcile(int i,uint64_t now)
 {
     Slot *s=&app.slots[i];
@@ -233,6 +238,7 @@ static void reconcile(int i,uint64_t now)
             if (s->pending) wd_child_close(&s->player,false);
             else failure(s,hr,false);
         } else {
+            if (s->kind==WD_VIDEO) wd_child_volume(&s->player,old.action==WD_RUN ? volume_for(i) : 0);
             wd_child_control(&s->player,old.action==WD_RUN ? WD_SHOW : WD_FREEZE,fps);
             if (now-s->player.started>60000) s->failures=0;
         }
@@ -278,6 +284,7 @@ static void reconcile(int i,uint64_t now)
     }
     wd_child_close(&s->player,false);
     s->player=s->stage;
+    if (s->kind==WD_VIDEO) wd_child_volume(&s->player,volume_for(i));
     s->stage=(WdChild){};
     if (s->active && s->active->preserve) s->active->preserve=false;
     else if (s->active && !s->active->timer.left && !s->active->timer.running) {
@@ -485,6 +492,9 @@ static void status(WdStatus *r,HRESULT result)
             a->pid=GetProcessId(c->process);
             a->vendor=c->shared->vendor;
             a->device=c->shared->device;
+            a->sound=(WdSound)c->shared->sound;
+            a->sound_error=(HRESULT)c->shared->sound_error;
+            a->audio_frames=(uint64_t)InterlockedCompareExchange64(&c->shared->audio_frames,0,0);
             a->frames=InterlockedCompareExchange64(&c->shared->frames,0,0);
             a->requests=InterlockedCompareExchange64(&c->shared->requests,0,0);
             a->first_us=InterlockedCompareExchange64(&c->shared->first_us,0,0);
@@ -531,6 +541,9 @@ static HRESULT execute(const WdCommand *c)
         HRESULT hr=wd_store_settings(app.db,c->prefs);
         if (SUCCEEDED(hr)) {
             bool migrate=c->prefs.gpu!=app.prefs.gpu;
+            if (app.prefs.sound && (!c->prefs.sound || app.prefs.speaker!=c->prefs.speaker) &&
+                app.prefs.speaker<(unsigned)app.count)
+                wd_child_volume(&app.slots[app.prefs.speaker].player,0);
             app.prefs=c->prefs;
             if (migrate) for (int j=0;j<app.count;j++) {
                 Slot *slot=&app.slots[j];
@@ -616,6 +629,7 @@ static void context_menu(void)
     if (!menu) return;
     AppendMenuW(menu,MF_STRING,MENU_OPEN,L"Открыть библиотеку");
     AppendMenuW(menu,MF_STRING,MENU_NEXT,L"Следующие обои");
+    AppendMenuW(menu,MF_STRING,MENU_SOUND,app.prefs.sound ? L"Выключить звук" : L"Включить звук");
     SetMenuDefaultItem(menu,MENU_OPEN,FALSE);
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
     for (int i=0;i<app.count;i++) {
@@ -641,6 +655,11 @@ static void context_menu(void)
     if (id==MENU_OPEN) library();
     if (id==MENU_EXIT) app.ending=true;
     if (id==MENU_NEXT) handle(&(WdCommand){.op=WD_NEXT},nullptr);
+    if (id==MENU_SOUND) {
+        WdSettings prefs=app.prefs;
+        prefs.sound=!prefs.sound;
+        handle(&(WdCommand){.op=WD_PREFS,.prefs=prefs},nullptr);
+    }
     if (id==MENU_AUTO || id==MENU_HOLD || id==MENU_UNLOAD)
         handle(&(WdCommand){.op=WD_GLOBAL,.manual=id==MENU_HOLD ? WD_PAUSE :
                                 id==MENU_UNLOAD ? WD_UNLOAD : WD_AUTO},nullptr);

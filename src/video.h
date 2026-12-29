@@ -7,6 +7,7 @@ HRESULT wd_video_open(WdVideo **out, HANDLE file, WdSource *source);
 HRESULT wd_video_open_on(WdVideo **out,HANDLE file,WdSource *source,
                          WdGpuMode mode,HMONITOR monitor,WdGpuInfo *info);
 HRESULT wd_video_target(WdVideo *v, HWND window, int width, int height, WdFit fit, COLORREF bg);
+int64_t wd_video_epoch(const WdVideo *v);
 HANDLE wd_video_event(WdVideo *v);
 HRESULT wd_video_request(WdVideo *v);
 HRESULT wd_video_take(WdVideo *v, int64_t *pts);

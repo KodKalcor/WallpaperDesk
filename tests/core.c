@@ -59,6 +59,14 @@ int wmain(void)
             count+=wd_frame_due((int64_t)i*10000000/60,caps[j],&next);
         CHECK(count == caps[j]*10);
     }
-    puts("geometry, policy, timing OK");
+    int16_t input[]={INT16_MIN,-12000,0,12000,INT16_MAX},output[5]={};
+    wd_pcm_gain(output,input,5,25);
+    CHECK(output[0]==-8192 && output[1]==-3000 && !output[2] && output[3]==3000 && output[4]==8191);
+    wd_pcm_gain(output,input,5,100);
+    for (int i=0;i<5;i++) CHECK(output[i]==input[i]);
+    wd_pcm_gain(output,input,5,0);
+    for (int i=0;i<5;i++) CHECK(!output[i]);
+    CHECK(!wd_defaults().sound && wd_defaults().volume==25 && wd_defaults().speaker==0);
+    puts("geometry, policy, timing and PCM volume OK");
     return 0;
 }

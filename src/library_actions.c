@@ -397,6 +397,20 @@ void ui_menu(Library *ui,int id)
     if (!menu) return;
     WdItem *v=wd_selected(ui);
     switch (id) {
+    case UI_VOLUME:
+        for (int i=0;i<=10;i++) {
+            WCHAR text[18];
+            swprintf(text,WD_LEN(text),L"%d %%",i*10);
+            selected_option(menu,UI_VOLUME_LEVEL+i,text,ui->status.prefs.volume==(unsigned)i*10);
+        }
+        break;
+    case UI_SPEAKER:
+        for (int i=0;i<ui->status.count;i++) {
+            WCHAR text[160];
+            swprintf(text,WD_LEN(text),L"Экран %d   ·   %ls",i+1,ui->status.screen[i].label);
+            selected_option(menu,UI_SPEAKER_ID+i,text,ui->status.prefs.speaker==(unsigned)i);
+        }
+        break;
     case UI_SCREEN:
         for (int i=0;i<ui->status.count;i++) {
             WCHAR text[128];
@@ -435,6 +449,7 @@ void ui_menu(Library *ui,int id)
         AppendMenuW(menu,MF_STRING,UI_DELETE,L"Удалить из библиотеки\tDel");
         break;
     default:
+        AppendMenuW(menu,MF_STRING,UI_SOUND,ui->status.prefs.sound ? L"Выключить звук" : L"Включить звук");
         AppendMenuW(menu,MF_STRING,UI_RESUME,L"Вернуть авторежим");
         AppendMenuW(menu,MF_STRING,MENU_UNLOAD,L"Выгрузить из памяти");
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
@@ -465,17 +480,32 @@ void ui_command(Library *ui,WdOperation op)
     ui_request(ui,JOB_COMMAND,c);
 }
 
+void ui_set_volume(Library *ui,int volume)
+{
+    WdSettings options=ui->status.prefs;
+    if (volume<0 || volume>100 || options.volume==(unsigned)volume) return;
+    options.volume=(unsigned)volume;
+    ui_request(ui,JOB_COMMAND,(WdCommand){.op=WD_PREFS,.prefs=options});
+    ui_redraw(ui);
+}
+
 static void set_prefs(Library *ui,int id)
 {
     WdSettings options=ui->status.prefs;
+    if (id==UI_SOUND) options.sound=!options.sound;
+    if (id>=UI_SPEAKER_ID && id<UI_SPEAKER_ID+ui->status.count)
+        options.speaker=(unsigned)(id-UI_SPEAKER_ID);
     if (id==UI_COVERED) options.pause_covered=!options.pause_covered;
     if (id==UI_BATTERY) options.pause_battery=!options.pause_battery;
     if (id==UI_AUTOSTART) options.autostart=!options.autostart;
     if (id>=UI_PRESET && id<UI_PRESET+4) {
-        bool automatic=options.autostart;
         WdPreset preset=(WdPreset)(id-UI_PRESET);
-        if (preset!=WD_CUSTOM) options=wd_defaults();
-        options.autostart=automatic;
+        if (preset!=WD_CUSTOM) {
+            WdSettings defaults=wd_defaults();
+            options.fps=defaults.fps;
+            options.pause_covered=defaults.pause_covered;
+            options.pause_battery=defaults.pause_battery;
+        }
         options.preset=preset;
     }
     if (id>=UI_GPU && id<UI_GPU+3) options.gpu=(WdGpuMode)(id-UI_GPU);
@@ -566,6 +596,8 @@ void ui_activate(Library *ui,int id)
     } else if (id>=UI_FIT && id<UI_FIT+WD_FIT_COUNT) ui->fit=(WdFit)(id-UI_FIT);
     else if (id>=UI_ORDER && id<UI_ORDER+3) { ui->order=id-UI_ORDER; filter=true; }
     else if (id>=UI_AVAILABLE && id<UI_AVAILABLE+3) { ui->access=id-UI_AVAILABLE; filter=true; }
+    else if (id>=UI_VOLUME_LEVEL && id<=UI_VOLUME_LEVEL+10) ui_set_volume(ui,(id-UI_VOLUME_LEVEL)*10);
+    else if (id>=UI_SPEAKER_ID && id<UI_SPEAKER_ID+ui->status.count) set_prefs(ui,id);
     else if ((id>=UI_PRESET && id<UI_PRESET+4) || (id>=UI_FPS && id<UI_FPS+4) ||
              (id>=UI_GPU && id<UI_GPU+3)) set_prefs(ui,id);
     else switch (id) {
@@ -594,6 +626,8 @@ void ui_activate(Library *ui,int id)
     case UI_PHOTOS:
     case UI_VIDEOS: ui->kind=id-UI_ALL; filter=true; break;
     case UI_FAV_ONLY: ui->favorites=!ui->favorites; filter=true; break;
+    case UI_VOLUME:
+    case UI_SPEAKER:
     case UI_MODE:
     case UI_SCREEN:
     case UI_SORT:
@@ -624,6 +658,7 @@ void ui_activate(Library *ui,int id)
         break;
     }
     case UI_THEME: ui_theme(ui,true); break;
+    case UI_SOUND:
     case UI_COVERED:
     case UI_BATTERY:
     case UI_AUTOSTART: set_prefs(ui,id); break;

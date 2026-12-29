@@ -460,7 +460,7 @@ static void settings_view(Library *ui,int bottom)
     int width=ui->width>950 ? 880 : ui->width-48;
     int x=(ui->width-width)/2;
     int area=bottom-60;
-    int height=small ? 795 : 681;
+    int height=small ? 1027 : 913;
     int max=height-area;
     if (max<0) max=0;
     ui->settings_max=max;
@@ -530,6 +530,45 @@ static void settings_view(Library *ui,int bottom)
         action(ui,UI_GPU+i,r,devices[i]);
     }
     y+=252;
+    wd_text(c,BOX(x,y,120,26),L"Звук",16,WD_BOLD,WD_LEFT,p.ink);
+    const WCHAR *audio=L"Выключен";
+    if (options.sound && options.speaker<(unsigned)ui->status.count) {
+        WdScreen *speaker=&ui->status.screen[options.speaker];
+        audio=!options.volume ? L"Громкость на нуле" :
+            speaker->sound==WD_SOUND_PLAYING ? L"Воспроизводится" :
+            speaker->sound==WD_SOUND_MISSING ? L"В видео нет звуковой дорожки" :
+            speaker->sound==WD_SOUND_ERROR ? L"Не удалось воспроизвести звук" :
+            speaker->sound==WD_SOUND_OPENING ? L"Подключение…" : L"Ожидание видео";
+    } else if (options.sound) audio=L"Экран отключён";
+    wd_text(c,BOX(x+120,y,width-120,26),audio,13,WD_NORMAL,WD_RIGHT,p.muted);
+    y+=37;
+    wd_fill(c,BOX(x,y,width,178),12,p.panel);
+    wd_border(c,BOX(x,y,width,178),12,p.line,1);
+    toggle(ui,BOX(x+1,y+1,width-2,57),UI_SOUND,L"Звук видеообоев",options.sound,
+           options.sound ? 0xe767 : 0xe74f);
+    wd_fill(c,BOX(x+17,y+58,width-34,1),0,p.line);
+    wd_glyph(c,BOX(x+16,y+59,26,59),0xe995,17,p.muted);
+    wd_text(c,BOX(x+54,y+59,120,59),L"Громкость",15,WD_NORMAL,WD_LEFT,p.ink);
+    int level=ui->adjusting ? ui->volume : (int)options.volume;
+    int bar=width>610 ? 320 : 190;
+    int start=x+width-85-bar;
+    int fill=MulDiv(bar,level,100);
+    wd_fill(c,BOX(start,y+86,bar,5),3,p.line);
+    if (fill) wd_fill(c,BOX(start,y+86,fill,5),3,p.blue);
+    wd_fill(c,BOX(start+fill-9,y+79,18,18),9,p.blue);
+    wd_fill(c,BOX(start+fill-5,y+83,10,10),5,p.on_blue);
+    WCHAR value[72];
+    swprintf(value,WD_LEN(value),L"%d %%",level);
+    wd_text(c,BOX(x+width-71,y+59,51,59),value,14,WD_BOLD,WD_RIGHT,p.ink);
+    swprintf(value,WD_LEN(value),L"Громкость, %d %%",level);
+    action(ui,UI_VOLUME,BOX(start-10,y+69,bar+20,38),value);
+    wd_fill(c,BOX(x+17,y+118,width-34,1),0,p.line);
+    wd_glyph(c,BOX(x+16,y+119,26,58),MONITOR,17,p.muted);
+    wd_text(c,BOX(x+54,y+119,width-257,58),small ? L"Источник звука" : L"Воспроизводить звук с экрана",
+            15,WD_NORMAL,WD_LEFT,p.ink);
+    swprintf(value,WD_LEN(value),L"Экран %u",options.speaker+1);
+    dropdown(ui,UI_SPEAKER,BOX(x+width-199,y+130,178,36),0,value);
+    y+=195;
     wd_text(c,BOX(x,y,width,26),L"Приложение",16,WD_BOLD,WD_LEFT,p.ink);
     y+=37;
     wd_fill(c,BOX(x,y,width,113),12,p.panel);

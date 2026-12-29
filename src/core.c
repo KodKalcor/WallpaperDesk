@@ -51,7 +51,7 @@ bool wd_covers(WdRect w, WdRect a)
 
 WdSettings wd_defaults(void)
 {
-    return (WdSettings){.preset=WD_BALANCE,.fps=30,.pause_covered=true,.pause_battery=true};
+    return (WdSettings){.preset=WD_BALANCE,.fps=30,.pause_covered=true,.pause_battery=true,.volume=25};
 }
 
 bool wd_fps_valid(int fps)
@@ -102,4 +102,11 @@ bool wd_frame_due(int64_t pts, int fps, int64_t *next)
     if (pts - *next >= period) *next = pts;
     *next += period;
     return true;
+}
+
+// Scale only our own signed 16-bit PCM. The system mixer and other apps are untouched.
+void wd_pcm_gain(int16_t *out,const int16_t *in,size_t samples,unsigned volume)
+{
+    int gain=volume<=100 ? (int)volume : 0;
+    for (size_t i=0;i<samples;i++) out[i]=(int16_t)((int)in[i]*gain/100);
 }

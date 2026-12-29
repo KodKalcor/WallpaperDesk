@@ -47,7 +47,7 @@ endif()
 add_library(wd_gpu STATIC src/gpu.c)
 target_link_libraries(wd_gpu PUBLIC wd_core d3d11 dxgi dxguid)
 
-add_library(wd_video STATIC src/video.c src/stream.c)
+add_library(wd_video STATIC src/video.c src/stream.c src/audio.c)
 target_link_libraries(wd_video PUBLIC wd_image wd_gpu mfplat mfreadwrite mfuuid)
 if(BUILD_TESTING)
     add_executable(wd_video_test tests/video.c)

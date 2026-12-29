@@ -33,6 +33,9 @@ typedef struct {
     unsigned position, steps;
     uint64_t remaining;
     bool ended;
+    WdSound sound;
+    HRESULT sound_error;
+    uint64_t audio_frames;
     int64_t frames, requests, first_us;
     bool covered, primary, available;
 } WdScreen;

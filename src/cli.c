@@ -23,7 +23,8 @@ static int usage(int error)
           "  wdctl gpu [WIDTH HEIGHT] | config gpu display|power|speed\n"
           "  wdctl config fps 15|24|30|60\n"
           "  wdctl config preset balanced|eco|game|custom\n"
-          "  wdctl config covered|battery|autostart on|off\n"
+          "  wdctl config covered|battery|autostart|sound on|off\n"
+          "  wdctl config volume 0..100 | config speaker SCREEN | mute on|off\n"
           "Screen numbers begin at 1. Add and list also work while the app is closed.\n",f);
     return error;
 }
@@ -51,15 +52,18 @@ static void status(const WdStatus *s)
 {
     const char *reasons[]={"running","system","offline","session","unloaded","game",
                            "manual","power","covered","error","starting"};
+    const char *audio[]={"off","opening","playing","no_track","error"};
     const char *modes[]={"auto","pause","unload"};
     const char *presets[]={"balanced","eco","game","custom"};
     printf("{\"version\":\"%s\",\"pid\":%lu,\"mode\":\"%s\",\"safe\":%d,\"locked\":%d,"
            "\"battery\":%d,\"preset\":\"%s\",\"fps\":%d,\"limit\":%d,\"pause_covered\":%d,"
-           "\"pause_battery\":%d,\"autostart\":%d,\"gpu\":\"%s\",\"detected\":%d,\"screens\":[",
+           "\"pause_battery\":%d,\"autostart\":%d,\"gpu\":\"%s\",\"detected\":%d,"
+           "\"sound\":%d,\"volume\":%u,\"speaker\":%u,\"screens\":[",
         WD_VERSION,s->pid,modes[s->manual],s->safe,s->locked,s->battery,
         (unsigned)s->prefs.preset<WD_LEN(presets) ? presets[s->prefs.preset] : "unknown",
         s->prefs.fps,wd_limit(s->prefs),s->prefs.pause_covered,s->prefs.pause_battery,
-        s->prefs.autostart,(unsigned)s->prefs.gpu<WD_LEN(policies) ? policies[s->prefs.gpu] : "unknown",s->total);
+        s->prefs.autostart,(unsigned)s->prefs.gpu<WD_LEN(policies) ? policies[s->prefs.gpu] : "unknown",s->total,
+        s->prefs.sound,s->prefs.volume,s->prefs.speaker+1);
     for (int i=0;i<s->count;i++) {
         const WdScreen *a=&s->screen[i];
         if (i) putchar(',');
@@ -67,10 +71,13 @@ static void status(const WdStatus *s)
             "\"asset\":%lld,\"pending\":%lld,\"reason\":\"%s\",\"error\":\"0x%08lX\","
             "\"covered\":%d,\"pid\":%lu,\"frames\":%lld,\"requests\":%lld,\"first_us\":%lld,"
             "\"vendor\":%u,\"device\":%u,\"playlist\":%lld,\"queued_list\":%lld,"
-            "\"position\":%u,\"steps\":%u,\"remaining_ms\":%llu,\"ended\":%d}",
+            "\"position\":%u,\"steps\":%u,\"remaining_ms\":%llu,\"ended\":%d,"
+            "\"audio\":\"%s\",\"audio_frames\":%llu,\"audio_error\":\"0x%08lX\"}",
             i+1,a->primary,a->bounds.w,a->bounds.h,a->available,a->asset.id,a->pending,
             reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us,a->vendor,a->device,
-            a->playlist,a->queued_list,a->position,a->steps,a->remaining,a->ended);
+            a->playlist,a->queued_list,a->position,a->steps,a->remaining,a->ended,
+            (unsigned)a->sound<WD_LEN(audio) ? audio[a->sound] : "error",
+            (unsigned long long)a->audio_frames,(DWORD)a->sound_error);
     }
     puts("]}");
 }
@@ -347,12 +354,28 @@ static int run(int argc,WCHAR **args)
         else if (!wcscmp(op,L"unload")) { c.op=WD_GLOBAL; c.manual=WD_UNLOAD; }
         else if (!wcscmp(op,L"auto")) { c.op=WD_GLOBAL; c.manual=WD_AUTO; }
         else return usage(2);
+    } else if (argc==3 && !wcscmp(op,L"mute")) {
+        bool mute;
+        if (!parse_bool(args[2],&mute)) return usage(2);
+        HRESULT hr=wd_call((WdCommand){},&s);
+        if (FAILED(hr)) return error_code(hr);
+        c.op=WD_PREFS;
+        c.prefs=s.prefs;
+        c.prefs.sound=!mute;
     } else if (argc==4 && !wcscmp(op,L"config")) {
         HRESULT hr=wd_call((WdCommand){},&s);
         if (FAILED(hr)) return error_code(hr);
         c.op=WD_PREFS;
         c.prefs=s.prefs;
-        if (!wcscmp(args[2],L"fps")) {
+        if (!wcscmp(args[2],L"volume")) {
+            int64_t n=!wcscmp(args[3],L"0") ? 0 : number(args[3]);
+            if (n<0 || n>100) return usage(2);
+            c.prefs.volume=(unsigned)n;
+        } else if (!wcscmp(args[2],L"speaker")) {
+            int64_t n=number(args[3]);
+            if (n<1 || n>s.count) return usage(2);
+            c.prefs.speaker=(unsigned)n-1;
+        } else if (!wcscmp(args[2],L"fps")) {
             int64_t n=number(args[3]);
             if (n>60 || !wd_fps_valid((int)n)) return usage(2);
             c.prefs.fps=(int)n;
@@ -370,6 +393,7 @@ static int run(int argc,WCHAR **args)
             bool value;
             if (!parse_bool(args[3],&value)) return usage(2);
             if (!wcscmp(args[2],L"covered")) c.prefs.pause_covered=value;
+            else if (!wcscmp(args[2],L"sound")) c.prefs.sound=value;
             else if (!wcscmp(args[2],L"battery")) c.prefs.pause_battery=value;
             else if (!wcscmp(args[2],L"autostart")) c.prefs.autostart=value;
             else return usage(2);

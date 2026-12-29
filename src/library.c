@@ -44,6 +44,10 @@ void ui_request(Library *ui,JobType type,WdCommand command)
     Task *t=calloc(1,sizeof(*t));
     if (!t) return;
     if (type==JOB_STATUS) ui->status_pending=true;
+    if (type==JOB_COMMAND && command.op==WD_PREFS) {
+        ui->writing_prefs++;
+        ui->status.prefs=command.prefs;
+    }
     *t=(Task){.type=type,.command=command};
     wd_submit(&ui->worker,t);
 }
@@ -108,7 +112,11 @@ static void update_status(Library *ui,Task *job)
     WdScreen *old=wd_screen(ui);
     int64_t previous=old ? old->asset.id : 0;
     HRESULT error=old ? old->error : S_OK;
+    // A reply from a read issued before the last click may still be queued.
+    // Keep every edit visible until the final preferences write completes.
+    WdSettings newest=ui->status.prefs;
     ui->status=job->status;
+    if (ui->writing_prefs) ui->status.prefs=newest;
     if (ui->index>=ui->status.count) ui->index=0;
     WdScreen *s=wd_screen(ui);
     if (s && FAILED(s->error) && s->error!=error) ui_toast(ui,wd_error(s->error),true);
@@ -123,6 +131,7 @@ static void update_status(Library *ui,Task *job)
 static void received(Library *ui,Task *job)
 {
     if (job->type==JOB_STATUS) ui->status_pending=false;
+    if (job->type==JOB_COMMAND && job->command.op==WD_PREFS && ui->writing_prefs) ui->writing_prefs--;
     if (job->type>=JOB_LIST_OPEN) ui_lists_received(ui,job);
     else if (job->type==JOB_THUMB) {
         for (size_t i=0;i<WD_LEN(ui->cache);i++) {
@@ -135,6 +144,7 @@ static void received(Library *ui,Task *job)
             break;
         }
     } else if (FAILED(job->result)) {
+        if (job->type==JOB_COMMAND) ui_request(ui,JOB_STATUS,(WdCommand){});
         ui_toast(ui,wd_error(job->result),true);
         if (job->type==JOB_FAVORITE) ui_catalog(ui,ui->selected);
         if (job->type==JOB_CATALOG) ui->ready=true;
@@ -391,6 +401,11 @@ void ui_key(Library *ui,WPARAM key)
         return;
     }
     if (ui->settings) {
+        if (ui->focus==UI_VOLUME && (key==VK_LEFT || key==VK_RIGHT || key==VK_HOME || key==VK_END)) {
+            int value=(int)ui->status.prefs.volume;
+            ui_set_volume(ui,key==VK_HOME ? 0 : key==VK_END ? 100 : value+(key==VK_LEFT ? -1 : 1));
+            return;
+        }
         if (key==VK_DOWN || key==VK_NEXT) scroll(ui,100);
         if (key==VK_UP || key==VK_PRIOR) scroll(ui,-100);
         return;
@@ -435,8 +450,18 @@ static LRESULT frame_hit(Library *ui,LPARAM lp)
     return HTCLIENT;
 }
 
+static void drag_volume(Library *ui,int x)
+{
+    const Action *a=wd_action(ui,UI_VOLUME);
+    if (!a || a->bounds.w<=20) return;
+    int value=MulDiv(x-a->bounds.x-10,100,a->bounds.w-20);
+    ui->volume=value<0 ? 0 : value>100 ? 100 : value;
+    ui_redraw(ui);
+}
+
 static void move_pointer(Library *ui,int x,int y)
 {
+    if (ui->adjusting) { drag_volume(ui,x); return; }
     if (ui->dragging) {
         int start=ui->settings ? 65 : ui->grid.y;
         int range=(ui->settings ? ui->height-137 : ui->grid.h-10)-ui->thumb.h;
@@ -548,6 +573,10 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp)
         int x=unit(ui,GET_X_LPARAM(lp)),y=unit(ui,GET_Y_LPARAM(lp));
         ui->focus=0;
         ui->down=hit(ui,x,y);
+        if (ui->down==UI_VOLUME) {
+            ui->adjusting=true;
+            drag_volume(ui,x);
+        }
         if (inside(ui->thumb,x,y)) {
             ui->dragging=true;
             ui->drag_offset=y-ui->thumb.y;
@@ -558,10 +587,19 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp)
         return 0;
     }
     case WM_CAPTURECHANGED:
+        ui->adjusting=false;
         ui->dragging=false;
         ui->down=0;
         return 0;
     case WM_LBUTTONUP: {
+        if (ui->adjusting) {
+            drag_volume(ui,unit(ui,GET_X_LPARAM(lp)));
+            ui->adjusting=false;
+            ui->down=0;
+            ReleaseCapture();
+            ui_set_volume(ui,ui->volume);
+            return 0;
+        }
         int id=hit(ui,unit(ui,GET_X_LPARAM(lp)),unit(ui,GET_Y_LPARAM(lp)));
         bool go=ui->down && ui->down==id && !ui->dragging;
         ui->down=0;
