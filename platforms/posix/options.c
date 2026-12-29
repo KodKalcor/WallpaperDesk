@@ -25,7 +25,7 @@ static int usage(int rc)
         "  Developer: KodKalcor   Publisher: VARNETH INTERACTIVE (https://varneth.ru/)\n"
         "  wallpaperdesk [options] -- FILE [FILE ...]\n"
         "  wallpaperdesk [options] --playlist PATH.wdlist\n"
-        "  --order loop|shuffle|once    --seconds 0..86400   --volume 0..100\n"
+        "  --order loop|shuffle|once|theme    --seconds 0..86400   --volume 0..100\n"
         "  --fit cover|contain|stretch|center    --screen N (1-based)\n"
 #ifdef __APPLE__
         "  wallpaperdesk --gui [--playlist PATH.wdlist]\n"
@@ -161,6 +161,7 @@ int wd_options_resolve(WdOptions *o,const char *playlist)
     if (failed==p->deck.count || (o->check && failed)) return 1;
     if (o->check) {
         printf("WallpaperDesk %s: %u steps, %s, volume=%d\n",WD_VERSION,p->deck.count,
+               p->trigger==WD_ON_THEME ? "theme" : p->trigger==WD_ON_SIGNIN ? "loop (signin)" :
                wd_order_text(p->mode),o->volume);
         for (unsigned i=0;i<p->deck.count;i++) {
             const WdStep *step=&p->deck.steps[i];
@@ -219,9 +220,8 @@ int wd_options_parse(WdOptions *o,int argc,char **argv)
             if ((fit=wd_plan_fit(arg))<0) return usage(2);
             defaults=true;
         } else if (!strcmp(a,"--order")) {
-            int m=wd_plan_order(arg);
-            if (m<0 || m==WD_DAILY) return usage(2);
-            o->plan.mode=(WdOrder)m;
+            int m=!strcmp(arg,"theme") ? WD_PRESET_THEME : wd_plan_order(arg);
+            if (m==WD_DAILY || !wd_plan_choose(&o->plan,m)) return usage(2);
             defaults=true;
         } else if (!strcmp(a,"--backend")) {
             int b=lookup(arg,backends,sizeof(backends)/sizeof(*backends));
@@ -256,7 +256,7 @@ bool wd_plan_write(const WdPlan *plan,int fd,const char *folder)
     if (!stream) { close(fd); return false; }
     size_t base=folder ? strlen(folder) : 0;
     bool ok=wd_steps_valid(plan->deck.steps,plan->deck.count,plan->mode) &&
-        fprintf(stream,"WallpaperDesk/1\t%s\n",wd_order_text(plan->mode))>0;
+        fprintf(stream,"WallpaperDesk/1\t%s\n%s",wd_order_text(plan->mode),wd_trigger_line(plan->trigger))>0;
     for (unsigned i=0;ok && i<plan->deck.count;i++) {
         const WdStep *step=&plan->deck.steps[i];
         const char *path=plan->paths[i];

@@ -1,4 +1,5 @@
 #include "options.h"
+#include "appearance.h"
 #include "gui.h"
 #include <sys/socket.h>
 #include "player.h"
@@ -116,7 +117,13 @@ static int display(WdOptions *o,int channel,int x)
     WdPlayer current=WD_IDLE_PLAYER,next=WD_IDLE_PLAYER;
     WdDeck *deck=&o->plan.deck;
     bool covered=false,manual=false,previous=false;
-    int requested=wd_deck_start(deck,o->plan.mode,wd_seed(),-1,wd_local_ms());
+    int appearance=-1;
+    if (o->plan.trigger==WD_ON_THEME && deck->count>1) {
+        appearance=wd_appearance_open(&deck->dark);
+        if (o->verbose) fprintf(stderr,"theme=%s monitor=%s\n",deck->dark ? "dark" : "light",
+                                appearance>=0 ? "portal" : "none");
+    }
+    int requested=wd_deck_start(deck,wd_plan_preset(&o->plan),wd_seed(),-1,wd_local_ms());
     int rc=0;
     while (!ending) {
         bool resized=false;
@@ -190,11 +197,21 @@ static int display(WdOptions *o,int channel,int x)
                               {current.socket,POLLIN,0},{next.socket,POLLIN,0},
                               {wd_layer_fd(current.wayland),POLLIN,0},{o->control,POLLIN,0},
                               {wd_layer_movie_fd(current.wayland),POLLIN,0},
-                              {wd_layer_fd(next.wayland),POLLIN,0},{wd_layer_movie_fd(next.wayland),POLLIN,0}};
-        int count=poll(work,sizeof(work)/sizeof(*work),delay_ms(deck,&next,wd_now_ms()));
+                              {wd_layer_fd(next.wayland),POLLIN,0},{wd_layer_movie_fd(next.wayland),POLLIN,0},
+                              {appearance,POLLIN,0}};
+        int timeout=held && next.index<0 ? -1 : delay_ms(deck,&next,wd_now_ms());
+        size_t handles=sizeof(work)/sizeof(*work);
+        int count=poll(work,handles,timeout);
+        if (count>0 && work[handles-1].revents) {
+            if ((work[handles-1].revents&(POLLHUP|POLLNVAL|POLLERR)) || !wd_appearance_read(&deck->dark)) {
+                wd_appearance_close();
+                appearance=-1;
+            }
+        }
         if (count<0 && errno!=EINTR) { perror("poll"); rc=1; break; }
         if (count>0 && (work[1].revents&(POLLERR|POLLHUP|POLLNVAL))) { rc=1; break; }
     }
+    wd_appearance_close();
     wd_player_close(&next);
     wd_player_close(&current);
     return rc;

@@ -70,3 +70,19 @@ kill -TERM "$pid"
 wait "$pid"
 pid=
 cat "$dir/program"
+
+# Without a portal, an explicit dark GTK theme selects step 2. A nominal
+# duration of one second must not start a timer in this mode.
+DBUS_SESSION_BUS_ADDRESS= GTK_THEME=Adwaita:dark "$app" --backend x11 --screen 1 --software \
+    --verbose --seconds 1 --order theme -- "$dir/image.png" "$dir/image.png" >"$dir/program" 2>&1 &
+pid=$!
+expect 'theme=dark monitor=none'
+expect 'ready step=2 type=photo'
+sleep 2
+if grep -q 'preparing step=1' "$dir/program"; then exit 1; fi
+kill -USR1 "$pid"
+expect 'ready step=1 type=photo'
+kill -TERM "$pid"
+wait "$pid"
+pid=
+cat "$dir/program"

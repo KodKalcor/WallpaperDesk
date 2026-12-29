@@ -60,7 +60,7 @@
                         <child>
                           <object class="GtkComboBoxText" id="order">
                             <property name="active">0</property>
-                            <items><item>По кругу</item><item>Перемешать</item><item>Один проход</item><item>По времени</item></items>
+                            <items><item>По кругу</item><item>Перемешать</item><item>Один проход</item><item>По времени</item><item>По теме</item><item>Вход в Windows</item></items>
                           </object>
                         </child>
                       </object>

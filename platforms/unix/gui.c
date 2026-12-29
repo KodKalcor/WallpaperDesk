@@ -107,8 +107,8 @@ static void controls(Panel *p)
     ui.gtk_widget_set_sensitive(WIDGET("up"),edit && p->selected>0);
     ui.gtk_widget_set_sensitive(WIDGET("down"),edit && p->selected+1<(int)plan->deck.count);
     ui.gtk_widget_set_sensitive(WIDGET("fit"),edit);
-    ui.gtk_widget_set_sensitive(WIDGET("seconds"),edit && plan->mode!=WD_DAILY);
-    ui.gtk_widget_set_sensitive(WIDGET("clock"),edit);
+    ui.gtk_widget_set_sensitive(WIDGET("seconds"),edit && plan->mode!=WD_DAILY && plan->trigger!=WD_ON_THEME);
+    ui.gtk_widget_set_sensitive(WIDGET("clock"),edit && plan->trigger!=WD_ON_THEME);
     ui.gtk_widget_set_sensitive(WIDGET("apply"),plan->deck.count && !p->stopping);
     ui.gtk_widget_set_sensitive(WIDGET("save"),plan->deck.count>0);
     ui.gtk_widget_set_sensitive(WIDGET("previous"),playing && p->ready);
@@ -182,6 +182,8 @@ static void row_text(Panel *p,int index,GtkLabel *label)
     WdStep step=plan->deck.steps[index];
     char detail[64],text[1600];
     if (plan->mode==WD_DAILY) snprintf(detail,sizeof(detail),"%02u:%02u",step.minute/60,step.minute%60);
+    else if (plan->trigger==WD_ON_THEME)
+        snprintf(detail,sizeof(detail),"%s",index==0 ? "Светлая тема" : index==1 ? "Тёмная тема" : "Вручную");
     else if (step.seconds) snprintf(detail,sizeof(detail),"%u с",step.seconds);
     else snprintf(detail,sizeof(detail),"%s",p->o->video[index] ? "До конца" : "60 с");
     snprintf(text,sizeof(text),"%02d     %s    ·    %s",index+1,detail,base(plan->paths[index]));
@@ -206,7 +208,7 @@ static void redraw(Panel *p,int select)
     int n=(int)plan->deck.count;
     if (select<0) select=0;
     if (select>=n) select=n-1;
-    ui.gtk_combo_box_set_active(COMBO("order"),plan->mode);
+    ui.gtk_combo_box_set_active(COMBO("order"),wd_plan_preset(plan));
     ui.gtk_widget_show_all(WIDGET("playlist"));
     if (n) ui.gtk_list_box_select_row(LIST,ui.gtk_list_box_get_row_at_index(LIST,select));
     show_item(p,select);
@@ -228,7 +230,7 @@ static void changed(GtkWidget *widget,Panel *p)
 {
     if (p->updating) return;
     if (widget==WIDGET("order")) {
-        p->o->plan.mode=(WdOrder)ui.gtk_combo_box_get_active(COMBO("order"));
+        if (!wd_plan_choose(&p->o->plan,ui.gtk_combo_box_get_active(COMBO("order")))) return;
         redraw(p,p->selected);
     } else if (selected(p) && update(p)) {
         GtkListBoxRow *row=ui.gtk_list_box_get_row_at_index(LIST,p->selected);
