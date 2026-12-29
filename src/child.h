@@ -1,10 +1,23 @@
 #pragma once
 #include "image.h"
 
-enum { WD_CHANNEL_VERSION=0x57440006, WD_READY_MS=12000 };
+enum { WD_CHANNEL_VERSION=0x57440007, WD_READY_MS=12000 };
 typedef enum { WD_MODE_DESKTOP, WD_MODE_PROBE, WD_MODE_TEST, WD_MODE_PREVIEW } WdHostMode;
 typedef enum { WD_STAGE, WD_SHOW, WD_FREEZE, WD_STOP } WdControl;
 typedef enum { WD_LOADING, WD_PREPARED, WD_PLAYING, WD_FROZEN, WD_FAILED, WD_FINISHED } WdState;
+
+typedef struct {
+    WdLayout mode;
+    unsigned mask;
+    WdRect panels[WD_MAX_OUTPUTS];
+} WdGroup;
+
+// One atomic update prevents a frame reaching an output between two commands.
+static_assert(WD_MAX_OUTPUTS<=8);
+static inline LONG wd_route(WdControl cmd,unsigned active,unsigned retain,int fps)
+{
+    return (LONG)((unsigned)cmd|(active<<8)|(retain<<16)|((unsigned)fps<<24));
+}
 
 typedef struct {
     unsigned version;
@@ -14,13 +27,15 @@ typedef struct {
     WdFit fit;
     COLORREF matte;
     WdGpuMode gpu;
+    WdGroup group;
     unsigned vendor, device;
     // Private parent/child channel. Only the producer writes each field.
-    volatile LONG control, fps, volume;
+    volatile LONG control, volume, attached;
     volatile LONG sound, sound_error;
     alignas(8) volatile LONG64 audio_frames;
     volatile LONG state, result;
     volatile LONG64 frames, requests, last_pts, first_us;
+    volatile LONG64 displayed[WD_MAX_OUTPUTS];
     WdSource source;
 } WdChannel;
 static_assert(offsetof(WdChannel,frames)%8==0 && offsetof(WdChannel,audio_frames)%8==0);
@@ -53,6 +68,8 @@ typedef struct {
     COLORREF matte;
     int fps;
     WdGpuMode gpu;
+    WdGroup group;
+    unsigned active;
 } WdLaunch;
 
 HANDLE wd_job(void);
@@ -61,5 +78,6 @@ bool wd_spawn(const WCHAR *name, const WCHAR *args, HANDLE job, HANDLE *handles,
 HRESULT wd_child_open(WdChild *child, HANDLE job, const WdSource *source, WdLaunch options);
 void wd_child_volume(WdChild *child,unsigned volume);
 void wd_child_control(WdChild *child, WdControl command, int fps);
+void wd_child_route(WdChild *child,unsigned active,unsigned retain,int fps);
 void wd_child_close(WdChild *child, bool wait);
 HRESULT wd_probe_source(HANDLE job, WdSource *source, WdPoster *poster, HANDLE cancel);

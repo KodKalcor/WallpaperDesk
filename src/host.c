@@ -8,11 +8,19 @@
 #include <stdlib.h>
 
 typedef struct {
-    WdChannel *ch;
-    HANDLE control, status;
     WdImage pixels;
     WdDesktop desktop;
     HWND hwnd;
+    bool *exit;
+    bool shown;
+} Panel;
+
+typedef struct {
+    WdChannel *ch;
+    HANDLE control, status;
+    Panel views[WD_MAX_OUTPUTS];
+    WdRect canvas;
+    unsigned active, attached;
     bool closed, shown;
 #ifdef WD_VIDEO_HOST
     WdVideo *video;
@@ -33,7 +41,7 @@ static void report(Host *p,WdState state,HRESULT result)
 
 static LRESULT CALLBACK window_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
-    Host *p=(Host *)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
+    Panel *p=(Panel *)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
     switch (msg) {
     case WM_NCCREATE:
         SetWindowLongPtrW(hwnd,GWLP_USERDATA,(LONG_PTR)((CREATESTRUCTW *)lp)->lpCreateParams);
@@ -52,7 +60,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
         return 0;
     }
     case WM_DESTROY:
-        if (p) p->closed=true;
+        if (p && p->exit) *p->exit=true;
         return 0;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
@@ -62,12 +70,97 @@ static HRESULT load_probe(Host *p,HANDLE file)
 {
     WdChannel *ch=p->ch;
 #ifdef WD_VIDEO_HOST
-    HRESULT hr=wd_video_thumbnail(file,&ch->source,&p->pixels);
+    HRESULT hr=wd_video_thumbnail(file,&ch->source,&p->views[0].pixels);
 #else
-    HRESULT hr=wd_image_read(file,&ch->source,&p->pixels,0,0,WD_CONTAIN,RGB(20,25,34),true);
+    HRESULT hr=wd_image_read(file,&ch->source,&p->views[0].pixels,0,0,WD_CONTAIN,RGB(20,25,34),true);
 #endif
-    if (SUCCEEDED(hr)) hr=wd_poster_write(&p->pixels,(WdPoster *)(ch+1));
+    if (SUCCEEDED(hr)) hr=wd_poster_write(&p->views[0].pixels,(WdPoster *)(ch+1));
     return hr;
+}
+
+static const WCHAR canvas_class[]=L"WallpaperDesk.Canvas";
+
+static void close_panel(Host *p,unsigned i)
+{
+    Panel *view=&p->views[i];
+#ifdef WD_VIDEO_HOST
+    wd_video_detach(p->video,i);
+#endif
+    view->exit=nullptr;
+    if (view->hwnd && IsWindow(view->hwnd)) DestroyWindow(view->hwnd);
+    wd_image_free(&view->pixels);
+    *view=(Panel){};
+    p->attached&=~(1u<<i);
+}
+
+static HRESULT open_panel(Host *p,unsigned i,HANDLE file)
+{
+    Panel *view=&p->views[i];
+    WdChannel *ch=p->ch;
+    WdRect area=ch->group.panels[i];
+    WdRect canvas=ch->group.mode==WD_SPAN ? p->canvas : area;
+    view->exit=&p->closed;
+    if (ch->mode==WD_MODE_PREVIEW) {
+        if (!IsWindow(ch->parent)) return WD_E_DESKTOP;
+        view->hwnd=CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,canvas_class,WD_ID,
+                 WS_CHILD|WS_DISABLED,0,0,area.w,area.h,ch->parent,nullptr,GetModuleHandleW(nullptr),view);
+    } else {
+        WdDesktop *target=ch->mode==WD_MODE_DESKTOP ? &view->desktop : nullptr;
+        view->hwnd=wd_window(target,canvas_class,area,view);
+    }
+    if (!view->hwnd) return WD_E_DESKTOP;
+#ifdef WD_VIDEO_HOST
+    (void)file;
+    HRESULT hr=wd_video_panel(p->video,i,view->hwnd,canvas,area,ch->fit,ch->matte);
+#else
+    HRESULT hr=wd_image_panel(file,&ch->source,&view->pixels,canvas,area,ch->fit,ch->matte);
+#endif
+    if (FAILED(hr)) return hr;
+    p->attached|=1u<<i;
+    return S_OK;
+}
+
+static HRESULT route_panels(Host *p,HANDLE file,unsigned active,unsigned retain)
+{
+    if ((active&~retain) || (retain&~p->ch->group.mask)) return E_INVALIDARG;
+    unsigned change=(p->attached&~retain)|(active&~p->attached);
+    if (change) {
+        for (unsigned i=0;i<WD_MAX_OUTPUTS;i++) {
+            if (!(change&(1u<<i))) continue;
+            if (!(retain&(1u<<i))) close_panel(p,i);
+            else {
+                HRESULT hr=open_panel(p,i,file);
+                if (FAILED(hr)) return hr;
+            }
+        }
+        InterlockedExchange(&p->ch->attached,(LONG)p->attached);
+    }
+    p->active=active;
+    return S_OK;
+}
+
+static HRESULT reveal_panels(Host *p,unsigned mask)
+{
+    for (unsigned i=0;mask;i++,mask>>=1) {
+        if (!(mask&1)) continue;
+        Panel *view=&p->views[i];
+        if (view->shown) continue;
+        WdDesktop *target=p->ch->mode==WD_MODE_DESKTOP ? &view->desktop : nullptr;
+        if (!wd_reveal(view->hwnd,target)) return WD_E_DESKTOP;
+        if (p->ch->mode==WD_MODE_PREVIEW) ShowWindow(view->hwnd,SW_SHOWNOACTIVATE);
+#ifndef WD_VIDEO_HOST
+        RedrawWindow(view->hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
+#endif
+        view->shown=true;
+    }
+    return S_OK;
+}
+
+static void count_frame(Host *p,unsigned mask)
+{
+    InterlockedIncrement64(&p->ch->frames);
+    for (unsigned i=0;mask;i++,mask>>=1) if (mask&1)
+        InterlockedIncrement64(&p->ch->displayed[i]);
 }
 
 #ifdef WD_VIDEO_HOST
@@ -94,7 +187,7 @@ static HRESULT first_video(Host *p,HANDLE file)
         ch->device=info.device;
     }
     if (FAILED(hr)) return hr;
-    hr=wd_video_target(p->video,p->hwnd,ch->bounds.w,ch->bounds.h,ch->fit,ch->matte);
+    hr=route_panels(p,file,p->active,p->active);
     if (FAILED(hr)) return hr;
     do {
         hr=read_frame(p);
@@ -108,7 +201,7 @@ static HRESULT first_video(Host *p,HANDLE file)
     p->timer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS);
     if (!p->timer) p->timer=CreateWaitableTimerW(nullptr,FALSE,nullptr);
     if (!p->timer) return E_OUTOFMEMORY;
-    return wd_video_draw(p->video);
+    return wd_video_present(p->video,p->active);
 }
 
 static void record_interval(Host *p)
@@ -145,37 +238,41 @@ static HRESULT advance(Host *p)
     }
     if (wait < -WD_SECOND/4) p->origin=now-p->pts;
     p->armed=false;
-    hr=wd_video_draw(p->video);
+    hr=reveal_panels(p,p->active);
+    if (FAILED(hr)) return hr;
+    hr=wd_video_present(p->video,p->active);
     if (FAILED(hr)) return hr;
     if (p->ch->mode==WD_MODE_TEST) record_interval(p);
-    InterlockedIncrement64(&p->ch->frames);
+    count_frame(p,p->active);
     InterlockedExchange64(&p->ch->last_pts,p->pts);
-    return p->ch->control==WD_SHOW ? read_frame(p) : S_OK;
+    return (p->ch->control&255)==WD_SHOW ? read_frame(p) : S_OK;
 }
 #endif
 
 static HRESULT run(Host *p,HANDLE file,int64_t started)
 {
     WdChannel *ch=p->ch;
-    WdDesktop *target=ch->mode==WD_MODE_DESKTOP ? &p->desktop : nullptr;
     WNDCLASSEXW wc={.cbSize=sizeof(wc),.lpfnWndProc=window_proc,.hInstance=GetModuleHandleW(nullptr),
-                     .lpszClassName=L"WallpaperDesk.Canvas"};
+                     .lpszClassName=canvas_class};
     if (!RegisterClassExW(&wc)) return WD_E_DESKTOP;
-    if (ch->mode==WD_MODE_PREVIEW) {
-        if (!IsWindow(ch->parent)) return WD_E_DESKTOP;
-        p->hwnd=CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,wc.lpszClassName,WD_ID,
-                 WS_CHILD|WS_DISABLED,0,0,ch->bounds.w,ch->bounds.h,ch->parent,nullptr,wc.hInstance,p);
-    } else p->hwnd=wd_window(target,wc.lpszClassName,ch->bounds,p);
-    if (!p->hwnd) return WD_E_DESKTOP;
+    WdRect rects[WD_MAX_OUTPUTS];
+    unsigned count=0;
+    for (unsigned i=0;i<WD_MAX_OUTPUTS;i++) if (ch->group.mask&(1u<<i))
+        rects[count++]=ch->group.panels[i];
+    p->canvas=wd_layout_bounds(rects,count);
+    p->active=((unsigned)ch->control>>8)&255;
+    if (!p->canvas.w || !p->active || (p->active&~ch->group.mask) ||
+        (unsigned)ch->group.mode>WD_SPAN || ch->group.mask>=(1u<<WD_MAX_OUTPUTS)) return E_INVALIDARG;
 #ifdef WD_VIDEO_HOST
     HRESULT hr=first_video(p,file);
 #else
-    HRESULT hr=wd_image_read(file,&ch->source,&p->pixels,ch->bounds.w,ch->bounds.h,ch->fit,ch->matte,false);
+    HRESULT hr=route_panels(p,file,p->active,p->active);
 #endif
     if (FAILED(hr)) return hr;
     InterlockedExchange64(&ch->first_us,(wd_clock()-started)/10);
     report(p,WD_PREPARED,S_OK);
     WdControl current=WD_STAGE;
+    unsigned previous=0;
     while (!p->closed) {
         HANDLE events[2]={p->control};
         DWORD n=1;
@@ -192,22 +289,39 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             }
             continue;
         }
-        WdControl command=(WdControl)ch->control;
+        unsigned route=(unsigned)ch->control;
+        WdControl command=(WdControl)(route&255);
         if (command==WD_STOP) return S_OK;
         if (command!=WD_SHOW && command!=WD_FREEZE) continue;
-        if (!p->shown) {
-            if (!wd_reveal(p->hwnd,target)) return WD_E_DESKTOP;
-            if (ch->mode==WD_MODE_PREVIEW) ShowWindow(p->hwnd,SW_SHOWNOACTIVATE);
+        unsigned active=(route>>8)&255, retain=(route>>16)&255;
+        if (command==WD_SHOW && !active) return E_INVALIDARG;
+        if (route!=previous) {
+            unsigned before=p->attached;
+            hr=route_panels(p,file,active,retain);
+            if (FAILED(hr)) return hr;
+#ifndef WD_VIDEO_HOST
+            unsigned newly_visible=p->shown ? active&~before : active;
+            if (newly_visible) {
+                hr=reveal_panels(p,newly_visible);
+                if (FAILED(hr)) return hr;
+                count_frame(p,newly_visible);
+            }
+#else
+            (void)before;
+#endif
+            previous=route;
+        }
+        if (!p->shown && active) {
 #ifdef WD_VIDEO_HOST
-            hr=wd_video_draw(p->video);
+            hr=reveal_panels(p,active);
+            if (FAILED(hr)) return hr;
+            hr=wd_video_present(p->video,active);
             if (FAILED(hr)) return hr;
             p->origin=wd_clock();
             p->paused_at=p->origin;
-#else
-            RedrawWindow(p->hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
+            count_frame(p,active);
 #endif
             p->shown=true;
-            InterlockedIncrement64(&ch->frames);
         }
 #ifdef WD_VIDEO_HOST
         if (command==WD_FREEZE) {
@@ -218,8 +332,10 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
                 if (p->armed) CancelWaitableTimer(p->timer);
             }
         } else {
-            if (p->fps!=ch->fps) {
-                p->fps=ch->fps;
+            int fps=(int)(route>>24);
+            if (!wd_fps_valid(fps)) return E_INVALIDARG;
+            if (p->fps!=fps) {
+                p->fps=fps;
                 p->deadline=p->pts;
                 wd_frame_due(p->pts,p->fps,&p->deadline);
             }
@@ -246,7 +362,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
 static HRESULT play(Host *p,int64_t started)
 {
     WdChannel *ch=p->ch;
-    if (!wd_fps_valid(ch->fps) || (unsigned)ch->mode>WD_MODE_PREVIEW ||
+    if (!wd_fps_valid((int)((unsigned)ch->control>>24)) || (unsigned)ch->mode>WD_MODE_PREVIEW ||
         (unsigned)ch->gpu>WD_GPU_SPEED || (unsigned)ch->fit>=WD_FIT_COUNT || ch->source.path[WD_PATH-1]!=0) return E_INVALIDARG;
     HANDLE file;
     HRESULT hr=wd_source_file(&ch->source,&file);
@@ -283,10 +399,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
     report(&p,FAILED(hr) ? WD_FAILED : WD_FINISHED,hr);
 #ifdef WD_VIDEO_HOST
     if (p.timer) CloseHandle(p.timer);
+#endif
+    for (unsigned i=0;i<WD_MAX_OUTPUTS;i++) close_panel(&p,i);
+#ifdef WD_VIDEO_HOST
     wd_video_close(p.video);
 #endif
-    if (p.hwnd && !p.closed) DestroyWindow(p.hwnd);
-    wd_image_free(&p.pixels);
     UnmapViewOfFile(p.ch);
     CloseHandle(p.control);
     CloseHandle(p.status);

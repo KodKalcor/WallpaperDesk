@@ -54,6 +54,13 @@ done:
 HRESULT wd_child_open(WdChild *c,HANDLE job,const WdSource *s,WdLaunch o)
 {
     if (!job || !s || !wd_fps_valid(o.fps) || (unsigned)o.fit>=WD_FIT_COUNT) return E_INVALIDARG;
+    if (!o.group.mask) {
+        o.group=(WdGroup){.mode=WD_SINGLE,.mask=1,.panels={o.bounds}};
+    }
+    if ((unsigned)o.group.mode>WD_SPAN || o.group.mask>=(1u<<WD_MAX_OUTPUTS) ||
+        (o.active&~o.group.mask) || (o.group.mode==WD_SINGLE && (o.group.mask&(o.group.mask-1u))) ||
+        (o.group.mode!=WD_SINGLE && (o.mode==WD_MODE_PROBE || o.mode==WD_MODE_PREVIEW))) return E_INVALIDARG;
+    unsigned active=o.active ? o.active : o.group.mask;
     *c=(WdChild){.started=GetTickCount64()};
     SECURITY_ATTRIBUTES sa={sizeof(sa),nullptr,TRUE};
     DWORD size=wd_channel_size(o.mode);
@@ -70,7 +77,8 @@ HRESULT wd_child_open(WdChild *c,HANDLE job,const WdSource *s,WdLaunch o)
     ch->bounds=o.bounds;
     ch->fit=o.fit;
     ch->matte=o.matte;
-    ch->fps=o.fps;
+    ch->group=o.group;
+    ch->control=wd_route(WD_STAGE,active,active,o.fps);
     ch->gpu=o.gpu;
     ch->source=*s;
     WCHAR args[160];
@@ -93,14 +101,22 @@ void wd_child_volume(WdChild *c,unsigned volume)
     if (InterlockedExchange(&c->shared->volume,(LONG)volume)!=(LONG)volume) SetEvent(c->control);
 }
 
+static void control(WdChild *c,LONG route)
+{
+    if (InterlockedExchange(&c->shared->control,route)!=route) SetEvent(c->control);
+}
+
+void wd_child_route(WdChild *c,unsigned active,unsigned retain,int fps)
+{
+    if (!c->shared || !wd_fps_valid(fps) || (active&~retain) || (retain&~c->shared->group.mask)) return;
+    control(c,wd_route(active ? WD_SHOW : WD_FREEZE,active,retain,fps));
+}
+
 void wd_child_control(WdChild *c,WdControl cmd,int fps)
 {
     if (!c->shared) return;
-    if (InterlockedExchange(&c->shared->fps,fps)!=fps ||
-        InterlockedCompareExchange(&c->shared->control,cmd,cmd)!=(LONG)cmd) {
-        InterlockedExchange(&c->shared->control,cmd);
-        SetEvent(c->control);
-    }
+    unsigned mask=c->shared->group.mask;
+    control(c,wd_route(cmd,cmd==WD_SHOW ? mask : 0,mask,fps));
 }
 
 static DWORD WINAPI retire(void *data)

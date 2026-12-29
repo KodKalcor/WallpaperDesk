@@ -10,3 +10,5 @@ $media="$dir/panels.mp4"
 if ($LASTEXITCODE) {throw 'Failed to prepare media'}
 & "$Build/wd_panels_test.exe" $media
 if ($LASTEXITCODE) {throw 'Panel rendering test failed'}
+& "$Build/wd_group_test.exe" $media "$root/examples/Горное озеро.png"
+if ($LASTEXITCODE) {throw 'Group lifecycle test failed'}
