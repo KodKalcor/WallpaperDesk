@@ -4,7 +4,7 @@
 #include <mpv/client.h>
 #include <mpv/render.h>
 #include <mpv/render_gl.h>
-#include <dlfcn.h>
+#include "shared.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -34,9 +34,9 @@ static bool load_video(void)
 {
     static bool loaded;
     if (loaded) return true;
-    void *lib=dlopen("libmpv.so.2",RTLD_NOW|RTLD_LOCAL);
-    if (!lib) lib=dlopen("libmpv.so.1",RTLD_NOW|RTLD_LOCAL);
-    if (!lib) lib=dlopen("libmpv.so",RTLD_NOW|RTLD_LOCAL);
+    void *lib=wd_shared("libmpv.so.2");
+    if (!lib) lib=wd_shared("libmpv.so.1");
+    if (!lib) lib=wd_shared("libmpv.so");
     if (!lib) return false;
     MOVIE_API(LOAD)
     loaded=true;
@@ -47,12 +47,12 @@ static bool load_gpu(void)
 {
     static bool loaded;
     if (loaded) return true;
-    void *lib=dlopen("libwayland-egl.so.1",RTLD_NOW|RTLD_LOCAL);
-    if (!lib) lib=dlopen("libwayland-egl.so",RTLD_NOW|RTLD_LOCAL);
+    void *lib=wd_shared("libwayland-egl.so.1");
+    if (!lib) lib=wd_shared("libwayland-egl.so");
     if (!lib) return false;
     WINDOW_API(LOAD)
-    lib=dlopen("libEGL.so.1",RTLD_NOW|RTLD_LOCAL);
-    if (!lib) lib=dlopen("libEGL.so",RTLD_NOW|RTLD_LOCAL);
+    lib=wd_shared("libEGL.so.1");
+    if (!lib) lib=wd_shared("libEGL.so");
     if (!lib) return false;
     EGL_API(LOAD)
     loaded=true;

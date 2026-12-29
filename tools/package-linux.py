@@ -1,4 +1,4 @@
-"""Package a native Linux or FreeBSD build without privileges or installation scripts."""
+"""Package a native Linux or BSD build without privileges or installation scripts."""
 from argparse import ArgumentParser
 import gzip
 import io
@@ -22,6 +22,12 @@ targets = {
     "ppc64le": ("ppc64el", 21, 64),
     "ppc64": (None, 21, 64),
     "s390x": ("s390x", 22, 64),
+    "ppc": (None, 20, 32),
+    "sparc64": (None, 43, 64),
+    "mips": (None, 8, 32),
+    "mipsel": (None, 8, 32),
+    "mips64": (None, 8, 64),
+    "mips64el": (None, 8, 64),
 }
 
 
@@ -46,23 +52,32 @@ def ar(name, payload):
 def package(binary, arch, dest, deb):
     debian, machine, bits = targets[arch]
     code = binary.read_bytes()
-    if code[:4] != b"\x7fELF" or code[4] != bits // 32:
+    if len(code) < 64 or code[:4] != b"\x7fELF" or code[4] != bits // 32 or code[5] not in (1, 2):
         raise ValueError(f"{binary} is not a {bits}-bit ELF")
     endian = ">" if code[5] == 2 else "<"
-    if struct.unpack_from(endian + "H", code, 18)[0] != machine or (endian == ">") != (arch in ("s390x", "ppc64")):
+    big = arch in {"s390x", "ppc", "ppc64", "mips", "mips64", "sparc64"}
+    kind, actual = struct.unpack_from(endian + "HH", code, 16)
+    entry = struct.unpack_from(endian + ("I" if bits == 32 else "Q"), code, 24)[0]
+    if kind not in (2, 3) or not entry or actual != machine or (endian == ">") != big:
         raise ValueError(f"Unexpected ELF architecture for {arch}")
     musl = b"/ld-musl-" in code
-    bsd = b"/libexec/ld-elf.so.1" in code and b"libc.so.7" in code
-    if not bsd and not musl and b"GLIBC_" not in code:
-        raise ValueError("Expected a FreeBSD binary or a glibc or musl build")
+    if b"/libexec/ld-elf.so.1\0" in code and b"libc.so.7\0" in code:
+        system = "freebsd"
+    elif b"/libexec/ld.elf_so\0" in code and b"libc.so.12\0" in code:
+        system = "netbsd"
+    elif b"/usr/libexec/ld.so\0" in code and (code[7] == 12 or b".note.openbsd.ident" in code) and b"libc.so" in code:
+        system = "openbsd"
+    elif musl or b"GLIBC_" in code:
+        system = "linux"
+    else:
+        raise ValueError("Unrecognised ELF interpreter or C runtime")
     if version.encode() not in code or b"VARNETH INTERACTIVE" not in code or b"KodKalcor" not in code:
         raise ValueError("Build version, developer or publisher missing")
     if b"gtk_builder_new_from_string" not in code:
         raise ValueError("Build with the GTK editor enabled before packaging")
-    if deb and (musl or bsd or not debian):
+    if deb and (musl or system != "linux" or not debian):
         raise ValueError("Debian packages require a glibc build")
     dest.mkdir(parents=True, exist_ok=True)
-    system = "freebsd" if bsd else "linux"
     name = f"WallpaperDesk-{version}-{system}-{arch}" + ("-musl" if musl else "")
     assets = [
         ("share/applications/wallpaperdesk.desktop", (root / "platforms/unix/wallpaperdesk.desktop").read_bytes(), 0o644),

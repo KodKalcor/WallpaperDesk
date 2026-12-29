@@ -2,7 +2,7 @@
 #include "x11.h"
 #include "movie.h"
 #include <wayland-client.h>
-#include <dlfcn.h>
+#include "shared.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -48,8 +48,8 @@ static bool load_wayland(void)
 {
     static bool loaded;
     if (loaded) return true;
-    void *lib=dlopen("libwayland-client.so.0",RTLD_NOW|RTLD_LOCAL);
-    if (!lib) lib=dlopen("libwayland-client.so",RTLD_NOW|RTLD_LOCAL);
+    void *lib=wd_shared("libwayland-client.so.0");
+    if (!lib) lib=wd_shared("libwayland-client.so");
     if (!lib) return false;
 #define LOAD(name) do { \
     void *sym=dlsym(lib,#name); \
@@ -106,6 +106,29 @@ static Proxy *bind_global(WdLayer *w,uint32_t id,const Interface *type,uint32_t 
                                     id,type->name,version,(void *)0);
 }
 
+// A sparse mapping can fail with SIGBUS partway through a frame. Reserve
+// the storage before handing it to the compositor, including on OpenBSD
+// and filesystems which do not implement posix_fallocate.
+static bool reserve(int fd,size_t bytes)
+{
+#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__)
+    int result;
+    do result=posix_fallocate(fd,0,(off_t)bytes); while (result==EINTR);
+    if (!result) return true;
+    if (result!=ENOSYS && result!=EOPNOTSUPP && result!=EINVAL) return false;
+#endif
+    static const unsigned char zeros[16384]={};
+    size_t written=0;
+    while (written<bytes) {
+        size_t left=bytes-written;
+        ssize_t n=pwrite(fd,zeros,left<sizeof(zeros) ? left : sizeof(zeros),(off_t)written);
+        if (n<0 && errno==EINTR) continue;
+        if (n<=0) return false;
+        written+=(size_t)n;
+    }
+    return true;
+}
+
 static int backing_file(size_t bytes)
 {
     const char *runtime=getenv("XDG_RUNTIME_DIR");
@@ -117,7 +140,7 @@ static int backing_file(size_t bytes)
     int fd=mkstemp(template);
     if (fd>=0) {
         if (unlink(template) || fcntl(fd,F_SETFD,FD_CLOEXEC)<0 ||
-            posix_fallocate(fd,0,(off_t)bytes)!=0) {
+            !reserve(fd,bytes)) {
             close(fd);
             fd=-1;
         }

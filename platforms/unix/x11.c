@@ -4,7 +4,7 @@
 #include <X11/extensions/shape.h>
 #include <X11/extensions/Xinerama.h>
 #include <Imlib2.h>
-#include <dlfcn.h>
+#include "shared.h"
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
@@ -43,8 +43,8 @@ static bool have_images,have_screens,mapped,obscured;
 
 static void *library(const char *soname,const char *alternate)
 {
-    void *lib=dlopen(soname,RTLD_NOW|RTLD_LOCAL);
-    if (!lib) lib=dlopen(alternate,RTLD_NOW|RTLD_LOCAL);
+    void *lib=wd_shared(soname);
+    if (!lib) lib=wd_shared(alternate);
     return lib;
 }
 

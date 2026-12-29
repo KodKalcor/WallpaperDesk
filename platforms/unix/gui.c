@@ -2,7 +2,7 @@
 #include "x11.h"
 #include <gtk/gtk.h>
 #include <glib-unix.h>
-#include <dlfcn.h>
+#include "shared.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
@@ -48,8 +48,8 @@ static struct { GTK_API(FIELD) } ui;
 
 static bool load(void)
 {
-    void *lib=dlopen("libgtk-3.so.0",RTLD_NOW|RTLD_LOCAL);
-    if (!lib) lib=dlopen("libgtk-3.so",RTLD_NOW|RTLD_LOCAL);
+    void *lib=wd_shared("libgtk-3.so.0");
+    if (!lib) lib=wd_shared("libgtk-3.so");
     if (!lib) return false;
 #define LOAD(name) do { \
     void *fn=dlsym(lib,#name); \
