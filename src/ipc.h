@@ -8,7 +8,7 @@
 typedef enum {
     WD_STATUS, WD_OPEN, WD_SET, WD_CLEAR, WD_GLOBAL, WD_PREFS, WD_NEXT,
     WD_REFRESH, WD_QUIT, WD_SAFE, WD_CANCEL, WD_PLAY_LIST, WD_STOP_LIST, WD_PREVIOUS,
-    WD_LIST_CHANGED, WD_CLEAR_ALL, WD_GROUP, WD_PROFILE
+    WD_LIST_CHANGED, WD_CLEAR_ALL, WD_GROUP, WD_PROFILE, WD_BINDINGS
 } WdOperation;
 
 typedef struct {
@@ -29,6 +29,7 @@ typedef struct {
     WdAssignment asset;
     int64_t pending;
     WdReason reason;
+    WdReaction rule;
     HRESULT error;
     DWORD pid;
     unsigned vendor, device;
@@ -54,7 +55,9 @@ typedef struct {
     int count, total;
     bool safe, battery, locked;
     unsigned switching;
-    int64_t temporary;
+    int64_t temporary, rule_id;
+    unsigned key_conflicts;
+    bool deferred;
     WdScreen screen[WD_MAX_OUTPUTS];
 } WdStatus;
 

@@ -53,7 +53,9 @@ HRESULT wd_group_write(int i,WdAssignment a,const Show *show)
 
 unsigned wd_group_volume(unsigned run)
 {
-    return app.prefs.sound && (run&(1u<<app.prefs.speaker)) ? app.prefs.volume : 0;
+    unsigned speaker=app.prefs.speaker;
+    return app.prefs.sound && speaker<WD_MAX_OUTPUTS && (run&(1u<<speaker)) &&
+        app.reactions[speaker]!=WD_RULE_MUTE ? app.prefs.volume : 0;
 }
 
 Route wd_route_for(Link *links,int i,WdKind kind,bool assigned,uint64_t now,bool record)
@@ -66,7 +68,7 @@ Route wd_route_for(Link *links,int i,WdKind kind,bool assigned,uint64_t now,bool
         WdFacts facts={.kind=kind,.manual=app.manual,.assigned=assigned,.online=app.displays[j].key[0]!=0,
             .locked=app.locked || app.disconnected || app.sleeping || app.display_off || app.safe,
             .covered=app.covered[j],.battery=app.battery,.saver=app.saver,
-            .fullscreen=app.fullscreen,.prefs=app.prefs};
+            .fullscreen=app.fullscreen,.prefs=app.prefs,.rule=app.reactions[j]};
         WdDecision d=wd_decide(&facts,now,record ? links[j].decision.deadline : 0);
         if (record) links[j].decision=d;
         if (d.action==WD_RUN) r.run|=1u<<j;
@@ -119,6 +121,10 @@ void wd_layout_cancel(HRESULT reason)
     LayoutChange *change=app.change;
     if (!change) return;
     if (FAILED(reason)) {
+        if (change->temporary) {
+            app.profile_failed=true;
+            if (app.temporary) app.restore_base=true;
+        }
         for (int i=0;i<app.count;i++) if (change->mask&(1u<<i))
             app.slots[app.links[i].owner].error=reason;
     }
@@ -154,16 +160,55 @@ static HRESULT prepare_slot(LayoutChange *change,int i)
     return hr;
 }
 
-static HRESULT plan(LayoutChange *change,const WdCommand *c)
+static HRESULT plan(LayoutChange *change,const WdCommand *c,bool edit)
 {
     unsigned selected=c->members;
     WdBinding *rows=change->rows;
-    for (int i=0;i<app.count;i++) rows[i]=wd_binding(i);
-    if (c->op==WD_PROFILE) {
+    Link base[WD_MAX_OUTPUTS]={};
+    Link *before=app.links;
+    if (edit || (change->temporary && app.temporary)) {
+        unsigned mask=0;
+        HRESULT hr=wd_layout_read(app.db,app.displays,app.count,0,rows,&mask);
+        if (FAILED(hr)) return hr;
+        wd_links(base,rows,app.count);
+        before=base;
+    } else for (int i=0;i<app.count;i++) rows[i]=wd_binding(i);
+    if (edit && c->op==WD_CLEAR_ALL) {
+        for (int i=0;i<app.count;i++) if (app.displays[i].key[0]) {
+            selected|=1u<<i;
+            rows[i]=(WdBinding){};
+        }
+    } else if (edit && c->op!=WD_PROFILE && c->op!=WD_GROUP) {
+        if (c->index<0 || c->index>=app.count) return WD_E_DISPLAY;
+        int i=before[c->index].owner;
+        selected=before[i].members;
+        WdBinding b=rows[i];
+        switch (c->op) {
+        case WD_SET:
+            b.playing=(WdPlayback){};
+            b.asset=c->asset;
+            break;
+        case WD_PLAY_LIST:
+            b.playing=(WdPlayback){.id=c->asset.id};
+            break;
+        case WD_STOP_LIST:
+            if (!b.playing.id) return WD_E_REJECT;
+            b.playing=(WdPlayback){};
+            break;
+        case WD_CLEAR: b=(WdBinding){}; break;
+        default: return E_INVALIDARG;
+        }
+        for (int j=0;j<app.count;j++) if (selected&(1u<<j)) rows[j]=b;
+    } else if (c->op==WD_PROFILE) {
         WdBinding saved[WD_MAX_OUTPUTS]={};
         HRESULT hr=wd_layout_read(app.db,app.displays,app.count,c->asset.id,saved,&selected);
         if (FAILED(hr)) return hr;
         change->profile=c->asset.id;
+        // A missing assignment on a connected display means the system
+        // wallpaper. Restore that blank too when the foreground rule ends.
+        if (!c->asset.id && change->temporary) {
+            for (int i=0;i<app.count;i++) if (app.displays[i].key[0]) selected|=1u<<i;
+        }
         // A stored group represents a snapshot. Reusing the live token could
         // also change a monitor that did not belong to the saved layout.
         for (int i=0;i<app.count;i++) if (selected&(1u<<i)) {
@@ -196,7 +241,10 @@ static HRESULT plan(LayoutChange *change,const WdCommand *c)
     }
     if (!selected) return WD_E_DISPLAY;
     unsigned affected=selected;
-    for (int i=0;i<app.count;i++) if (selected&(1u<<i)) affected|=app.links[i].members;
+    for (int i=0;i<app.count;i++) {
+        if (selected&(1u<<i)) affected|=before[i].members;
+        if (change->temporary && app.temporary && app.displays[i].key[0]) affected|=1u<<i;
+    }
     change->mask=affected;
     wd_links(change->links,rows,app.count);
     for (int i=0;i<app.count;i++) if (affected&(1u<<i)) {
@@ -214,13 +262,27 @@ static HRESULT plan(LayoutChange *change,const WdCommand *c)
     return S_OK;
 }
 
+// User edits during a temporary scene go straight to the saved base. The
+// active rule can then end, change or disappear without overwriting them.
+HRESULT wd_base_edit(const WdCommand *c)
+{
+    if (!app.count || (c->topology && c->topology!=app.topology)) return WD_E_DISPLAY;
+    LayoutChange *edit=calloc(1,sizeof(*edit));
+    if (!edit) return E_OUTOFMEMORY;
+    HRESULT hr=plan(edit,c,true);
+    if (SUCCEEDED(hr)) hr=wd_layout_write(app.db,app.displays,app.count,edit->rows,edit->mask);
+    dispose(edit);
+    if (SUCCEEDED(hr) && app.change && app.change->temporary) wd_layout_cancel(S_OK);
+    return hr;
+}
+
 HRESULT wd_layout_request(const WdCommand *c,bool temporary)
 {
     if (!app.count || (c->topology && c->topology!=app.topology)) return WD_E_DISPLAY;
     LayoutChange *change=calloc(1,sizeof(*change));
     if (!change) return E_OUTOFMEMORY;
     change->temporary=temporary;
-    HRESULT hr=plan(change,c);
+    HRESULT hr=plan(change,c,false);
     if (FAILED(hr)) { dispose(change); return hr; }
     wd_layout_cancel(S_OK);
     for (int i=0;i<app.count;i++) if ((change->mask&(1u<<i)) && owner(i)) {
@@ -265,7 +327,7 @@ void wd_layout_pump(uint64_t now)
         if (now-s->stage.started>WD_READY_MS) { wd_layout_cancel(WD_E_TIMEOUT); return; }
         if (s->stage.shared->state!=WD_PREPARED && s->stage.shared->state!=WD_PLAYING) waiting=true;
     }
-    if (waiting || (assigned && !runnable)) return;
+    if (waiting || (assigned && !runnable && (!change->temporary || app.manual==WD_PAUSE))) return;
     for (int i=0;i<app.count;i++) {
         WdChild *child=&change->slots[i].stage;
         if (!child->process) continue;
@@ -273,6 +335,19 @@ void wd_layout_pump(uint64_t now)
         if (child->shared->state!=WD_PLAYING) waiting=true;
     }
     if (waiting) return;
+    // A profile may have waited through a pause or lock. Recheck even the
+    // currently covered outputs before committing a multi-display snapshot.
+    for (int i=0;i<app.count;i++) {
+        Slot *s=&change->slots[i];
+        if (!s->saved.id) continue;
+        WdSource *source=calloc(1,sizeof(*source));
+        HRESULT hr=source ? wd_store_get(app.db,s->saved.id,source) : E_OUTOFMEMORY;
+        if (SUCCEEDED(hr) && (wd_changed(source) || source->kind!=s->kind ||
+            (s->stage.shared && memcmp(&source->stamp,&s->stage.shared->source.stamp,sizeof(source->stamp))!=0)))
+            hr=WD_E_MOVED;
+        free(source);
+        if (FAILED(hr)) { wd_layout_cancel(hr); return; }
+    }
     if (!change->temporary) {
         HRESULT hr=wd_layout_write(app.db,app.displays,app.count,change->rows,change->mask);
         if (FAILED(hr)) { wd_layout_cancel(hr); return; }

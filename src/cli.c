@@ -1,4 +1,5 @@
 #include "ipc.h"
+#include "bindings.h"
 #include "gpu.h"
 #include "child.h"
 #include "transfer.h"
@@ -16,6 +17,11 @@ static int usage(int error)
           "  wdctl clear SCREEN | cancel SCREEN | next SCREEN | previous SCREEN\n"
           "  wdctl group single|duplicate|span 1,2|all [ID [FIT [RRGGBB]] | playlist ID]\n"
           "  wdctl profile list | save NAME | apply ID | delete ID\n"
+          "  wdctl rule list | delete ID | enable ID | disable ID | up ID | down ID\n"
+          "  wdctl rule add|edit [ID] EXE default|continue|pause|unload|mute [PROFILE]\n"
+          "  wdctl key list | delete ID\n"
+          "  wdctl key add|edit [ID] CHORD toggle|pause|auto|unload|open|status|mute|quieter|louder\n"
+          "  wdctl key add|edit [ID] CHORD next|previous [SCREEN] | profile ID\n"
           "  wdctl playlist list | create NAME [loop|shuffle|once|daily] | show ID\n"
           "  wdctl playlist import NAME FILE.wdlist | export ID FILE.wdlist\n"
           "  wdctl playlist rename ID NAME | mode ID MODE | delete ID\n"
@@ -50,6 +56,7 @@ static void string(const WCHAR *text)
     putchar('"');
 }
 
+static const WCHAR *reactions[]={L"default",L"continue",L"pause",L"unload",L"mute"};
 static const char *policies[]={"display","power","speed"};
 
 static void status(const WdStatus *s)
@@ -63,12 +70,14 @@ static void status(const WdStatus *s)
     printf("{\"version\":\"%s\",\"pid\":%lu,\"mode\":\"%s\",\"safe\":%d,\"locked\":%d,"
            "\"battery\":%d,\"preset\":\"%s\",\"fps\":%d,\"limit\":%d,\"pause_covered\":%d,"
            "\"pause_battery\":%d,\"autostart\":%d,\"gpu\":\"%s\",\"detected\":%d,"
-           "\"sound\":%d,\"volume\":%u,\"speaker\":%u,\"switching\":%u,\"temporary_profile\":%lld,\"screens\":[",
+           "\"sound\":%d,\"volume\":%u,\"speaker\":%u,\"switching\":%u,\"temporary_profile\":%lld,"
+           "\"rule_id\":%lld,\"key_conflicts\":%u,\"deferred\":%d,\"screens\":[",
         WD_VERSION,s->pid,modes[s->manual],s->safe,s->locked,s->battery,
         (unsigned)s->prefs.preset<WD_LEN(presets) ? presets[s->prefs.preset] : "unknown",
         s->prefs.fps,wd_limit(s->prefs),s->prefs.pause_covered,s->prefs.pause_battery,
         s->prefs.autostart,(unsigned)s->prefs.gpu<WD_LEN(policies) ? policies[s->prefs.gpu] : "unknown",s->total,
-        s->prefs.sound,s->prefs.volume,s->prefs.speaker+1,s->switching,s->temporary);
+        s->prefs.sound,s->prefs.volume,s->prefs.speaker+1,s->switching,s->temporary,
+        s->rule_id,s->key_conflicts,s->deferred);
     for (int i=0;i<s->count;i++) {
         const WdScreen *a=&s->screen[i];
         if (i) putchar(',');
@@ -78,13 +87,15 @@ static void status(const WdStatus *s)
             "\"vendor\":%u,\"device\":%u,\"playlist\":%lld,\"queued_list\":%lld,"
             "\"position\":%u,\"steps\":%u,\"remaining_ms\":%llu,\"ended\":%d,"
             "\"audio\":\"%s\",\"audio_frames\":%llu,\"audio_error\":\"0x%08lX\","
-            "\"x\":%d,\"y\":%d,\"layout\":\"%s\",\"members\":%u}",
+            "\"x\":%d,\"y\":%d,\"layout\":\"%s\",\"members\":%u,\"rule\":",
             i+1,a->primary,a->bounds.w,a->bounds.h,a->available,a->asset.id,a->pending,
             reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us,a->vendor,a->device,
             a->playlist,a->queued_list,a->position,a->steps,a->remaining,a->ended,
             (unsigned)a->sound<WD_LEN(audio) ? audio[a->sound] : "error",
             (unsigned long long)a->audio_frames,(DWORD)a->sound_error,
             a->bounds.x,a->bounds.y,layouts[a->layout],a->members);
+        string(reactions[a->rule]);
+        putchar('}');
     }
     puts("]}");
 }
@@ -441,11 +452,100 @@ static int profile_command(int argc,WCHAR **args)
     return error_code(hr);
 }
 
+static int binding_command(int argc,WCHAR **args,bool keys)
+{
+    if (argc<3) return usage(2);
+    const WCHAR *commands[]={L"list",L"add",L"edit",L"delete",L"enable",L"disable",L"up",L"down"};
+    const WCHAR *actions[]={L"toggle",L"pause",L"auto",L"unload",L"next",L"previous",L"mute",
+                            L"quieter",L"louder",L"profile",L"open",L"status"};
+    int op=index_of(args[2],commands,WD_LEN(commands));
+    if (op<0 || (keys && op>3)) return usage(2);
+    bool write=op==1 || op==2;
+    int pos=op==1 ? 3 : 4;
+    if (write ? argc<pos+2 || argc>pos+3 : argc!=(op ? 4 : 3)) return usage(2);
+    int64_t id=op>1 ? number(args[3]) : 0;
+    if (id<0) return usage(2);
+    WdRule rule={.id=id,.enabled=true};
+    WdShortcut key={.id=id};
+    if (write) {
+        int64_t n=argc==pos+3 ? number(args[pos+2]) : 0;
+        if (n<0) return usage(2);
+        if (keys) {
+            key.action=(WdKeyAction)index_of(args[pos+1],actions,WD_LEN(actions));
+            if (key.action==WD_KEY_PROFILE) key.profile=n;
+            else if (key.action==WD_KEY_NEXT || key.action==WD_KEY_PREVIOUS) {
+                if (n>WD_MAX_OUTPUTS) return usage(2);
+                key.screen=n ? (unsigned)n-1 : 0;
+            } else if (n) return usage(2);
+            if (!wd_key_parse(args[pos],&key)) return usage(2);
+        } else {
+            rule.target=args[pos];
+            rule.reaction=(WdReaction)index_of(args[pos+1],reactions,WD_RULE_COUNT);
+            if ((unsigned)rule.reaction>=WD_RULE_COUNT) return usage(2);
+            rule.profile=n;
+        }
+    }
+    WdStore *db=wd_store_open();
+    if (!db) return error_code(WD_E_STORE);
+    WdBindings b={};
+    WdStatus state={};
+    HRESULT hr=wd_bindings(db,&b);
+    if (FAILED(hr)) { wd_store_close(db); return error_code(hr); }
+    const WdRule *old=nullptr;
+    for (unsigned i=0;i<b.count;i++) if (b.rules[i].id==id) old=&b.rules[i];
+    if (!op) {
+        bool online=SUCCEEDED(wd_call((WdCommand){},&state));
+        putchar('[');
+        for (unsigned i=0;i<(keys ? b.key_count : b.count);i++) {
+            if (i) putchar(',');
+            if (keys) {
+                const WdShortcut *k=&b.keys[i];
+                WCHAR text[48]={};
+                wd_key_format(k,text,WD_LEN(text));
+                printf("{\"id\":%lld,\"keys\":",k->id);
+                string(text);
+                printf(",\"action\":");
+                string(actions[k->action]);
+                printf(",\"screen\":%u,\"profile\":%lld,\"conflict\":%s}",k->screen+1,k->profile,
+                       !online ? "null" : state.key_conflicts&(1u<<i) ? "true" : "false");
+            } else {
+                const WdRule *r=&b.rules[i];
+                printf("{\"id\":%lld,\"target\":",r->id);
+                string(r->target);
+                printf(",\"action\":");
+                string(reactions[r->reaction]);
+                printf(",\"profile\":%lld,\"enabled\":%s,\"active\":%s}",r->profile,
+                       r->enabled ? "true" : "false",state.rule_id==r->id ? "true" : "false");
+            }
+        }
+        puts("]");
+    } else if (write) {
+        if (!keys && old) rule.enabled=old->enabled;
+        hr=keys ? wd_key_write(db,&key,&id) : wd_rule_write(db,&rule,&id);
+    } else if (op==3) hr=wd_binding_remove(db,id,keys);
+    else if (!old) hr=WD_E_STALE;
+    else if (op==4 || op==5) {
+        rule=*old;
+        rule.enabled=op==4;
+        hr=wd_rule_write(db,&rule,&id);
+    } else hr=wd_rule_move(db,id,op==6 ? -1 : 1);
+    wd_bindings_free(&b);
+    wd_store_close(db);
+    if (op && SUCCEEDED(hr)) {
+        HRESULT refreshed=wd_call((WdCommand){.op=WD_BINDINGS},&state);
+        printf("{\"id\":%lld,\"reloaded\":%s,\"key_conflicts\":%u}\n",id,
+               SUCCEEDED(refreshed) ? "true" : "false",state.key_conflicts);
+    }
+    return error_code(hr);
+}
+
 static int run(int argc,WCHAR **args)
 {
     if (argc<2 || !wcscmp(args[1],L"help") || !wcscmp(args[1],L"--help")) return usage(0);
     const WCHAR *op=args[1];
     if (!wcscmp(op,L"gpu")) return adapters(argc,args);
+    if (!wcscmp(op,L"rule")) return binding_command(argc,args,false);
+    if (!wcscmp(op,L"key")) return binding_command(argc,args,true);
     if (!wcscmp(op,L"group")) return group_command(argc,args);
     if (!wcscmp(op,L"profile")) return profile_command(argc,args);
     if (!wcscmp(op,L"playlist")) return playlist_command(argc,args);

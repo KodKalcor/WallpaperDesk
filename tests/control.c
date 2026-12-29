@@ -1,0 +1,180 @@
+#include "control.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+// Drive the real controller without changing the foreground window, keyboard
+// state, user database, desktop configuration or Explorer.
+#define CHECK(test) do { if (!(test)) { fprintf(stderr,"control:%d %s (last error %lu)\n", \
+    __LINE__,#test,GetLastError()); goto cleanup; } } while (0)
+static bool dispatch(WdCommand c,WdStatus *s)
+{
+    WdStatus state={};
+    if (!s) s=&state;
+    wd_dispatch(&c,s);
+    if (FAILED(s->result)) fprintf(stderr,"operation %u returned %08lx\n",c.op,(DWORD)s->result);
+    return SUCCEEDED(s->result);
+}
+
+static bool wait_for(int64_t profile,int64_t file,unsigned members)
+{
+    uint64_t deadline=GetTickCount64()+6500;
+    do {
+        wd_refresh();
+        Slot *s=&app.slots[0];
+        if (app.temporary==profile && !app.change && !s->pending && !s->stage.process &&
+            s->saved.id==file && (!file || s->player.process) && app.links[0].members==members) return true;
+        Sleep(10);
+    } while (GetTickCount64()<deadline);
+    fprintf(stderr,"profile %lld desired %lld waiting %d error %08lx active file %lld\n",
+            app.temporary,app.desired_profile,!!app.change,(DWORD)app.slots[0].error,app.slots[0].saved.id);
+    return false;
+}
+
+static bool photo(WCHAR *dir,const WCHAR *leaf,COLORREF color)
+{
+    WdImage pixels={};
+    WdSource *s=calloc(1,sizeof(*s));
+    WdPoster *p=calloc(1,sizeof(*p));
+    bool ok=s && p && wd_join(s->path,WD_PATH,dir,leaf) && wd_image_new(&pixels,160,90,color) &&
+        wd_image_save(&pixels,s->path)==S_OK && wd_probe_source(app.job,s,p,nullptr)==S_OK &&
+        wd_store_add(app.db,s,p,0)==S_OK;
+    wd_image_free(&pixels);
+    free(s);
+    free(p);
+    return ok;
+}
+
+int wmain(void)
+{
+    wd_initialize();
+    if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 1;
+    int result=1;
+    WCHAR dir[WD_PATH],temp[WD_PATH],name[120];
+    swprintf(name,WD_LEN(name),L"control-%lu-%llu",GetCurrentProcessId(),GetTickCount64());
+    CHECK(GetFullPathNameW(L".",WD_PATH,dir,nullptr) && wd_join(dir,WD_PATH,dir,name));
+    CHECK(CreateDirectoryW(dir,nullptr) && SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",dir));
+    CHECK(SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_OUTPUTS",L"3"));
+    app.headless=true;
+    app.topology=1;
+    app.count=app.total=wd_outputs(app.displays);
+    CHECK(app.count==3);
+    for (int i=0;i<3;i++) app.links[i]=(Link){.owner=i,.members=1u<<i};
+    app.prefs=wd_defaults();
+    app.db=wd_store_open();
+    app.job=wd_job();
+    app.window=CreateWindowExW(0,L"Static",L"Test",0,0,0,0,0,HWND_MESSAGE,nullptr,GetModuleHandleW(nullptr),nullptr);
+    CHECK(app.job && app.db && app.window);
+    CHECK(photo(dir,L"Море.png",RGB(0,44,160)) && photo(dir,L"Вечер.png",RGB(50,28,5)));
+    CHECK(dispatch((WdCommand){.op=WD_GROUP,.members=7,.layout=WD_SPAN,.asset={.id=2}},nullptr));
+    CHECK(wait_for(0,2,7));
+    int64_t span=0,base=0;
+    CHECK(wd_profile_save(app.db,L"Вечер",app.displays,3,&span)==S_OK);
+    CHECK(dispatch((WdCommand){.op=WD_CLEAR,.index=2},nullptr));
+    CHECK(dispatch((WdCommand){.op=WD_SET,.asset={.id=1}},nullptr) && wait_for(0,1,1));
+    CHECK(wd_profile_save(app.db,L"Обычный",app.displays,3,&base)==S_OK);
+    int64_t id=0;
+    WdRule rule={.target=L"Example.exe",.reaction=WD_RULE_PAUSE,.enabled=true};
+    CHECK(wd_rule_write(app.db,&rule,&id)==S_OK);
+    rule.target=L"D:\\Игры\\Example.exe";
+    rule.reaction=WD_RULE_MUTE;
+    rule.profile=span;
+    CHECK(wd_rule_write(app.db,&rule,&id)==S_OK && wd_controls_load()==S_OK);
+    wd_rule_select(L"C:\\Programs\\Example.exe",2);
+    wd_refresh();
+    CHECK(app.reactions[1]==WD_RULE_PAUSE && app.reactions[0]==WD_RULE_DEFAULT && !app.change);
+    app.prefs.sound=true;
+    app.prefs.speaker=1;
+    wd_rule_select(L"d:\\ИГРЫ\\example.exe",2);
+    CHECK(wait_for(span,2,7));
+    CHECK(!wd_group_volume(7) && app.prefs.volume>0 && app.prefs.sound);
+    wd_rule_select(L"D:\\Игры\\Example.exe",1);
+    CHECK(wd_group_volume(7)==app.prefs.volume && app.rule_id==id);
+    WdStatus status={};
+    CHECK(dispatch((WdCommand){.op=WD_STATUS},&status));
+    CHECK(status.temporary==span && status.rule_id==id && status.screen[0].rule==WD_RULE_MUTE);
+    CHECK(wd_store_assignment(app.db,app.displays[0].key).id==1);
+    CHECK(!wd_store_assignment(app.db,app.displays[2].key).id);
+    wd_rule_select(nullptr,0);
+    CHECK(wait_for(0,1,1) && !app.slots[1].saved.id && !app.slots[2].saved.id);
+    // Focus can change again before the staged host finishes decoding.
+    wd_rule_select(L"D:\\Игры\\Example.exe",7);
+    wd_refresh();
+    wd_rule_select(nullptr,0);
+    CHECK(wait_for(0,1,1));
+    wd_rule_select(L"D:\\Игры\\Example.exe",1);
+    CHECK(wait_for(span,2,7));
+    CHECK(dispatch((WdCommand){.op=WD_GROUP,.members=3,.layout=WD_DUPLICATE,.asset={.id=1}},&status));
+    CHECK(status.deferred && status.temporary==span && status.screen[0].asset.id==2);
+    CHECK(dispatch((WdCommand){.op=WD_SET,.index=1,.asset={.id=2,.fit=WD_CONTAIN}},&status));
+    CHECK(status.deferred && status.screen[0].layout==WD_SPAN);
+    wd_rule_select(nullptr,0);
+    CHECK(wait_for(0,2,3) && app.slots[0].saved.fit==WD_CONTAIN && !app.slots[2].saved.id);
+    CHECK(dispatch((WdCommand){.op=WD_PROFILE,.asset={.id=base}},nullptr) && wait_for(0,1,1));
+    CHECK(dispatch((WdCommand){.op=WD_GLOBAL,.manual=WD_PAUSE},nullptr));
+    wd_rule_select(L"D:\\Игры\\Example.exe",1);
+    wd_refresh();
+    CHECK(app.manual==WD_PAUSE && app.change && !app.temporary && app.slots[0].saved.id==1);
+    wd_rule_select(nullptr,0);
+    wd_refresh();
+    CHECK(app.manual==WD_PAUSE && !app.change && !app.temporary);
+    CHECK(dispatch((WdCommand){.op=WD_GLOBAL,.manual=WD_AUTO},nullptr));
+    // Check an OS registration conflict on our own message-only window. No
+    // input is synthesized. The temporary registration is removed on exit.
+    WdShortcut key={.action=WD_KEY_TOGGLE};
+    CHECK(wd_key_parse(L"Ctrl+Alt+Shift+F23",&key));
+    CHECK(wd_key_write(app.db,&key,&id)==S_OK);
+    bool reserved=RegisterHotKey(app.window,32000,key.mods|MOD_NOREPEAT,key.key)!=FALSE;
+    app.headless=false;
+    CHECK(wd_controls_load()==S_OK && app.key_conflicts==1 && !app.registered);
+    if (reserved) {
+        CHECK(UnregisterHotKey(app.window,32000));
+        CHECK(wd_controls_load()==S_OK && !app.key_conflicts && app.registered==1);
+    } else {
+        puts("System owns test chord. Verifying command processing without registration.");
+        app.registered=1;
+    }
+    app.headless=true;
+    wd_hotkey(WD_HOTKEY_FIRST,MAKELPARAM(key.mods,VK_F22));
+    CHECK(app.manual==WD_AUTO);
+    wd_hotkey(WD_HOTKEY_FIRST,MAKELPARAM(key.mods,key.key));
+    CHECK(app.manual==WD_PAUSE);
+    wd_hotkey(WD_HOTKEY_FIRST,MAKELPARAM(key.mods,key.key));
+    CHECK(app.manual==WD_AUTO);
+    app.bindings.keys[0].action=WD_KEY_QUIETER;
+    unsigned volume=app.prefs.volume;
+    wd_hotkey(WD_HOTKEY_FIRST,MAKELPARAM(key.mods,key.key));
+    CHECK(app.prefs.volume+5==volume);
+    app.bindings.keys[0].action=WD_KEY_MUTE;
+    wd_hotkey(WD_HOTKEY_FIRST,MAKELPARAM(key.mods,key.key));
+    CHECK(!app.prefs.sound);
+    app.bindings.keys[0].action=WD_KEY_PROFILE;
+    app.bindings.keys[0].profile=span;
+    wd_hotkey(WD_HOTKEY_FIRST,MAKELPARAM(key.mods,key.key));
+    CHECK(wait_for(0,2,7));
+    CHECK(dispatch((WdCommand){.op=WD_PROFILE,.asset={.id=base}},nullptr) && wait_for(0,1,1));
+    // The alternate source is gone. Keep the existing desktop, report the
+    // failure, and do not retry on unrelated window events.
+    CHECK(wd_join(temp,WD_PATH,dir,L"Вечер.png") && DeleteFileW(temp));
+    wd_rule_select(L"D:\\Игры\\Example.exe",1);
+    wd_refresh();
+    CHECK(app.profile_failed && !app.temporary && !app.change && app.slots[0].saved.id==1);
+    for (int i=0;i<5;i++) { wd_refresh(); CHECK(!app.change && app.profile_failed); }
+    wd_rule_select(nullptr,0);
+    CHECK(!app.profile_failed);
+    result=0;
+cleanup:
+    wd_controls_close();
+    if (app.window) DestroyWindow(app.window);
+    wd_layout_cancel(S_OK);
+    for (int i=0;i<app.count;i++) wd_reset_slot(&app.slots[i]);
+    if (app.job) CloseHandle(app.job);
+    wd_store_close(app.db);
+    if (!result) {
+        if (wd_data(temp,L"library.db")) DeleteFileW(temp);
+        if (wd_join(temp,WD_PATH,dir,L"Море.png")) DeleteFileW(temp);
+        RemoveDirectoryW(dir);
+        puts("Foreground rule priority, per-panel mute, temporary layout, base edits, cancellation and shortcuts OK");
+    }
+    CoUninitialize();
+    return result;
+}

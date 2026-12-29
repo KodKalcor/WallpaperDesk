@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { TRAY_MESSAGE=WM_APP+1, REFRESH=WM_APP+2, ID_TRAY=1, TIMER_WINDOWS=2,
+enum { TRAY_MESSAGE=WM_APP+1, REFRESH=WM_APP+2, TIMER_WINDOWS=2,
        TIMER_CLOSE=3, TIMER_DISPLAY=4, TIMER_EXPLORER=5, SHELL_ICON=101,
        MENU_OPEN=1, MENU_NEXT, MENU_HOLD, MENU_AUTO, MENU_UNLOAD, MENU_EXIT, MENU_SOUND };
 
@@ -133,6 +133,7 @@ static void topology(bool force)
     if (changed || force) {
         wd_layout_cancel(S_OK);
         app.temporary=0;
+        app.profile_failed=app.restore_base=false;
         for (int i=0;i<app.count;i++) wd_reset_slot(&app.slots[i]);
         app.total=total;
         app.count=count;
@@ -229,11 +230,18 @@ static void reconcile(int i,uint64_t now)
     s->error=S_OK;
 }
 
-static void refresh(void)
+void wd_refresh(void)
 {
-    if (app.rescan && !app.headless)
+    if (app.restore_base) {
+        topology(true);
+        app.profile_failed=true;
+    }
+    if (app.rescan && !app.headless) {
         wd_visibility(app.displays,app.count,app.covered,&app.fullscreen);
+        wd_foreground();
+    }
     app.rescan=false;
+    wd_rule_apply();
     uint64_t now=GetTickCount64();
     for (int i=0;i<app.count;i++) {
         if (!owner(i)) continue;
@@ -245,6 +253,8 @@ static void refresh(void)
     }
     app.refresh=false;
     wd_layout_pump(now);
+    if (app.restore_base) app.refresh=true;
+    else if (!app.change && app.desired_profile!=app.temporary && !app.profile_failed) wd_rule_apply();
     notify();
 }
 
@@ -417,14 +427,14 @@ static void status(WdStatus *r,HRESULT result)
     *r=(WdStatus){.result=result,.manual=app.manual,.prefs=app.prefs,.pid=GetCurrentProcessId(),
         .topology=app.topology,.count=app.count,.total=app.total,.safe=app.safe,
         .battery=app.battery,.locked=inactive(),.switching=app.change ? app.change->mask : 0,
-        .temporary=app.temporary};
+        .temporary=app.temporary,.rule_id=app.rule_id,.key_conflicts=app.key_conflicts};
     for (int i=0;i<app.count;i++) {
         Link *link=&app.links[i];
         Slot *s=&app.slots[link->owner];
         WdChild *c=&s->player;
         WdScreen *a=&r->screen[i];
         *a=(WdScreen){.bounds=app.displays[i].bounds,.asset=s->saved,
-            .pending=s->pending ? s->wanted.id : 0,.reason=s->decision.reason,.error=s->error,
+            .pending=s->pending ? s->wanted.id : 0,.reason=s->decision.reason,.error=s->error,.rule=app.reactions[i],
             .covered=app.covered[i],.primary=app.displays[i].primary,.available=app.displays[i].key[0]!=0};
         if (s->active) {
             a->playlist=s->active->list.info.id;
@@ -461,9 +471,17 @@ static void status(WdStatus *r,HRESULT result)
     }
 }
 
+static bool edit_base(const WdCommand *c)
+{
+    if (!app.temporary && !(app.change && app.change->temporary && app.change->profile)) return false;
+    return c->op==WD_SET || c->op==WD_CLEAR || c->op==WD_GROUP || c->op==WD_PROFILE ||
+           c->op==WD_CLEAR_ALL || c->op==WD_PLAY_LIST || c->op==WD_STOP_LIST;
+}
+
 static HRESULT execute(const WdCommand *c)
 {
     int i=c->index;
+    if (edit_base(c)) return wd_base_edit(c);
     if (c->op==WD_SET || c->op==WD_CLEAR || c->op==WD_NEXT || c->op==WD_CANCEL ||
         c->op==WD_PLAY_LIST || c->op==WD_STOP_LIST || c->op==WD_PREVIOUS) {
         if (i>=app.count || (c->topology && c->topology!=app.topology)) return WD_E_DISPLAY;
@@ -472,6 +490,7 @@ static HRESULT execute(const WdCommand *c)
     }
     switch (c->op) {
     case WD_STATUS: return S_OK;
+    case WD_BINDINGS: return wd_controls_load();
     case WD_GROUP: case WD_PROFILE: return wd_layout_request(c,false);
     case WD_OPEN: return library();
     case WD_SET: return assign(i,c->asset);
@@ -545,7 +564,12 @@ static HRESULT execute(const WdCommand *c)
         for (int j=0;j<app.count;j++) {
             if (!owner(j)) continue;
             Slot *s=&app.slots[j];
-            if (c->asset.id && s->saved.id==c->asset.id) restore(j);
+            if (c->asset.id && s->saved.id==c->asset.id) {
+                if (app.temporary) {
+                    if (s->active) move_list(j,0);
+                    else assign(j,s->saved);
+                } else restore(j);
+            }
             else if (s->queued || (s->active && !s->pending)) {
                 Show *show=s->queued ? s->queued : s->active;
                 WdListInfo *info=&show->list.info;
@@ -581,11 +605,15 @@ static HRESULT execute(const WdCommand *c)
     return E_INVALIDARG;
 }
 
-static void handle(const WdCommand *c,WdStatus *r)
+void wd_dispatch(const WdCommand *c,WdStatus *r)
 {
+    bool deferred=edit_base(c);
     HRESULT hr=execute(c);
-    if (c->op!=WD_STATUS && c->op!=WD_OPEN && c->op!=WD_QUIT) refresh();
-    if (r) status(r,hr);
+    if (c->op!=WD_STATUS && c->op!=WD_OPEN && c->op!=WD_QUIT) wd_refresh();
+    if (r) {
+        status(r,hr);
+        r->deferred=deferred && SUCCEEDED(hr);
+    }
 }
 
 static void context_menu(void)
@@ -619,14 +647,14 @@ static void context_menu(void)
     PostMessageW(app.window,WM_NULL,0,0);
     if (id==MENU_OPEN) library();
     if (id==MENU_EXIT) app.ending=true;
-    if (id==MENU_NEXT) handle(&(WdCommand){.op=WD_NEXT},nullptr);
+    if (id==MENU_NEXT) wd_dispatch(&(WdCommand){.op=WD_NEXT},nullptr);
     if (id==MENU_SOUND) {
         WdSettings prefs=app.prefs;
         prefs.sound=!prefs.sound;
-        handle(&(WdCommand){.op=WD_PREFS,.prefs=prefs},nullptr);
+        wd_dispatch(&(WdCommand){.op=WD_PREFS,.prefs=prefs},nullptr);
     }
     if (id==MENU_AUTO || id==MENU_HOLD || id==MENU_UNLOAD)
-        handle(&(WdCommand){.op=WD_GLOBAL,.manual=id==MENU_HOLD ? WD_PAUSE :
+        wd_dispatch(&(WdCommand){.op=WD_GLOBAL,.manual=id==MENU_HOLD ? WD_PAUSE :
                                 id==MENU_UNLOAD ? WD_UNLOAD : WD_AUTO},nullptr);
 }
 
@@ -636,8 +664,8 @@ static void CALLBACK window_event(HWINEVENTHOOK hook,DWORD event,HWND w,LONG obj
     if (!w || app.hook_pending || inactive() || app.manual==WD_UNLOAD ||
         (event>=EVENT_OBJECT_CREATE && (obj!=OBJID_WINDOW || child!=CHILDID_SELF)) ||
         (GetWindowLongPtrW(w,GWL_STYLE)&WS_CHILD)) return;
-    if (!app.prefs.pause_covered && app.prefs.preset!=WD_GAME) return;
-    bool active=false;
+    if (!app.bindings.count && !app.prefs.pause_covered && app.prefs.preset!=WD_GAME) return;
+    bool active=app.bindings.count!=0;
     for (int i=0;i<app.count;i++) {
         Slot *s=&app.slots[i];
         if ((s->saved.id && (s->active || s->kind==WD_VIDEO || app.prefs.preset==WD_GAME)) || s->pending) active=true;
@@ -682,6 +710,9 @@ static LRESULT CALLBACK controller_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp
         return 0;
     }
     switch (msg) {
+    case WM_HOTKEY:
+        wd_hotkey(wp,lp);
+        return 0;
     case WM_TIMER:
         KillTimer(window,wp);
         if (wp==TIMER_CLOSE) app.ending=true;
@@ -741,7 +772,7 @@ static void sooner(uint64_t *deadline,uint64_t other)
 static void loop(void)
 {
     while (!app.ending) {
-        if (app.refresh) refresh();
+        if (app.refresh) wd_refresh();
         if (app.refresh) continue;
         HANDLE events[2+6*WD_MAX_OUTPUTS]={wd_server_event(app.server)};
         DWORD n=1;
@@ -806,7 +837,7 @@ static int start(HINSTANCE instance,bool silent,bool safe)
     if (!RegisterClassExW(&wc)) return 3;
     app.window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,WD_CONTROLLER,WD_ID,WS_POPUP,
                                0,0,0,0,nullptr,nullptr,instance,nullptr);
-    if (!app.window || !(app.job=wd_job()) || !(app.db=wd_store_open()) || !(app.server=wd_server_open(handle))) {
+    if (!app.window || !(app.job=wd_job()) || !(app.db=wd_store_open()) || !(app.server=wd_server_open(wd_dispatch))) {
         if (!silent && !app.headless)
             MessageBoxW(nullptr,L"Не удалось открыть библиотеку или канал управления.",WD_ID,MB_ICONERROR);
         return 4;
@@ -814,14 +845,16 @@ static int start(HINSTANCE instance,bool silent,bool safe)
     app.prefs=wd_store_prefs(app.db);
     if (!app.headless) power();
     topology(true);
+    wd_controls_load();
     listen();
     tray(NIM_ADD);
-    refresh();
+    wd_refresh();
     if (!silent && FAILED(library()) && !app.headless)
         MessageBoxW(nullptr,L"Не найдено окно библиотеки. Распакуйте все файлы приложения вместе.",
                     WD_ID,MB_ICONERROR);
     loop();
     unlisten();
+    wd_controls_close();
     tray(NIM_DELETE);
     wd_server_close(app.server);
     HWND ui=library_window();

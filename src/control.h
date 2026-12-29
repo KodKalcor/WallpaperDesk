@@ -2,6 +2,9 @@
 #include "child.h"
 #include "desktop.h"
 #include "ipc.h"
+#include "bindings.h"
+
+enum { ID_TRAY=1, WD_HOTKEY_FIRST=0x5600 };
 
 typedef struct {
     WdPlaylist list;
@@ -57,7 +60,11 @@ typedef struct {
     Slot slots[WD_MAX_OUTPUTS];
     Link links[WD_MAX_OUTPUTS];
     LayoutChange *change;
-    int64_t temporary;
+    int64_t temporary, rule_id, desired_profile;
+    WdBindings bindings;
+    WdReaction reactions[WD_MAX_OUTPUTS];
+    unsigned key_conflicts, registered;
+    bool profile_failed, restore_base;
     bool covered[WD_MAX_OUTPUTS], fullscreen;
     int count, total;
     unsigned topology;
@@ -88,3 +95,12 @@ void wd_show_start(Slot *slot);
 HRESULT wd_layout_request(const WdCommand *c,bool temporary);
 void wd_layout_cancel(HRESULT reason);
 void wd_layout_pump(uint64_t now);
+HRESULT wd_base_edit(const WdCommand *command);
+void wd_rule_select(const WCHAR *path,unsigned mask);
+void wd_foreground(void);
+void wd_rule_apply(void);
+HRESULT wd_controls_load(void);
+void wd_controls_close(void);
+void wd_hotkey(WPARAM id,LPARAM chord);
+void wd_dispatch(const WdCommand *command,WdStatus *reply);
+void wd_refresh(void);
