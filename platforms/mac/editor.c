@@ -1,0 +1,450 @@
+#include "desk.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *const modes[]={"По кругу","Перемешать","Один проход","По часам"};
+static const char *const fits[]={"Заполнить","Вписать","Растянуть","По центру"};
+
+static Obj view(Obj item,Box position)
+{
+    A1(void,item,"setFrame:",Box,position);
+    PUT(GET(mac.window,"contentView"),"addSubview:",item);
+    return item;
+}
+
+static Obj label(const char *text,Box position,double size,bool bold)
+{
+    Obj item=A1(Obj,CLS("NSTextField"),"labelWithString:",Obj,wd_string(text));
+    Obj font=A1(Obj,CLS("NSFont"),bold ? "boldSystemFontOfSize:" : "systemFontOfSize:",double,size);
+    PUT(item,"setFont:",font);
+    A1(void,item,"setLineBreakMode:",long,4);
+    if (!bold && size<=12) PUT(item,"setTextColor:",GET(CLS("NSColor"),"secondaryLabelColor"));
+    return view(item,position);
+}
+
+static Obj button(const char *title,int command,Box rect)
+{
+    Obj b=A3(Obj,CLS("NSButton"),"buttonWithTitle:target:action:",Obj,wd_string(title),
+             Obj,mac.delegate,Sel,SEL("command:"));
+    A1(void,b,"setTag:",long,command);
+    return view(b,rect);
+}
+
+static void bind(Obj item,long code)
+{
+    PUT(item,"setTarget:",mac.delegate);
+    A1(void,item,"setAction:",Sel,SEL("command:"));
+    A1(void,item,"setTag:",long,code);
+}
+
+static Obj choice(Box rect,const char *const *labels,int count,int command)
+{
+    Obj item=A2(Obj,GET(CLS("NSPopUpButton"),"alloc"),"initWithFrame:pullsDown:",Box,rect,bool,false);
+    for (int i=0;i<count;i++) PUT(item,"addItemWithTitle:",wd_string(labels[i]));
+    if (command) bind(item,command);
+    view(item,rect);
+    wd_drop(item);
+    return item;
+}
+
+static Obj field(Box rect,const char *value,const char *hint)
+{
+    Obj item=A1(Obj,CLS("NSTextField"),"textFieldWithString:",Obj,wd_string(value));
+    PUT(item,"setPlaceholderString:",wd_string(hint));
+    PUT(item,"setToolTip:",wd_string(hint));
+    bind(item,SAVE_STEP);
+    return view(item,rect);
+}
+
+static const char *text_value(Obj field)
+{
+    return A0(const char *,GET(field,"stringValue"),"UTF8String");
+}
+
+static void set_string(Obj field,const char *value)
+{
+    if (field) PUT(field,"setStringValue:",wd_string(value));
+}
+
+void mac_info(const char *text)
+{
+    set_string(mac.editor_status,text);
+    if (mac.editor_status) PUT(mac.editor_status,"setToolTip:",wd_string(text));
+}
+
+static int selected(Obj item) { return (int)A0(long,item,"indexOfSelectedItem"); }
+static void select_at(Obj item,int index) { A1(void,item,"selectItemAtIndex:",long,index); }
+
+static void show_step(void)
+{
+    int i=mac.selected;
+    bool valid=i>=0 && (unsigned)i<mac.draft.plan.deck.count;
+    WdStep step=valid ? mac.draft.plan.deck.steps[i] : (WdStep){};
+    char buf[32];
+    snprintf(buf,sizeof(buf),"%u",step.seconds);
+    set_string(mac.seconds,buf);
+    snprintf(buf,sizeof(buf),"%02u:%02u",step.minute/60,step.minute%60);
+    set_string(mac.minute,buf);
+    select_at(mac.fit,step.fit);
+    FLAG(mac.seconds,"setEnabled:",valid && mac.draft.plan.mode!=WD_DAILY);
+    FLAG(mac.minute,"setEnabled:",valid);
+    FLAG(mac.fit,"setEnabled:",valid);
+}
+
+static void reload(int row)
+{
+    mac.syncing=true;
+    unsigned count=mac.draft.plan.deck.count;
+    mac.selected=!count ? -1 : row<0 ? 0 : (unsigned)row>=count ? (int)count-1 : row;
+    select_at(mac.mode,mac.draft.plan.mode);
+    ACTION(mac.table,"reloadData");
+    if (mac.selected>=0) {
+        Obj set=A1(Obj,CLS("NSIndexSet"),"indexSetWithIndex:",unsigned long,mac.selected);
+        A2(void,mac.table,"selectRowIndexes:byExtendingSelection:",Obj,set,bool,false);
+        A1(void,mac.table,"scrollRowToVisible:",long,mac.selected);
+    }
+    show_step();
+    mac.syncing=false;
+}
+
+static long row_count(Obj self,Sel selector,Obj table)
+{
+    (void)self; (void)selector; (void)table;
+    return (long)mac.draft.plan.deck.count;
+}
+
+static Obj row_value(Obj self,Sel selector,Obj table,Obj column,long row)
+{
+    (void)self; (void)selector; (void)table;
+    const WdPlan *p=&mac.draft.plan;
+    if (row<0 || (unsigned long)row>=p->deck.count) return wd_string("");
+    const WdStep *step=&p->deck.steps[row];
+    const char *path=p->paths[row];
+    char value[64];
+    switch (A0(int,GET(column,"identifier"),"intValue")) {
+        case 0: snprintf(value,sizeof(value),"%ld",row+1); break;
+        case 1: {
+            const char *base=strrchr(path,'/');
+            return wd_string(base ? base+1 : path);
+        }
+        case 2:
+            if (p->mode==WD_DAILY) snprintf(value,sizeof(value),"%02u:%02u",step->minute/60,step->minute%60);
+            else if (step->seconds) snprintf(value,sizeof(value),"%u с",step->seconds);
+            else return wd_string(mac.draft.video[row] ? "До конца" : "60 с");
+            break;
+        case 3: return wd_string(fits[step->fit]);
+        default: return wd_string("");
+    }
+    return wd_string(value);
+}
+
+static bool commit_step(void)
+{
+    if (mac.syncing || mac.selected<0) return true;
+    if (!album_edit(&mac.draft,(unsigned)mac.selected,text_value(mac.seconds),
+                    text_value(mac.minute),selected(mac.fit))) {
+        mac_info("Проверьте длительность от 0 до 86 400 и время в формате ЧЧ:ММ");
+        return false;
+    }
+    return true;
+}
+
+static void changed(Obj self,Sel selector,Obj notification)
+{
+    (void)self; (void)selector; (void)notification;
+    if (mac.syncing) return;
+    int target=(int)A0(long,mac.table,"selectedRow");
+    if (target==mac.selected) return;
+    if (!commit_step()) {
+        if (mac.selected>=0) {
+            mac.syncing=true;
+            Obj set=A1(Obj,CLS("NSIndexSet"),"indexSetWithIndex:",unsigned long,mac.selected);
+            A2(void,mac.table,"selectRowIndexes:byExtendingSelection:",Obj,set,bool,false);
+            mac.syncing=false;
+        }
+        return;
+    }
+    reload(target);
+}
+
+bool mac_editor_class(Obj cls)
+{
+    return wd_method(cls,"numberOfRowsInTableView:",(Method)row_count,"q@:@") &&
+           wd_method(cls,"tableView:objectValueForTableColumn:row:",(Method)row_value,"@@:@@q") &&
+           WATCH(cls,"tableViewSelectionDidChange:",changed);
+}
+
+static void make_table(void)
+{
+    Box rect=box(24,222,532,268);
+    Obj scroll=A1(Obj,GET(CLS("NSScrollView"),"alloc"),"initWithFrame:",Box,rect);
+    FLAG(scroll,"setHasVerticalScroller:",true);
+    FLAG(scroll,"setAutohidesScrollers:",true);
+    A1(void,scroll,"setBorderType:",unsigned long,2);
+    Obj table=A1(Obj,GET(CLS("NSTableView"),"alloc"),"initWithFrame:",Box,box(0,0,510,260));
+    mac.table=table;
+    A1(void,table,"setRowHeight:",double,30);
+    FLAG(table,"setUsesAlternatingRowBackgroundColors:",true);
+    FLAG(table,"setAllowsMultipleSelection:",false);
+    static const char *const titles[]={"№","Файл","Показ","Масштаб"};
+    static const double widths[]={36,252,89,106};
+    for (int i=0;i<4;i++) {
+        char number[2]={(char)('0'+i),0};
+        Obj column=A1(Obj,GET(CLS("NSTableColumn"),"alloc"),"initWithIdentifier:",Obj,wd_string(number));
+        PUT(column,"setTitle:",wd_string(titles[i]));
+        FLAG(column,"setEditable:",false);
+        A1(void,column,"setWidth:",double,widths[i]);
+        PUT(table,"addTableColumn:",column);
+        wd_drop(column);
+    }
+    PUT(table,"setDataSource:",mac.delegate);
+    PUT(table,"setDelegate:",mac.delegate);
+    PUT(scroll,"setDocumentView:",table);
+    view(scroll,rect);
+    wd_drop(table);
+    wd_drop(scroll);
+}
+
+static Obj path_add(Obj folder,const char *part)
+{
+    return A1(Obj,folder,"stringByAppendingPathComponent:",Obj,wd_string(part));
+}
+
+static const char *saved_file(bool create)
+{
+    Obj folder=path_add(oc.home(),"Library/Application Support/WallpaperDesk");
+    if (create && !A4(bool,GET(CLS("NSFileManager"),"defaultManager"),
+                     "createDirectoryAtPath:withIntermediateDirectories:attributes:error:",
+                     Obj,folder,bool,true,Obj,nullptr,Obj *,nullptr)) return nullptr;
+    return A0(const char *,path_add(folder,"current.wdlist"),"fileSystemRepresentation");
+}
+
+static bool examples(void)
+{
+    Obj bundle=GET(CLS("NSBundle"),"mainBundle");
+    Obj path=path_add(GET(bundle,"resourcePath"),"examples/Tour.wdlist");
+    const char *file=A0(const char *,path,"fileSystemRepresentation");
+    return file && album_open(&mac.draft,file);
+}
+
+static void open_file(bool list)
+{
+    Obj panel=GET(CLS("NSOpenPanel"),"openPanel");
+    FLAG(panel,"setAllowsMultipleSelection:",!list);
+    FLAG(panel,"setCanChooseDirectories:",false);
+    FLAG(panel,"setCanChooseFiles:",true);
+    Obj types=GET(CLS("NSMutableArray"),"array");
+    static const char *const media[]={"jpg","jpeg","png","webp","bmp","mp4","m4v","mov","heic","heif"};
+    if (list) PUT(types,"addObject:",wd_string("wdlist"));
+    else for (unsigned i=0;i<sizeof(media)/sizeof(*media);i++) PUT(types,"addObject:",wd_string(media[i]));
+    PUT(panel,"setAllowedFileTypes:",types);
+    if (A0(long,panel,"runModal")!=1) return;
+    Obj urls=GET(panel,"URLs");
+    unsigned long count=A0(unsigned long,urls,"count");
+    if (!count || count>WD_STEPS) { mac_error("Выберите от 1 до 512 файлов."); return; }
+    const char *files[WD_STEPS];
+    for (unsigned long i=0;i<count;i++) {
+        files[i]=mac_file(A1(Obj,urls,"objectAtIndex:",unsigned long,i));
+        if (!files[i]) { mac_error("Выберите локальный файл."); return; }
+    }
+    unsigned start=list ? 0 : mac.draft.plan.deck.count;
+    if (!(list ? album_open(&mac.draft,files[0]) : album_append(&mac.draft,files,(unsigned)count))) {
+        mac_error("Проверьте пути, форматы и число шагов. Максимум — 512.");
+        return;
+    }
+    reload((int)start);
+    mac_info("Выберите шаг, чтобы изменить время или масштаб");
+}
+
+static bool valid(void)
+{
+    if (!mac.draft.plan.deck.count) { mac_error("Добавьте фото или видео."); return false; }
+    if (!wd_steps_valid(mac.draft.plan.deck.steps,mac.draft.plan.deck.count,mac.draft.plan.mode)) {
+        mac_error("Задайте каждому шагу отдельную минуту начала.");
+        return false;
+    }
+    return true;
+}
+
+static void save_file(void)
+{
+    if (!valid()) return;
+    Obj panel=GET(CLS("NSSavePanel"),"savePanel");
+    PUT(panel,"setNameFieldStringValue:",wd_string("Сценарий.wdlist"));
+    Obj types=A1(Obj,CLS("NSArray"),"arrayWithObject:",Obj,wd_string("wdlist"));
+    PUT(panel,"setAllowedFileTypes:",types);
+    if (A0(long,panel,"runModal")!=1) return;
+    const char *path=mac_file(GET(panel,"URL"));
+    if (!album_save(&mac.draft,path)) mac_error("Не удалось записать файл плейлиста.");
+    else mac_info("Плейлист сохранён");
+}
+
+static void apply(bool preview)
+{
+    if (!valid()) return;
+    WdOptions copy;
+    wd_options_init(&copy);
+    if (!album_copy(&copy,&mac.draft) || !mac_execute(&copy,preview)) {
+        mac_error("Проверьте подключение экрана и список файлов.");
+    } else if (!preview) {
+        Obj prefs=GET(CLS("NSUserDefaults"),"standardUserDefaults");
+        A2(void,prefs,"setInteger:forKey:",long,mac.draft.volume,Obj,wd_string("volume"));
+        A2(void,prefs,"setBool:forKey:",bool,!mac.draft.auto_pause,Obj,wd_string("keepPlaying"));
+        if (!album_save(&mac.draft,saved_file(true))) mac_error("Показ запущен. Сохранить последний список не удалось.");
+    }
+    wd_plan_release(&copy.plan);
+}
+
+static void show_volume(void)
+{
+    char text[24];
+    snprintf(text,sizeof(text),"%d %%",mac.draft.volume);
+    set_string(mac.level,mac.draft.volume ? text : "Выкл.");
+}
+
+void mac_command(long command)
+{
+    if (mac.syncing) return;
+    mac.draft.screen=selected(mac.screens)+1;
+    mac.draft.auto_pause=A0(long,mac.automatic,"state")==1;
+    if (command==VOLUME) {
+        mac.draft.volume=(int)(A0(double,mac.volume,"doubleValue")+0.5);
+        mac_audio(mac.draft.volume);
+        show_volume();
+        return;
+    }
+    if (command==SELECT_DISPLAY) {
+        mac_select_screen(mac.draft.screen);
+        return;
+    }
+    if (command!=REMOVE && !commit_step()) return;
+    unsigned index=(unsigned)mac.selected;
+    switch (command) {
+        case SAVE_STEP: reload(mac.selected); break;
+        case ADD_FILES: open_file(false); break;
+        case IMPORT_FILE: open_file(true); break;
+        case EXPORT_FILE: save_file(); break;
+        case EXAMPLE:
+            if (examples()) reload(0);
+            else mac_error("Не найдена папка примеров приложения.");
+            break;
+        case ORDER:
+            album_order(&mac.draft,selected(mac.mode));
+            reload(mac.selected);
+            break;
+        case MOVE_UP: case MOVE_DOWN: {
+            int move=command==MOVE_UP ? -1 : 1;
+            if (album_move(&mac.draft,index,move)) reload(mac.selected+move);
+            break;
+        }
+        case REPEAT:
+            if (album_repeat(&mac.draft,index)) reload(mac.selected+1);
+            else mac_info("Выберите шаг для повторения. Предел — 512 шагов");
+            break;
+        case REMOVE:
+            if (album_remove(&mac.draft,index)) reload(mac.selected);
+            break;
+        case SYSTEM_PHOTO:
+            if (index>=mac.draft.plan.deck.count || mac.draft.video[index])
+                mac_error("Для системного фона выберите фотографию.");
+            else if (mac_system_photo(mac.draft.plan.paths[index],mac.draft.screen))
+                mac_info("Фотография установлена в настройках macOS");
+            else mac_error("macOS не удалось установить фотографию.");
+            break;
+        case PREVIEW: case APPLY: apply(command==PREVIEW); break;
+    }
+}
+
+void mac_displays(void)
+{
+    int was=selected(mac.screens);
+    ACTION(mac.screens,"removeAllItems");
+    for (int i=1;i<=WD_MAX_OUTPUTS;i++) {
+        Obj screen=mac_screen(i);
+        if (!screen) break;
+        char title[1024];
+        const char *name=A0(const char *,GET(screen,"localizedName"),"UTF8String");
+        snprintf(title,sizeof(title),"%d · %s",i,name ? name : "Экран");
+        PUT(mac.screens,"addItemWithTitle:",wd_string(title));
+    }
+    int count=(int)A0(long,mac.screens,"numberOfItems");
+    if (count) select_at(mac.screens,was>=0 && was<count ? was : 0);
+    mac.draft.screen=selected(mac.screens)+1;
+}
+
+static void create_editor(void)
+{
+    mac.selected=-1;
+    mac.syncing=true;
+    Obj prefs=GET(CLS("NSUserDefaults"),"standardUserDefaults");
+    if (!mac.draft.plan.deck.count) {
+        const char *file=saved_file(false);
+        if (!file || !album_open(&mac.draft,file)) examples();
+    }
+    long level=A1(long,prefs,"integerForKey:",Obj,wd_string("volume"));
+    mac.draft.volume=level>=0 && level<=100 ? (int)level : 0;
+    mac.draft.auto_pause=!A1(bool,prefs,"boolForKey:",Obj,wd_string("keepPlaying"));
+    mac.window=mac_window(box(0,0,856,604),1|2|4,"WallpaperDesk");
+    ACTION(mac.window,"center");
+    label("WallpaperDesk",box(24,550,300,32),24,true);
+    label("Разработчик — KodKalcor   ·   Издатель — VARNETH INTERACTIVE",box(362,558,470,18),12,false);
+    button("Добавить…",ADD_FILES,box(19,506,123,32));
+    button("Открыть…",IMPORT_FILE,box(141,506,118,32));
+    button("Сохранить…",EXPORT_FILE,box(257,506,130,32));
+    button("Примеры",EXAMPLE,box(386,506,111,32));
+    label("Порядок",box(568,511,78,20),13,false);
+    mac.mode=choice(box(635,506,199,30),modes,WD_ORDER_COUNT,ORDER);
+    make_table();
+    label("Настройки шага",box(576,461,258,23),16,true);
+    label("Длительность, с",box(576,425,136,18),13,false);
+    mac.seconds=field(box(719,421,111,25),"0","0–86400");
+    label("0 — до конца видео или 60 с для фото",box(576,399,258,18),11,false);
+    label("Время начала",box(576,365,136,18),13,false);
+    mac.minute=field(box(719,361,111,25),"00:00","ЧЧ:ММ");
+    label("Масштаб",box(576,326,107,18),13,false);
+    mac.fit=choice(box(656,320,178,30),fits,WD_FIT_COUNT,SAVE_STEP);
+    button("Выше",MOVE_UP,box(571,273,126,32));
+    button("Ниже",MOVE_DOWN,box(702,273,133,32));
+    button("Повторить",REPEAT,box(571,234,126,32));
+    button("Удалить",REMOVE,box(702,234,133,32));
+    label("Экран",box(24,176,68,20),13,true);
+    mac.screens=choice(box(82,170,284,30),nullptr,0,SELECT_DISPLAY);
+    mac_displays();
+    label("Громкость",box(397,176,100,20),13,true);
+    mac.volume=NEW("NSSlider");
+    A1(void,mac.volume,"setMinValue:",double,0.0);
+    A1(void,mac.volume,"setMaxValue:",double,100.0);
+    A1(void,mac.volume,"setDoubleValue:",double,mac.draft.volume);
+    FLAG(mac.volume,"setContinuous:",true);
+    bind(mac.volume,VOLUME);
+    view(mac.volume,box(488,172,270,24));
+    wd_drop(mac.volume);
+    mac.level=label("",box(766,176,64,18),13,false);
+    show_volume();
+    mac.automatic=A3(Obj,CLS("NSButton"),"checkboxWithTitle:target:action:",Obj,
+        wd_string("Пауза, когда фон закрыт окнами"),Obj,nullptr,Sel,nullptr);
+    A1(void,mac.automatic,"setState:",long,mac.draft.auto_pause ? 1 : 0);
+    view(mac.automatic,box(24,129,327,26));
+    button("Назад",PREVIOUS,box(372,126,97,32));
+    button("Пауза / Пуск",PAUSE,box(470,126,136,32));
+    button("Дальше",NEXT,box(606,126,108,32));
+    button("Стоп",STOP,box(717,126,118,32));
+    mac.editor_status=label("Задайте порядок показа и выберите экран",box(24,80,802,20),12,false);
+    Obj system=button("Установить фото в macOS",SYSTEM_PHOTO,box(19,23,244,36));
+    PUT(system,"setToolTip:",wd_string("Поменять системный фон. Фотография останется после закрытия приложения."));
+    button("Просмотр",PREVIEW,box(510,23,138,36));
+    Obj start=button("Применить обои",APPLY,box(651,23,184,36));
+    PUT(start,"setKeyEquivalent:",wd_string("\r"));
+    mac.syncing=false;
+    reload(0);
+}
+
+void mac_show(void)
+{
+    mac.interactive=true;
+    (void)A1(bool,mac.app,"setActivationPolicy:",long,0);
+    if (!mac.window) create_editor();
+    FLAG(mac.app,"activateIgnoringOtherApps:",true);
+    PUT(mac.window,"makeKeyAndOrderFront:",nullptr);
+}

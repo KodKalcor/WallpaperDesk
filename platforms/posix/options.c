@@ -28,6 +28,7 @@ static int usage(int rc)
         "  --order loop|shuffle|once    --seconds 0..86400   --volume 0..100\n"
         "  --fit cover|contain|stretch|center    --screen N (1-based)\n"
 #ifdef __APPLE__
+        "  wallpaperdesk --gui [--playlist PATH.wdlist]\n"
         "  --backend auto|mac|preview\n"
 #else
 #ifdef WD_GTK
@@ -107,6 +108,9 @@ static int kind(const char *path)
 {
     const char *ext=strrchr(path,'.');
     if (!ext) return -1;
+#ifdef __APPLE__
+    if (!strcasecmp(ext,".heic") || !strcasecmp(ext,".heif")) return WD_PHOTO;
+#endif
     if (!strcasecmp(ext,".jpg") || !strcasecmp(ext,".jpeg") || !strcasecmp(ext,".png") ||
         !strcasecmp(ext,".webp") || !strcasecmp(ext,".bmp")) return WD_PHOTO;
     if (!strcasecmp(ext,".mp4") || !strcasecmp(ext,".mov") || !strcasecmp(ext,".m4v") ||

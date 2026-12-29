@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>WallpaperDesk</string>
+    <key>CFBundleDisplayName</key><string>WallpaperDesk</string>
+    <key>CFBundleExecutable</key><string>WallpaperDesk</string>
+    <key>CFBundleIdentifier</key><string>io.github.kodkalcor.wallpaperdesk</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleIconFile</key><string>WallpaperDesk.icns</string>
+    <key>CFBundleDevelopmentRegion</key><string>ru</string>
+    <key>CFBundleShortVersionString</key><string>@PROJECT_VERSION@</string>
+    <key>CFBundleVersion</key><string>@PROJECT_VERSION@</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSHumanReadableCopyright</key><string>Copyright © 2026 KodKalcor</string>
+    <key>WDDeveloper</key><string>KodKalcor</string>
+    <key>WDPublisher</key><string>VARNETH INTERACTIVE</string>
+    <key>WDPublisherURL</key><string>https://varneth.ru/</string>
+</dict>
+</plist>
