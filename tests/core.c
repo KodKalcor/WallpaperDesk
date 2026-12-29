@@ -26,7 +26,7 @@ int main(void)
     }
     WdRect left = {-1920,0,1920,1080}, right = {0,0,1920,1080};
     WdRect panels[]={left,right,{1920,-420,1080,1920}};
-    WdRect canvas=wd_canvas(panels,2);
+    WdRect canvas=wd_layout_bounds(panels,2);
     CHECK(canvas.x==-1920 && canvas.y==0 && canvas.w==3840 && canvas.h==1080);
     WdBlit a1=wd_viewport(4096,2160,WD_COVER,canvas,left);
     WdBlit b1=wd_viewport(4096,2160,WD_COVER,canvas,right);
@@ -35,13 +35,21 @@ int main(void)
     CHECK(a1.target.x==0 && b1.target.x==0 && b1.target.w==1920);
     WdBlit small=wd_viewport(320,180,WD_CENTER,canvas,right);
     CHECK(small.source.x==160 && small.source.w==160 && small.target.y==450);
-    WdRect world=wd_canvas(panels,3);
+    WdRect world=wd_layout_bounds(panels,3);
     CHECK(world.x==-1920 && world.y==-420 && world.w==4920 && world.h==1920);
     CHECK(!wd_viewport(320,180,WD_CENTER,world,panels[2]).target.w);
     CHECK(!wd_viewport(320,180,WD_CONTAIN,canvas,panels[2]).target.w);
-    CHECK(!wd_canvas(nullptr,1).w && !wd_canvas(panels,0).w && !wd_canvas(panels,9).w);
+    CHECK(!wd_layout_bounds(nullptr,1).w && !wd_layout_bounds(panels,0).w && !wd_layout_bounds(panels,9).w);
     WdRect overflow[]={{INT_MIN,0,1,1},{0,0,1,1},{INT_MAX,0,1,1}};
-    CHECK(!wd_canvas(overflow,2).w && !wd_canvas(overflow+2,1).w);
+    CHECK(!wd_layout_bounds(overflow,2).w && !wd_layout_bounds(overflow+2,1).w);
+    WdRect clip={11,31,91,47};
+    for (unsigned angle=0;angle<360;angle+=90) {
+        WdRect native=wd_unrotate(512,256,clip,angle);
+        WdRect back=wd_unrotate(angle%180 ? 256 : 512,angle%180 ? 512 : 256,native,(360-angle)%360);
+        CHECK(back.x==11 && back.y==31 && back.w==91 && back.h==47);
+    }
+    CHECK(wd_unrotate(512,256,clip,90).y==154);
+    CHECK(!wd_unrotate(512,256,clip,45).w);
     for (int w=1;w<=8192;w+=11) {
         WdBlit l=wd_viewport(w,999,WD_STRETCH,canvas,left);
         WdBlit r1=wd_viewport(w,999,WD_STRETCH,canvas,right);

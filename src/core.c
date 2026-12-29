@@ -43,7 +43,7 @@ WdBlit wd_fit(int w, int h, int W, int H, WdFit fit)
 
 // Desktop coordinates can be negative. A canvas is only a coordinate space,
 // never a request to allocate a bitmap the size of the whole virtual desktop.
-WdRect wd_canvas(const WdRect *panels,unsigned count)
+WdRect wd_layout_bounds(const WdRect *panels,unsigned count)
 {
     if (!panels || !count || count>WD_MAX_OUTPUTS) return (WdRect){};
     int x=panels[0].x,y=panels[0].y;
@@ -90,6 +90,21 @@ WdBlit wd_viewport(int w,int h,WdFit fit,WdRect canvas,WdRect panel)
     if (!section((int)x,panel.w,&s->x,&s->w,&t->x,&t->w) ||
         !section((int)y,panel.h,&s->y,&s->h,&t->y,&t->h)) return (WdBlit){};
     return b;
+}
+
+WdRect wd_unrotate(int width,int height,WdRect r,unsigned clockwise)
+{
+    bool turn=clockwise==90 || clockwise==270;
+    if (r.x<0 || r.y<0 || r.w<=0 || r.h<=0 ||
+        (int64_t)r.x+r.w>(turn ? height : width) ||
+        (int64_t)r.y+r.h>(turn ? width : height)) return (WdRect){};
+    switch (clockwise) {
+    case 0: return r;
+    case 90: return (WdRect){r.y,height-r.x-r.w,r.h,r.w};
+    case 180: return (WdRect){width-r.x-r.w,height-r.y-r.h,r.w,r.h};
+    case 270: return (WdRect){width-r.y-r.h,r.x,r.h,r.w};
+    default: return (WdRect){};
+    }
 }
 
 bool wd_covers(WdRect w, WdRect a)
