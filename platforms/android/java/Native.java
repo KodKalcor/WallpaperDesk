@@ -10,6 +10,7 @@ final class Native {
     static native long allocate();
     static native void dispose(long deck);
     static native boolean add(long deck, int seconds, int minute, int fit);
+    static native void appearance(long deck, boolean dark);
     static native int start(long deck, int mode, int seed, int index, int local);
     static native void ready(long deck, boolean video, long duration, long now, int local);
     static native int tick(long deck, long now, int local, boolean active);

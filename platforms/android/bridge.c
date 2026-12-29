@@ -32,7 +32,13 @@ JNIEXPORT jint JNICALL ENTRY(start)(JNIEnv *env,jclass type,jlong handle,jint mo
                                    jint seed,jint index,jint local)
 {
     UNUSED;
-    return DECK ? wd_deck_start(DECK,(WdOrder)mode,(uint32_t)seed,index,(unsigned)local) : WD_NO_MEDIA;
+    return DECK ? wd_deck_start(DECK,mode,(uint32_t)seed,index,(unsigned)local) : WD_NO_MEDIA;
+}
+
+JNIEXPORT void JNICALL ENTRY(appearance)(JNIEnv *env,jclass type,jlong handle,jboolean dark)
+{
+    UNUSED;
+    if (DECK) DECK->dark=dark!=0;
 }
 
 JNIEXPORT void JNICALL ENTRY(ready)(JNIEnv *env,jclass type,jlong handle,jboolean video,
@@ -97,7 +103,7 @@ JNIEXPORT jobjectArray JNICALL ENTRY(parse)(JNIEnv *env,jclass type,jbyteArray s
     jclass array=(*env)->FindClass(env,"[B");
     jobjectArray result=array ? (*env)->NewObjectArray(env,(jsize)plan.deck.count+1,array,nullptr) : nullptr;
     char prefix[64];
-    snprintf(prefix,sizeof(prefix),"%d",plan.mode);
+    snprintf(prefix,sizeof(prefix),"%d",wd_plan_preset(&plan));
     if (result && !line(env,result,0,prefix,"")) result=nullptr;
     for (unsigned i=0;result && i<plan.deck.count;i++) {
         const WdStep *step=&plan.deck.steps[i];

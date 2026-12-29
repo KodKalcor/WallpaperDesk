@@ -27,7 +27,8 @@ import java.util.TimeZone;
 final class Show {
     static final int LIMIT = 512;
     static final String KEY = "playlist";
-    static final String[] MODES = {"loop", "shuffle", "once", "daily"};
+    static final String[] MODES = {"loop", "shuffle", "once", "daily", "loop", "loop"};
+    static final int THEME = 4, SIGN_IN = 5;
     static final String[] FITS = {"cover", "contain", "stretch", "center"};
     static final int[] RATES = {15, 24, 30, 60};
 
@@ -222,6 +223,8 @@ final class Show {
         validate();
         names(steps);
         StringBuilder text = new StringBuilder("WallpaperDesk/1\t").append(MODES[mode]).append('\n');
+        if (mode == THEME) text.append("# WallpaperDesk:theme\n");
+        if (mode == SIGN_IN) text.append("# WallpaperDesk:signin\n");
         for (Step s : steps) {
             if (s.name.matches("(?s).*[\\p{Cntrl}/\\\\].*") || s.name.equals(".") || s.name.equals(".."))
                 throw new IOException("Неподходящее имя файла");

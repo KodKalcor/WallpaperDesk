@@ -31,7 +31,12 @@ public final class DeskService extends WallpaperService {
             if (Show.KEY.equals(key)) reload();
         };
         private final BroadcastReceiver changes = new BroadcastReceiver() {
-            @Override public void onReceive(Context context, Intent intent) { work.post(session::resume); }
+            @Override public void onReceive(Context context, Intent intent) {
+                if (Intent.ACTION_CONFIGURATION_CHANGED.equals(intent.getAction())) {
+                    boolean night = LiveSession.nightMode(context);
+                    work.post(() -> session.appearance(night));
+                } else work.post(session::resume);
+            }
         };
 
         private void reload() {
@@ -61,6 +66,7 @@ public final class DeskService extends WallpaperService {
             Show.prefs(DeskService.this).registerOnSharedPreferenceChangeListener(settings);
             IntentFilter filter = new IntentFilter(Intent.ACTION_TIME_CHANGED);
             filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+            filter.addAction(Intent.ACTION_CONFIGURATION_CHANGED);
             filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
             if (Build.VERSION.SDK_INT >= 33)
                 registerReceiver(changes, filter, Context.RECEIVER_NOT_EXPORTED);
@@ -68,7 +74,12 @@ public final class DeskService extends WallpaperService {
         }
 
         @Override public void onTouchEvent(MotionEvent event) { gestures.onTouchEvent(event); }
-        @Override public void onVisibilityChanged(boolean visible) { work.post(() -> session.visible(visible)); }
+        @Override public void onVisibilityChanged(boolean visible) {
+            work.post(() -> {
+                if (visible) session.appearance(LiveSession.nightMode(DeskService.this));
+                session.visible(visible);
+            });
+        }
 
         @Override public void onSurfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             Surface surface = holder.getSurface();

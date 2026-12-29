@@ -146,6 +146,12 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         return super.onKeyDown(code, event);
     }
 
+    @Override public void onConfigurationChanged(android.content.res.Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        boolean night = LiveSession.nightMode(this);
+        if (worker != null) worker.post(() -> engine.appearance(night));
+    }
+
     @Override protected void onResume() {
         super.onResume();
         resumed = true;

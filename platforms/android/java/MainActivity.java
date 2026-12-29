@@ -47,7 +47,7 @@ public final class MainActivity extends Activity {
     private static final int INK = 0xff17294a, DIM = 0xff546683, BLUE = 0xff2356db;
     private static final int FOG = 0xfff3f6fb, SKY = 0xffe6efff, WHITE = Color.WHITE;
     private static final int FULL = -1, AUTO = -2;
-    private static final String[] ORDERS = {"По кругу", "Перемешать", "Один проход", "По часам"};
+    private static final String[] ORDERS = {"По кругу", "Перемешать", "Один проход", "По часам", "По теме", "Вход в Windows"};
     private static final String[] SCALES = {"Заполнить", "Вписать", "Растянуть", "По центру"};
     private final Rows rows = new Rows();
     private final Pictures pictures = new Pictures();
@@ -328,6 +328,8 @@ public final class MainActivity extends Activity {
     private void update() {
         title.setText("Плейлист · " + show.steps.size());
         hint.setText(show.steps.isEmpty() ? "Выберите локальные фото и видео или откройте примеры."
+                : show.mode == Show.THEME ? "Светлая тема включает первый шаг, тёмная — второй. Остальные доступны вручную."
+                : show.mode == Show.SIGN_IN ? "При входе в Windows меняется один шаг. На Android действует цикл."
                 : show.mode == 3 ? "Нажмите на шаг, чтобы задать время начала."
                 : "Нажмите на шаг, чтобы изменить показ и порядок.");
         if (hero != null) {
@@ -370,7 +372,8 @@ public final class MainActivity extends Activity {
             pictures.bind((ImageView)row.getChildAt(2), s, false);
             fields[0].setTextColor(s.video ? 0xff6142bc : BLUE);
             fields[1].setText(s.name);
-            String span = show.mode == 3 ? Show.clock(s.minute)
+            String span = show.mode == Show.THEME ? (i == 0 ? "Светлая тема" : i == 1 ? "Тёмная тема" : "Вручную")
+                    : show.mode == 3 ? Show.clock(s.minute)
                     : s.seconds > 0 ? s.seconds + " с" : s.video ? "До конца" : "60 с";
             fields[2].setText((s.video ? "Видео" : "Фото") + "  ·  " + span + "  ·  " + SCALES[s.fit]);
             return row;
@@ -401,6 +404,8 @@ public final class MainActivity extends Activity {
                 time.setText(Show.clock(s.minute));
             }, s.minute / 60, s.minute % 60, true).show());
             form.addView(time, FULL, AUTO);
+        } else if (show.mode == Show.THEME) {
+            form.addView(text(index == 0 ? "Светлая тема" : index == 1 ? "Тёмная тема" : "Вручную", 14, DIM, false));
         } else {
             form.addView(text("Длительность в секундах · 0–86 400", 14, DIM, false));
             seconds.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -452,7 +457,7 @@ public final class MainActivity extends Activity {
         }));
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(v -> {
-                    if (show.mode != 3) {
+                    if (show.mode != 3 && show.mode != Show.THEME) {
                         try { s.seconds = Integer.parseInt(seconds.getText().toString()); }
                         catch (NumberFormatException e) { s.seconds = -1; }
                         if (s.seconds < 0 || s.seconds > 86400) {

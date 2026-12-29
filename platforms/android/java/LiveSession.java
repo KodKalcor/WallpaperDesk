@@ -2,6 +2,7 @@ package io.github.kodkalcor.wallpaperdesk;
 
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.SurfaceTexture;
 import android.media.AudioAttributes;
@@ -32,6 +33,7 @@ final class LiveSession {
     private final Runnable timeout = this::failed;
 
     private Show show;
+    private boolean dark;
     private Runnable unavailable;
     void onUnavailable(Runnable listener) { unavailable = listener; }
     private long deck, graphics;
@@ -48,6 +50,21 @@ final class LiveSession {
         preview = inPreview;
         sound = context.getSystemService(AudioManager.class);
         power = context.getSystemService(PowerManager.class);
+        dark = nightMode(context);
+    }
+
+    static boolean nightMode(Context context) {
+        int mode = context.getResources().getConfiguration().uiMode;
+        return (mode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    void appearance(boolean darkNow) {
+        if (closed || dark == darkNow) return;
+        dark = darkNow;
+        if (show != null && show.mode == Show.THEME) {
+            Native.appearance(deck, dark);
+            if (active()) resume();
+        }
     }
 
     void reload() { configure(Show.load(context, null)); }
@@ -60,6 +77,7 @@ final class LiveSession {
         Native.dispose(deck);
         show = snapshot;
         deck = show.createDeck();
+        Native.appearance(deck, dark);
         index = Native.start(deck, show.mode, (int)System.nanoTime(), -1, Show.local());
         accepted = false;
         offset = 0;

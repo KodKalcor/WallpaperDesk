@@ -22,6 +22,7 @@ public final class SessionTest extends Activity {
     private static final String TAG = "WdSessionTest";
     private HandlerThread thread;
     private LiveSession engine;
+    private Show themed;
     private Handler worker;
     private ImageReader sink;
     private int frames, first, phase;
@@ -58,6 +59,14 @@ public final class SessionTest extends Activity {
         clone.read(this, new ByteArrayInputStream(file), false);
         check(Arrays.equals(file, clone.export()) && clone.steps.size() == 6, "UTF-8 round trip");
         check(Arrays.equals(file, Show.load(this, tour.serialize()).export()), "settings");
+        for (int mode : new int[]{Show.THEME, Show.SIGN_IN}) {
+            clone.mode = mode;
+            byte[] special = clone.export();
+            Show incoming = new Show();
+            incoming.read(this, new ByteArrayInputStream(special), false);
+            check(incoming.mode == mode && Arrays.equals(incoming.export(), special), "trigger round trip");
+            check(Show.load(this, incoming.serialize()).mode == mode, "trigger settings");
+        }
         byte[] emoji = "WallpaperDesk/1\tloop\n0\t00:00\tcover\t🌄.png\n".getBytes(StandardCharsets.UTF_8);
         check(new String(Native.parse(emoji)[1], StandardCharsets.UTF_8).endsWith("🌄.png"), "UTF-8 JNI");
         for (Show.Step s : tour.steps) {
@@ -76,6 +85,12 @@ public final class SessionTest extends Activity {
         demo.steps.add(new Show.Step("", "missing.png", false));
         demo.steps.add(tour.steps.get(2));
         demo.validate();
+        themed = new Show();
+        themed.mode = Show.THEME;
+        themed.steps.add(tour.steps.get(0));
+        themed.steps.add(tour.steps.get(2));
+        // The visible theme must outlast the nominal photo duration.
+        themed.validate();
         Log.i(TAG, "Settings, filenames, playlists and APK assets passed");
         sink = ImageReader.newInstance(320, 180, PixelFormat.RGBA_8888, 3);
         sink.setOnImageAvailableListener(this::frame, worker);
@@ -130,9 +145,37 @@ public final class SessionTest extends Activity {
         } else if (phase == 4) {
             phase = 5;
             worker.postDelayed(() -> {
-                if (!done) finishTest(phase == 5, "invalid document skipped and next photo stable");
+                if (done) return;
+                if (phase != 5) { finishTest(false, "unexpected frame after skip"); return; }
+                Log.i(TAG, "Invalid document skipped and next photo stable");
+                phase = 6;
+                engine.appearance(false);
+                engine.configure(themed);
             }, 1300);
-        } else if (phase == 5) phase = 6;
+        } else if (phase == 5) phase = -1;
+        else if (phase == 6) {
+            first = hash;
+            phase = 7;
+            worker.postDelayed(() -> {
+                if (done) return;
+                if (phase != 7) { finishTest(false, "theme advanced on timer"); return; }
+                engine.visible(false);
+                engine.appearance(true);
+                worker.postDelayed(() -> {
+                    if (done) return;
+                    if (phase != 7) { finishTest(false, "hidden theme rendered"); return; }
+                    phase = 8;
+                    engine.visible(true);
+                }, 300);
+            }, 2500);
+        } else if (phase == 7) phase = -1;
+        else if (phase == 8) {
+            if (hash == first) { finishTest(false, "dark item not selected"); return; }
+            phase = 9;
+            engine.appearance(false);
+        } else if (phase == 9) {
+            finishTest(hash == first, "light, hidden, dark and light again");
+        }
     }
 
     private void finishTest(boolean ok, String detail) {
