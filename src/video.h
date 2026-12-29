@@ -1,0 +1,13 @@
+#pragma once
+#include "image.h"
+
+typedef struct WdVideo WdVideo;
+HRESULT wd_video_open(WdVideo **out, HANDLE file, WdSource *source);
+HRESULT wd_video_target(WdVideo *v, HWND window, int width, int height, WdFit fit, COLORREF bg);
+HANDLE wd_video_event(WdVideo *v);
+HRESULT wd_video_request(WdVideo *v);
+HRESULT wd_video_take(WdVideo *v, int64_t *pts);
+HRESULT wd_video_draw(WdVideo *v);
+HRESULT wd_video_snapshot(WdVideo *v, WdImage *image);
+HRESULT wd_video_thumbnail(HANDLE file, WdSource *source, WdImage *image);
+void wd_video_close(WdVideo *v);

@@ -1,0 +1,604 @@
+#include "library.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+enum {
+    STAR=0xe734, STARRED=0xe735, PLUS=0xe710, SEARCH=0xe721, DOWN=0xe70d, SORT=0xe8cb,
+    GALLERY=0xe8b9, CHECK=0xe73e, GEAR=0xe713, MONITOR=0xe7f4, MORE=0xe712,
+    PHOTO=0xeb9f, VIDEO=0xe714, PLAY=0xe768, PAUSE=0xe769, NEXT=0xe893, FULL=0xe740,
+    CLOSE=0xe8bb, BACK=0xe72b, OPEN=0xe8e5, FOLDER=0xe8b7, SAVE=0xe74e,
+    LEAF=0xe8be, GAME=0xe7fc, SLIDERS=0xe9e9, POWER=0xe7e8, DROP=0xe898,
+    CIRCLE=0xe930, INFO=0xe946, FILTER=0xe71c, ARROW=0xe76c
+};
+static const WCHAR *sort_names[]={L"Сначала новые",L"По названию",L"Сначала старые"};
+static const WCHAR *fit_names[]={L"Заполнить",L"Вписать",L"Растянуть",L"По центру"};
+
+const WCHAR *wd_fit_name(WdFit mode)
+{
+    return (unsigned)mode<WD_LEN(fit_names) ? fit_names[mode] : fit_names[0];
+}
+
+static unsigned color(COLORREF c)
+{
+    return ((unsigned)GetRValue(c)<<16) | (GetGValue(c)<<8) | GetBValue(c);
+}
+
+void wd_palette(Library *ui)
+{
+    HIGHCONTRASTW hc={.cbSize=sizeof(hc)};
+    bool contrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0) &&
+                  (hc.dwFlags&HCF_HIGHCONTRASTON);
+    bool dark=ui->colors.dark;
+    Palette p=dark ?
+        (Palette){0x15181f,0x1d212a,0xf4f6fc,0xb0b9ca,0x97a4bb,0x353c49,0x272d38,0x313947,
+                  0x5086ff,0x22385a,0x43d3ac,0xff8282,WHITE,true,false} :
+        (Palette){0xf6f8fc,WHITE,0x142036,0x53637b,0x71819b,0xdfe5ef,0xf0f3f9,0xe9eff9,
+                  0x2464ed,0xe6efff,0x128768,0xc83548,WHITE,false,false};
+    if (contrast) {
+        p.panel=p.soft=p.paper=p.hover=p.tint=color(GetSysColor(COLOR_WINDOW));
+        p.ink=p.muted=p.faint=p.line=p.ok=p.danger=color(GetSysColor(COLOR_WINDOWTEXT));
+        p.blue=color(GetSysColor(COLOR_HIGHLIGHT));
+        p.on_blue=color(GetSysColor(COLOR_HIGHLIGHTTEXT));
+        p.contrast=true;
+    }
+    ui->colors=p;
+}
+
+static WdRect inset(WdRect r,int width)
+{
+    return BOX(r.x+width,r.y+width,r.w-2*width,r.h-2*width);
+}
+
+const Action *wd_action(Library *ui,int id)
+{
+    for (int i=0;i<ui->action_count;i++) if (ui->actions[i].id==id) return &ui->actions[i];
+    return nullptr;
+}
+
+static void action(Library *ui,int id,WdRect r,const WCHAR *name)
+{
+    if (ui->action_count>=UI_ACTIONS || r.w<=0 || r.h<=0) return;
+    Action *a=&ui->actions[ui->action_count++];
+    a->id=id;
+    a->bounds=r;
+    wcsncpy(a->name,name,WD_LEN(a->name)-1);
+    a->name[WD_LEN(a->name)-1]=0;
+}
+
+static void icon(Library *ui,int id,WdRect r,int glyph,int size,const WCHAR *name,bool tint)
+{
+    Palette p=ui->colors;
+    if (ui->hot==id || tint) wd_fill(ui->draw,r,8,tint ? p.tint : p.hover);
+    wd_glyph(ui->draw,r,(WCHAR)glyph,size,tint ? p.blue : p.muted);
+    action(ui,id,r,name);
+}
+
+static void button(Library *ui,int id,WdRect r,int glyph,const WCHAR *text,bool primary)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    bool hover=ui->hot==id;
+    unsigned bg=primary ? p.blue : hover ? p.hover : p.panel;
+    unsigned ink=primary ? p.on_blue : p.ink;
+    wd_fill(c,r,9,bg);
+    if (!primary) wd_border(c,r,9,p.line,1);
+    if (primary && hover) wd_shade(c,r,9,BLACK,.08f);
+    if (ui->down==id && hover) wd_shade(c,r,9,BLACK,.09f);
+    if (glyph) {
+        int pad=r.w>220 ? (r.w-167)/2 : 12;
+        wd_glyph(c,BOX(r.x+pad,r.y,20,r.h),(WCHAR)glyph,16,ink);
+        wd_text(c,BOX(r.x+pad+26,r.y,r.w-pad-32,r.h),text,14,WD_BOLD,WD_LEFT,ink);
+    } else wd_text(c,r,text,14,WD_BOLD,WD_MIDDLE,ink);
+    action(ui,id,r,text);
+}
+
+static void dropdown(Library *ui,int id,WdRect r,int glyph,const WCHAR *text)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    wd_fill(c,r,9,ui->hot==id ? p.hover : p.panel);
+    wd_border(c,r,9,p.line,1);
+    if (glyph) wd_glyph(c,BOX(r.x+10,r.y,22,r.h),(WCHAR)glyph,16,p.muted);
+    int pad=glyph ? 39 : 13;
+    wd_text(c,BOX(r.x+pad,r.y,r.w-pad-30,r.h),text,14,WD_NORMAL,WD_LEFT,p.ink);
+    wd_glyph(c,BOX(r.x+r.w-29,r.y,21,r.h),DOWN,11,p.muted);
+    action(ui,id,r,text);
+}
+
+static void navigation(Library *ui,int x,int w,int id,int glyph,const WCHAR *label,bool active)
+{
+    Palette p=ui->colors;
+    WdRect r=BOX(x,9,w,42);
+    if (ui->hot==id) wd_fill(ui->draw,r,8,p.soft);
+    if (active) wd_fill(ui->draw,BOX(x+6,57,w-12,3),1,p.blue);
+    unsigned ink=active ? p.blue : p.muted;
+    wd_glyph(ui->draw,BOX(x+9,9,24,42),(WCHAR)glyph,17,ink);
+    wd_text(ui->draw,BOX(x+39,9,w-44,42),label,14,WD_BOLD,WD_LEFT,ink);
+    action(ui,id,r,label);
+}
+
+static void header(Library *ui)
+{
+    Palette p=ui->colors;
+    WdCanvas *c=ui->draw;
+    int w=ui->width;
+    wd_fill(c,BOX(0,0,w,60),0,p.panel);
+    wd_fill(c,BOX(0,59,w,1),0,p.line);
+    wd_text(c,BOX(63,0,151,60),WD_ID,18,WD_BOLD,WD_LEFT,p.ink);
+    bool tight=w<820;
+    int x=tight ? 208 : 240;
+    if (w<700) {
+        icon(ui,UI_LIBRARY,BOX(205,12,35,36),GALLERY,19,L"Библиотека",!ui->settings);
+        icon(ui,UI_PREFS,BOX(246,12,35,36),GEAR,18,L"Настройки",ui->settings);
+    } else {
+        navigation(ui,x,132,UI_LIBRARY,GALLERY,L"Библиотека",!ui->settings);
+        navigation(ui,x+140,130,UI_PREFS,GEAR,L"Настройки",ui->settings);
+    }
+    WdScreen *s=wd_screen(ui);
+    WCHAR target[80];
+    if (s) swprintf(target,WD_LEN(target),w<880 ? L"Экран %d" : L"Экран %d   ·   %d × %d",
+        ui->index+1,s->bounds.w,s->bounds.h);
+    else wcscpy(target,L"Нет экранов");
+    int mw=w<880 ? 135 : 226;
+    if (w<590 || (w>=700 && w<770)) icon(ui,UI_SCREEN,BOX(w-180,12,36,36),MONITOR,18,target,false);
+    else dropdown(ui,UI_SCREEN,BOX(w-161-mw,12,mw,36),MONITOR,target);
+    const int ids[]={UI_MINIMIZE,UI_MAXIMIZE,UI_CLOSE};
+    const WCHAR glyphs[]={0xe921,ui->maximized ? 0xe923 : 0xe922,0xe8bb};
+    const WCHAR *names[]={L"Свернуть",ui->maximized ? L"Восстановить" : L"Развернуть",L"Закрыть"};
+    for (int i=0;i<3;i++) {
+        WdRect r=BOX(w-138+i*46,0,46,57);
+        bool over=ui->hot==ids[i];
+        if (over) wd_fill(c,r,0,i==2 ? 0xc42b1c : p.hover);
+        wd_glyph(c,r,glyphs[i],11,over && i==2 ? WHITE : p.ink);
+        action(ui,ids[i],r,names[i]);
+    }
+}
+
+static void chip(Library *ui,int id,int x,int y,int w,int glyph,const WCHAR *name,bool selected)
+{
+    Palette p=ui->colors;
+    WdRect r=BOX(x,y,w,33);
+    if (selected || ui->hot==id) wd_fill(ui->draw,r,16,selected ? p.tint : p.hover);
+    if (selected && p.contrast) wd_border(ui->draw,r,16,p.line,2);
+    unsigned ink=selected ? p.blue : p.muted;
+    if (glyph) {
+        wd_glyph(ui->draw,BOX(x+9,y,20,33),(WCHAR)glyph,14,ink);
+        wd_text(ui->draw,BOX(x+33,y,w-35,33),name,14,WD_BOLD,WD_LEFT,ink);
+    } else wd_text(ui->draw,r,name,14,WD_BOLD,WD_MIDDLE,ink);
+    action(ui,id,r,name);
+}
+
+static void toolbar(Library *ui,int width)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    int x=24;
+    int add_w=width<605 ? 43 : 133;
+    int add_x=width-add_w-x;
+    int search_w=add_x-218;
+    if (search_w>252) search_w=252;
+    if (search_w<114) search_w=114;
+    int sx=add_x-12-search_w;
+    WCHAR count[32];
+    swprintf(count,WD_LEN(count),L"%d",ui->count);
+    wd_text(c,BOX(x,82,sx-x-4,40),L"Мои обои",25,WD_BOLD,WD_LEFT,p.ink);
+    if (sx>201) {
+        int pill=26+((int)wcslen(count)-1)*8;
+        wd_fill(c,BOX(x+129,91,pill,24),12,p.hover);
+        wd_text(c,BOX(x+129,91,pill,24),count,13,WD_BOLD,WD_MIDDLE,p.muted);
+    }
+    WdRect search=BOX(sx,83,search_w,39);
+    wd_fill(c,search,9,p.panel);
+    wd_border(c,search,9,GetFocus()==ui->edit ? p.blue : p.line,GetFocus()==ui->edit ? 2 : 1);
+    wd_glyph(c,BOX(sx+7,83,24,39),SEARCH,16,p.faint);
+    ui->search_box=BOX(sx+36,92,search_w-(ui->query[0] ? 69 : 45),22);
+    if (!ui->query[0] && (GetFocus()!=ui->edit || ui->screenshot))
+        wd_text(c,ui->search_box,L"Поиск обоев",14,WD_NORMAL,WD_LEFT,p.faint);
+    if (ui->query[0]) icon(ui,UI_CLEAR_SEARCH,BOX(sx+search_w-33,88,28,29),CLOSE,11,L"Очистить поиск",false);
+    action(ui,UI_SEARCH,search,L"Поиск обоев");
+    if (add_w>43) button(ui,UI_ADD,BOX(add_x,83,add_w,39),PLUS,L"Добавить",true);
+    else {
+        wd_fill(c,BOX(add_x,83,add_w,39),9,p.blue);
+        wd_glyph(c,BOX(add_x,83,add_w,39),PLUS,17,p.on_blue);
+        action(ui,UI_ADD,BOX(add_x,83,add_w,39),L"Добавить файлы");
+    }
+    chip(ui,UI_ALL,x,141,56,0,L"Все",!ui->kind);
+    chip(ui,UI_PHOTOS,x+61,141,67,0,L"Фото",ui->kind==1);
+    chip(ui,UI_VIDEOS,x+132,141,73,0,L"Видео",ui->kind==2);
+    wd_fill(c,BOX(x+218,148,1,19),0,p.line);
+    chip(ui,UI_FAV_ONLY,x+232,141,127,ui->favorites ? STARRED : STAR,L"Избранное",ui->favorites);
+    int sort_w=width>610 ? 175 : 35;
+    int sort_x=width-x-sort_w;
+    icon(ui,UI_ACCESS,BOX(sort_x-42,141,34,33),FILTER,15,L"Доступность файлов",ui->access!=0);
+    if (sort_w==35) icon(ui,UI_SORT,BOX(sort_x,141,35,33),SORT,17,L"Сортировка",false);
+    else {
+        WdRect r=BOX(sort_x,141,sort_w,33);
+        if (ui->hot==UI_SORT) wd_fill(c,r,8,p.hover);
+        wd_glyph(c,BOX(sort_x+5,141,24,33),SORT,16,p.muted);
+        wd_text(c,BOX(sort_x+34,141,124,33),sort_names[ui->order],14,WD_NORMAL,WD_LEFT,p.muted);
+        wd_glyph(c,BOX(width-x-21,141,20,33),DOWN,11,p.muted);
+        action(ui,UI_SORT,r,sort_names[ui->order]);
+    }
+}
+
+static void picture(Library *ui,int64_t id,WdRect r,int radius)
+{
+    Poster *poster=wd_cached(ui,id);
+    if (!poster || !poster->texture) {
+        wd_fill(ui->draw,r,(float)radius,ui->colors.soft);
+        wd_glyph(ui->draw,r,PHOTO,17,ui->colors.faint);
+        return;
+    }
+    WdBlit size=wd_fit(poster->w,poster->h,r.w,r.h,WD_COVER);
+    wd_blit(ui->draw,poster->texture,r,size.source,(float)radius);
+}
+
+static WdRect clipped(WdRect r,WdRect bounds)
+{
+    if (r.y<bounds.y) { r.h-=bounds.y-r.y; r.y=bounds.y; }
+    if (r.y+r.h>bounds.y+bounds.h) r.h=bounds.y+bounds.h-r.y;
+    return r;
+}
+
+static void tile(Library *ui,WdRect card,int pos)
+{
+    Palette p=ui->colors;
+    WdCanvas *c=ui->draw;
+    WdItem *v=ui->visible[pos];
+    WdScreen *s=wd_screen(ui);
+    bool set=s && s->asset.id==v->id;
+    bool selected=pos==ui->active;
+    bool hot=ui->hot==UI_TILE+pos || ui->hot==UI_STAR+pos;
+    int x=card.x,y=card.y,w=card.w,h=card.h;
+    wd_fill(c,BOX(x,y+2,w,h),13,p.soft);
+    wd_fill(c,card,13,p.panel);
+    WdRect image=BOX(x+5,y+5,w-10,h-55);
+    picture(ui,v->id,image,9);
+    wd_border(c,card,13,selected ? p.blue : hot ? p.faint : p.line,selected ? 2 : 1);
+    WCHAR title[WD_TITLE];
+    wd_title(v,title);
+    wd_text(c,BOX(x+14,y+h-48,w-54,44),title,15,WD_BOLD,WD_LEFT,p.ink);
+    unsigned star=v->favorite ? 0xf3a107 : p.faint;
+    WdRect fav=BOX(x+w-42,y+h-43,34,34);
+    if (ui->hot==UI_STAR+pos) wd_fill(c,fav,8,p.soft);
+    wd_glyph(c,fav,v->favorite ? STARRED : STAR,16,star);
+    if (v->kind==WD_VIDEO) {
+        WCHAR duration[32];
+        int sec=(int)((v->duration+WD_SECOND/2)/WD_SECOND);
+        swprintf(duration,WD_LEN(duration),L"%d:%02d",sec/60,sec%60);
+        WdRect stamp=BOX(x+14,image.y+image.h-33,62,24);
+        wd_shade(c,stamp,6,0x051022,.74f);
+        wd_glyph(c,BOX(stamp.x+4,stamp.y,18,24),PLAY,11,WHITE);
+        wd_text(c,BOX(stamp.x+24,stamp.y,36,24),duration,12,WD_BOLD,WD_LEFT,WHITE);
+    }
+    if (set || v->missing) {
+        WCHAR badge[32];
+        if (v->missing) wcscpy(badge,L"Файл недоступен");
+        else swprintf(badge,WD_LEN(badge),L"Экран %d",ui->index+1);
+        WdRect pill=BOX(x+14,y+14,v->missing ? 134 : 84,24);
+        wd_fill(c,pill,7,v->missing ? p.danger : p.blue);
+        wd_glyph(c,BOX(pill.x+6,pill.y,18,24),v->missing ? INFO : CHECK,12,WHITE);
+        wd_text(c,BOX(pill.x+27,pill.y,pill.w-30,24),badge,12,WD_BOLD,WD_LEFT,WHITE);
+    }
+    action(ui,UI_TILE+pos,clipped(card,ui->grid),title);
+    action(ui,UI_STAR+pos,clipped(fav,ui->grid),v->favorite ? L"Убрать из избранного" : L"В избранное");
+}
+
+static void scroll_bar(Library *ui,int end,int from,int height,int max,int value)
+{
+    if (max<=0) return;
+    int h=height*height/(height+max);
+    if (h<34) h=34;
+    int y=from+(height-h)*value/max;
+    ui->thumb=BOX(end-12,y,12,h);
+    wd_fill(ui->draw,BOX(end-8,y,4,h),2,ui->dragging ? ui->colors.blue : ui->colors.line);
+}
+
+static void empty(Library *ui,WdRect r)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    bool blank=ui->library.count==0;
+    int x=r.x+r.w/2,y=r.y+r.h/2-20;
+    wd_fill(c,BOX(x-36,y-84,72,72),23,p.tint);
+    wd_glyph(c,BOX(x-36,y-84,72,72),blank ? PHOTO : SEARCH,32,p.blue);
+    const WCHAR *headline=blank ? L"Перетащите фото или видео" : L"Здесь пока пусто";
+    if (!ui->ready) headline=L"Загрузка библиотеки…";
+    wd_text(c,BOX(r.x,y,r.w,40),headline,21,WD_BOLD,WD_MIDDLE,p.ink);
+    if (!ui->ready) return;
+    wd_text(c,BOX(r.x,y+40,r.w,26),blank ? L"JPG, PNG или MP4 с видео H.264" :
+            L"Измените запрос или выберите другой фильтр",14,WD_NORMAL,WD_MIDDLE,p.muted);
+    button(ui,blank ? UI_PICK : UI_RESET,BOX(x-95,y+86,190,40),0,
+           blank ? L"Выбрать файлы" : L"Сбросить фильтры",true);
+}
+
+static void grid(Library *ui,int width,int bottom)
+{
+    WdRect r=BOX(24,192,width-48,bottom-192);
+    ui->grid=r;
+    int columns=(r.w+16)/221;
+    if (columns<2) columns=2;
+    if (columns>6) columns=6;
+    int w=(r.w+16)/columns-16;
+    int h=(w-10)*9/16+55;
+    int row=h+16;
+    ui->columns=columns;
+    ui->row_height=row;
+    int rows=(ui->count+columns-1)/columns;
+    int max=rows*row-r.h+4;
+    ui->maximum=max>0 ? max : 0;
+    if (ui->scroll>ui->maximum) ui->scroll=ui->maximum;
+    if (ui->scroll<0) ui->scroll=0;
+    if (!ui->count) { empty(ui,r); return; }
+    wd_clip(ui->draw,r);
+    for (int i=ui->scroll/row;i<rows;i++) {
+        int top=r.y+i*row-ui->scroll;
+        if (top>=bottom) break;
+        for (int col=0;col<columns && i*columns+col<ui->count;col++) {
+            int left=r.x+(r.w+16)*col/columns;
+            int right=r.x+(r.w+16)*(col+1)/columns-16;
+            tile(ui,BOX(left,top,right-left,h),i*columns+col);
+        }
+    }
+    wd_unclip(ui->draw);
+    scroll_bar(ui,width,r.y,r.h-10,ui->maximum,ui->scroll);
+}
+
+static void preview(Library *ui,WdRect r,WdItem *v,WdScreen *s)
+{
+    WdCanvas *c=ui->draw;
+    wd_fill(c,r,11,color(ui->matte));
+    Poster *poster=wd_cached(ui,v->id);
+    if (poster && poster->texture && s && v->width && v->height && s->bounds.w && s->bounds.h) {
+        WdBlit b=wd_fit(v->width,v->height,s->bounds.w,s->bounds.h,ui->fit);
+        WdRect crop=BOX(MulDiv(b.source.x,poster->w,v->width),MulDiv(b.source.y,poster->h,v->height),
+            MulDiv(b.source.w,poster->w,v->width),MulDiv(b.source.h,poster->h,v->height));
+        WdRect dest=BOX(r.x+MulDiv(b.target.x,r.w,s->bounds.w),r.y+MulDiv(b.target.y,r.h,s->bounds.h),
+            MulDiv(b.target.w,r.w,s->bounds.w),MulDiv(b.target.h,r.h,s->bounds.h));
+        wd_blit(c,poster->texture,dest,crop,dest.w==r.w && dest.h==r.h ? 11 : 0);
+    }
+    WdRect zoom=BOX(r.x+r.w-40,r.y+r.h-40,31,31);
+    wd_shade(c,zoom,8,BLACK,ui->hot==UI_PREVIEW ? .82f : .52f);
+    wd_glyph(c,zoom,FULL,14,WHITE);
+    action(ui,UI_PREVIEW,r,L"Увеличить предпросмотр");
+}
+
+static void inspector(Library *ui,int left,int bottom)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    WdScreen *s=wd_screen(ui);
+    WdItem *v=wd_selected(ui);
+    int panel=ui->width-left, x=left+23, w=panel-46;
+    wd_fill(c,BOX(left,60,panel,bottom-60),0,p.panel);
+    wd_fill(c,BOX(left,60,1,bottom-60),0,p.line);
+    if (!v) {
+        wd_text(c,BOX(x,80,w,38),L"Предпросмотр",19,WD_BOLD,WD_LEFT,p.ink);
+        wd_fill(c,BOX(x,136,w,w*9/16),11,p.soft);
+        wd_glyph(c,BOX(x,136,w,w*9/16),MONITOR,40,p.faint);
+        wd_text(c,BOX(x,150+w*9/16,w,30),L"Выберите обои в библиотеке",14,WD_NORMAL,WD_MIDDLE,p.muted);
+        if (!ui->library.count) button(ui,UI_EXAMPLES,BOX(x,bottom-69,w,40),0,L"Добавить примеры",false);
+        if (s && s->asset.id)
+            button(ui,UI_CLEAR,BOX(x,bottom-120,w,40),0,L"Снять обои с экрана",false);
+        return;
+    }
+    int start=79;
+    if (ui->compact) {
+        icon(ui,UI_BACK,BOX(x,77,32,34),BACK,17,L"К библиотеке",false);
+    }
+    WCHAR title[WD_TITLE],meta[128];
+    wd_title(v,title);
+    int gap=ui->compact ? 40 : 0;
+    wd_text(c,BOX(x+gap,start,w-42-gap,32),title,21,WD_BOLD,WD_LEFT,p.ink);
+    icon(ui,UI_MORE,BOX(x+w-33,start,33,32),MORE,18,L"Действия с файлом",false);
+    if (v->kind==WD_VIDEO)
+        swprintf(meta,WD_LEN(meta),L"MP4   ·   %d × %d   ·   %d кадр/с",v->width,v->height,
+                 (v->fps1000+500)/1000);
+    else swprintf(meta,WD_LEN(meta),L"%ls   ·   %d × %d   ·   %.1f МБ",
+          !_wcsicmp(wcsrchr(v->path,L'.') ? wcsrchr(v->path,L'.') : L"",L".png") ? L"PNG" : L"JPEG",
+          v->width,v->height,v->stamp.bytes/1048576.);
+    wd_text(c,BOX(x+gap,start+33,w-gap,25),v->missing ? L"Файл недоступен" : meta,13,
+            WD_NORMAL,WD_LEFT,v->missing ? p.danger : p.muted);
+    int pw=w,ph=s && s->bounds.w ? MulDiv(pw,s->bounds.h,s->bounds.w) : w*9/16;
+    int max_h=bottom-412;
+    if (max_h<54) max_h=54;
+    if (max_h>243) max_h=243;
+    if (ph>max_h) { pw=MulDiv(pw,max_h,ph); ph=max_h; }
+    int py=bottom<530 ? 137 : 149;
+    preview(ui,BOX(x+(w-pw)/2,py,pw,ph),v,s);
+    int y=py+ph+(bottom<530 ? 8 : 20);
+    wd_text(c,BOX(x,y,w,23),L"Масштаб",14,WD_BOLD,WD_LEFT,p.ink);
+    dropdown(ui,UI_MODE,BOX(x,y+30,w,39),0,wd_fit_name(ui->fit));
+    y+=80;
+    wd_text(c,BOX(x,y,w-100,34),L"Цвет полей",14,WD_NORMAL,WD_LEFT,p.muted);
+    WdRect swatch=BOX(x+w-91,y,91,34);
+    wd_fill(c,swatch,8,ui->hot==UI_MATTE ? p.hover : p.panel);
+    wd_border(c,swatch,8,p.line,1);
+    wd_fill(c,BOX(x+w-81,y+8,45,18),4,color(ui->matte));
+    wd_border(c,BOX(x+w-81,y+8,45,18),4,p.line,1);
+    wd_glyph(c,BOX(x+w-31,y,23,34),DOWN,11,p.muted);
+    action(ui,UI_MATTE,swatch,L"Выбрать цвет полей");
+    if (s && s->pending && bottom-y>197) {
+        wd_text(c,BOX(x,y+46,w,23),s->reason==WD_STARTING ? L"Подготовка кадра…" :
+            L"Ожидает возобновления",13,WD_NORMAL,WD_LEFT,p.muted);
+    }
+    WCHAR apply[80];
+    swprintf(apply,WD_LEN(apply),L"Применить к экрану %d",ui->index+1);
+    bool pending=s && s->pending==v->id;
+    if (v->missing) button(ui,UI_RELINK,BOX(x,bottom-116,w,44),0,L"Указать файл",true);
+    else if (pending) button(ui,UI_CANCEL,BOX(x,bottom-116,w,44),0,L"Отменить смену",true);
+    else if (s && s->available) button(ui,UI_APPLY,BOX(x,bottom-116,w,44),0,apply,true);
+    else wd_text(c,BOX(x,bottom-116,w,44),L"Подключите монитор",14,WD_BOLD,WD_MIDDLE,p.danger);
+    if (s && s->asset.id) button(ui,UI_CLEAR,BOX(x,bottom-61,w,40),0,L"Снять обои с экрана",false);
+    else button(ui,UI_FAVORITE,BOX(x,bottom-61,w,40),0,v->favorite ? L"Убрать из избранного" :
+                L"Добавить в избранное",false);
+}
+
+static void toggle(Library *ui,WdRect r,int id,const WCHAR *title,bool value,int glyph)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    if (ui->hot==id) wd_fill(c,inset(r,3),9,p.soft);
+    wd_glyph(c,BOX(r.x+16,r.y,26,r.h),(WCHAR)glyph,17,p.muted);
+    wd_text(c,BOX(r.x+54,r.y,r.w-136,r.h),title,15,WD_NORMAL,WD_LEFT,p.ink);
+    WdRect track=BOX(r.x+r.w-64,r.y+(r.h-24)/2,44,24);
+    wd_fill(c,track,12,value ? p.blue : p.line);
+    wd_fill(c,BOX(track.x+(value ? 23 : 3),track.y+3,18,18),9,value ? p.on_blue : p.panel);
+    WCHAR accessible[160];
+    swprintf(accessible,WD_LEN(accessible),L"%ls, %ls",title,value ? L"включено" : L"выключено");
+    action(ui,id,r,accessible);
+}
+
+static void settings_view(Library *ui,int bottom)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    WdSettings options=ui->status.prefs;
+    bool small=ui->width<780;
+    int width=ui->width>950 ? 880 : ui->width-48;
+    int x=(ui->width-width)/2;
+    int area=bottom-60;
+    int height=small ? 737 : 623;
+    int max=height-area;
+    if (max<0) max=0;
+    ui->settings_max=max;
+    if (ui->settings_scroll>max) ui->settings_scroll=max;
+    if (ui->settings_scroll<0) ui->settings_scroll=0;
+    int y=75-ui->settings_scroll;
+    int initial=ui->action_count;
+    wd_clip(c,BOX(0,60,ui->width,area));
+    wd_text(c,BOX(x,y,width-200,40),L"Настройки",26,WD_BOLD,WD_LEFT,p.ink);
+    wd_text(c,BOX(x+width-200,y,200,40),WD_PRODUCT,13,WD_NORMAL,WD_RIGHT,p.faint);
+    y+=50;
+    wd_text(c,BOX(x,y,width,25),L"Профиль производительности",16,WD_BOLD,WD_LEFT,p.ink);
+    y+=37;
+    const WCHAR *modes[]={L"Баланс",L"Экономия",L"Игра",L"Свой"};
+    const WCHAR *description[]={L"Повседневная работа",L"15 FPS, быстрая выгрузка",L"Стоп при полном экране",L"Свои параметры"};
+    const int icons[]={POWER,LEAF,GAME,SLIDERS};
+    int cols=small ? 2 : 4;
+    for (int i=0;i<4;i++) {
+        int left=x+(width+12)*(i%cols)/cols;
+        WdRect r=BOX(left,y+106*(i/cols),(width+12)/cols-12,96);
+        bool active=(int)options.preset==i;
+        wd_fill(c,r,12,active ? p.tint : (ui->hot==UI_PRESET+i ? p.hover : p.panel));
+        wd_border(c,r,12,active ? p.blue : p.line,active ? 2 : 1);
+        wd_glyph(c,BOX(left+11,r.y+12,27,34),(WCHAR)icons[i],19,active ? p.blue : p.muted);
+        wd_text(c,BOX(left+44,r.y+12,r.w-72,34),modes[i],16,WD_BOLD,WD_LEFT,active ? p.blue : p.ink);
+        if (active) wd_glyph(c,BOX(left+r.w-34,r.y+12,24,34),CHECK,15,p.blue);
+        wd_text(c,BOX(left+15,r.y+50,r.w-23,27),description[i],13,WD_NORMAL,WD_LEFT,p.muted);
+        action(ui,UI_PRESET+i,r,modes[i]);
+    }
+    y+=small ? 221 : 108;
+    WdRect block=BOX(x,y,width,178);
+    wd_fill(c,block,12,p.panel);
+    wd_border(c,block,12,p.line,1);
+    wd_glyph(c,BOX(x+16,y,26,60),MONITOR,17,p.muted);
+    wd_text(c,BOX(x+54,y,width-295,60),small ? L"Предел FPS" : L"Предел частоты кадров",15,WD_NORMAL,WD_LEFT,p.ink);
+    const int rates[]={15,24,30,60};
+    int sx=x+width-236;
+    wd_fill(c,BOX(sx,y+12,216,36),9,p.soft);
+    for (int i=0;i<4;i++) {
+        WdRect r=BOX(sx+3+i*53,y+15,51,30);
+        bool chosen=wd_limit(options)==rates[i];
+        if (chosen || ui->hot==UI_FPS+i) wd_fill(c,r,7,chosen ? p.blue : p.hover);
+        WCHAR fps[16];
+        swprintf(fps,WD_LEN(fps),L"%d",rates[i]);
+        wd_text(c,r,fps,14,WD_BOLD,WD_MIDDLE,chosen ? p.on_blue : p.ink);
+        action(ui,UI_FPS+i,r,fps);
+    }
+    wd_fill(c,BOX(x+17,y+60,width-34,1),0,p.line);
+    toggle(ui,BOX(x+1,y+61,width-2,57),UI_COVERED,
+           small ? L"Пауза при перекрытии" : L"Приостанавливать видео, когда экран перекрыт",options.pause_covered,PAUSE);
+    wd_fill(c,BOX(x+17,y+118,width-34,1),0,p.line);
+    toggle(ui,BOX(x+1,y+119,width-2,58),UI_BATTERY,
+           small ? L"Пауза на батарее" : L"Приостанавливать видео при работе от батареи",options.pause_battery,0xe850);
+    y+=194;
+    wd_text(c,BOX(x,y,width,26),L"Приложение",16,WD_BOLD,WD_LEFT,p.ink);
+    y+=37;
+    wd_fill(c,BOX(x,y,width,113),12,p.panel);
+    wd_border(c,BOX(x,y,width,113),12,p.line,1);
+    toggle(ui,BOX(x+1,y+1,width-2,55),UI_AUTOSTART,L"Запускать при входе в Windows",options.autostart,PLAY);
+    wd_fill(c,BOX(x+17,y+56,width-34,1),0,p.line);
+    toggle(ui,BOX(x+1,y+57,width-2,55),UI_THEME,L"Тёмная тема",p.dark,0xe708);
+    y+=122;
+    button(ui,UI_REPORT,BOX(x,y,202,39),SAVE,L"Сохранить отчёт",false);
+    button(ui,UI_EXAMPLES,BOX(x+214,y,204,39),FOLDER,L"Добавить примеры",false);
+    wd_unclip(c);
+    for (int i=initial;i<ui->action_count;i++)
+        ui->actions[i].bounds=clipped(ui->actions[i].bounds,BOX(0,60,ui->width,area));
+    scroll_bar(ui,ui->width,65,area-10,max,ui->settings_scroll);
+}
+
+static void footer(Library *ui,int top)
+{
+    Palette p=ui->colors;
+    WdCanvas *c=ui->draw;
+    int w=ui->width;
+    WdScreen *s=wd_screen(ui);
+    WdItem *active=s ? wd_find_item(ui,s->asset.id) : nullptr;
+    wd_fill(c,BOX(0,top,w,ui->height-top),0,p.panel);
+    wd_fill(c,BOX(0,top,w,1),0,p.line);
+    int x=24;
+    if (ui->batch) {
+        WCHAR state[100];
+        swprintf(state,WD_LEN(state),L"Добавление файлов    %ld из %d",ui->batch->progress,ui->batch->count);
+        wd_text(c,BOX(x,top+7,w-206,30),state,14,WD_BOLD,WD_LEFT,p.ink);
+        wd_fill(c,BOX(x,top+45,w-214,5),2,p.line);
+        wd_fill(c,BOX(x,top+45,MulDiv(w-214,ui->batch->progress,ui->batch->count),5),2,p.blue);
+        button(ui,UI_STOP_IMPORT,BOX(w-158,top+14,134,39),0,L"Остановить",false);
+        return;
+    }
+    if (active) picture(ui,active->id,BOX(x,top+14,64,39),6);
+    else {
+        wd_fill(c,BOX(x,top+14,64,39),7,p.soft);
+        wd_glyph(c,BOX(x,top+14,64,39),MONITOR,19,p.muted);
+    }
+    x+=79;
+    WCHAR line[640],name[WD_TITLE];
+    swprintf(line,WD_LEN(line),L"Экран %d   ·   %ls",ui->index+1,active ? wd_title(active,name) : L"Фон Windows");
+    bool paused=ui->status.manual!=WD_AUTO || ui->status.safe;
+    bool error=s && FAILED(s->error);
+    const WCHAR *label=ui->status.safe ? L"Безопасный запуск" : error ? wd_error(s->error) :
+        s && s->pending && s->reason!=WD_STARTING ? L"Смена ожидает возобновления" :
+        s && s->reason==WD_OK ? (active && active->kind==WD_VIDEO ? L"Воспроизводится" : L"Установлено") :
+        s && s->reason!=WD_EMPTY ? wd_reason(s->reason) : L"Обои не выбраны";
+    int pause_w=paused ? 145 : 111;
+    int px=w-pause_w-74;
+    wd_text(c,BOX(x,top+8,px-x-56,26),line,14,WD_BOLD,WD_LEFT,p.ink);
+    unsigned dot=error ? p.danger : s && s->reason==WD_OK ? p.ok : s && s->reason!=WD_EMPTY ? 0xf0a320 : p.faint;
+    wd_fill(c,BOX(x+1,top+43,7,7),4,dot);
+    wd_text(c,BOX(x+15,top+34,px-x-64,24),label,13,WD_NORMAL,WD_LEFT,error ? p.danger : p.muted);
+    icon(ui,UI_NEXT,BOX(px-49,top+14,39,39),NEXT,16,L"Следующие обои",false);
+    button(ui,UI_PAUSE,BOX(px,top+14,pause_w,39),paused ? PLAY : PAUSE,paused ? L"Продолжить" : L"Пауза",false);
+    icon(ui,UI_MENU,BOX(w-60,top+14,39,39),MORE,18,L"Управление",false);
+}
+
+void wd_library_draw(Library *ui)
+{
+    ui->action_count=0;
+    ui->thumb=(WdRect){};
+    ui->search_box=(WdRect){};
+    ui->compact=ui->width<840 || ui->height<610;
+    int bottom=ui->height-67;
+    int side=ui->width>1280 ? 369 : ui->width<1000 ? 300 : 339;
+    int left=ui->compact ? ui->width : ui->width-side;
+    header(ui);
+    if (ui->settings) settings_view(ui,bottom);
+    else if (ui->compact && ui->details && wd_selected(ui)) inspector(ui,0,bottom);
+    else {
+        toolbar(ui,left);
+        grid(ui,left,bottom);
+        if (!ui->compact) inspector(ui,left,bottom);
+    }
+    footer(ui,bottom);
+    const Action *focus=wd_action(ui,ui->focus);
+    if (focus && focus->bounds.h>0 && focus->id!=UI_SEARCH)
+        wd_border(ui->draw,inset(focus->bounds,2),7,ui->colors.ink,1.5f);
+    if (ui->toast[0]) {
+        int width=ui->width>760 ? 638 : ui->width-48;
+        WdRect r=BOX((ui->width-width)/2,bottom-60,width,45);
+        wd_fill(ui->draw,r,10,ui->is_error ? 0xa92e41 : 0x18263f);
+        wd_glyph(ui->draw,BOX(r.x+10,r.y,30,r.h),ui->is_error ? INFO : CHECK,16,WHITE);
+        wd_text(ui->draw,BOX(r.x+46,r.y,r.w-60,r.h),ui->toast,14,WD_NORMAL,WD_LEFT,WHITE);
+    }
+}

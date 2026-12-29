@@ -1,0 +1,355 @@
+#include "store.h"
+#include <sqlite3.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static_assert(sizeof(WdStamp)==40);
+static_assert(sizeof(WCHAR)==2);
+
+static const char schema[]=
+    "BEGIN IMMEDIATE;"
+    "CREATE TABLE IF NOT EXISTS catalog("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "path TEXT NOT NULL UNIQUE CHECK(length(path) BETWEEN 1 AND 32767),"
+    "identity BLOB NOT NULL UNIQUE CHECK(length(identity)=24),"
+    "size INTEGER NOT NULL CHECK(size>0), modified INTEGER NOT NULL,"
+    "kind INTEGER NOT NULL CHECK(kind IN(0,1)),"
+    "width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 8192),"
+    "height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 8192),"
+    "duration INTEGER NOT NULL CHECK(duration>=0),fps INTEGER NOT NULL,"
+    "favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN(0,1))) STRICT;"
+    "CREATE TABLE IF NOT EXISTS poster("
+    "id INTEGER PRIMARY KEY REFERENCES catalog(id) ON DELETE CASCADE,"
+    "data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 655360)) STRICT;"
+    "CREATE TABLE IF NOT EXISTS assignment("
+    "display TEXT PRIMARY KEY NOT NULL COLLATE NOCASE,"
+    "asset INTEGER NOT NULL REFERENCES catalog(id) ON DELETE RESTRICT,"
+    "fit INTEGER NOT NULL CHECK(fit BETWEEN 0 AND 3),"
+    "matte INTEGER NOT NULL CHECK(matte BETWEEN 0 AND 16777215)) STRICT;"
+    "CREATE INDEX IF NOT EXISTS assignment_asset ON assignment(asset);"
+    "CREATE TABLE IF NOT EXISTS settings("
+    "id INTEGER PRIMARY KEY CHECK(id=1), preset INTEGER NOT NULL CHECK(preset BETWEEN 0 AND 3),"
+    "fps INTEGER NOT NULL CHECK(fps IN(15,24,30,60)),"
+    "covered INTEGER NOT NULL CHECK(covered IN(0,1)),"
+    "battery INTEGER NOT NULL CHECK(battery IN(0,1))) STRICT;"
+    "INSERT OR IGNORE INTO settings VALUES(1,0,30,1,1);"
+    "PRAGMA user_version=1; COMMIT;";
+
+static bool exec(WdStore *db,const char *sql)
+{
+    return sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK;
+}
+static sqlite3_stmt *prepare(WdStore *db,const char *sql)
+{
+    sqlite3_stmt *q=nullptr;
+    sqlite3_prepare_v2(db,sql,-1,&q,nullptr);
+    return q;
+}
+static int step(sqlite3_stmt *q)
+{
+    return q ? sqlite3_step(q) : SQLITE_ERROR;
+}
+
+WdStore *wd_store_open(void)
+{
+    WCHAR *path=malloc(WD_PATH*sizeof(WCHAR));
+    WdStore *db=nullptr;
+    if (!path || !wd_data(path,L"library.db") || sqlite3_open16(path,&db)!=SQLITE_OK) goto error;
+    sqlite3_busy_timeout(db,850);
+    sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2*1024*1024);
+    sqlite3_db_config(db,SQLITE_DBCONFIG_DEFENSIVE,1,nullptr);
+    sqlite3_db_config(db,SQLITE_DBCONFIG_TRUSTED_SCHEMA,0,nullptr);
+    sqlite3_db_config(db,SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION,0,nullptr);
+    if (!exec(db,"PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;"
+                "PRAGMA synchronous=FULL; PRAGMA cache_size=-768; PRAGMA wal_autocheckpoint=256;")) goto error;
+    sqlite3_stmt *q=prepare(db,"PRAGMA user_version");
+    int version=step(q)==SQLITE_ROW ? sqlite3_column_int(q,0) : -1;
+    sqlite3_finalize(q);
+    if (version==0 && !exec(db,schema)) goto error;
+    if (version<0 || version>1) goto error;
+    free(path);
+    return db;
+error:
+    free(path);
+    if (db) sqlite3_close(db);
+    return nullptr;
+}
+
+void wd_store_close(WdStore *db)
+{
+    if (db) sqlite3_close(db);
+}
+
+HRESULT wd_store_lookup(WdStore *db,const WdStamp *stamp,int64_t *id)
+{
+    sqlite3_stmt *q=prepare(db,"SELECT id,size,modified FROM catalog WHERE identity=?");
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_blob(q,1,stamp,24,SQLITE_STATIC);
+    int rc=step(q);
+    HRESULT hr=rc==SQLITE_DONE ? S_FALSE : WD_E_STORE;
+    if (rc==SQLITE_ROW) {
+        *id=sqlite3_column_int64(q,0);
+        bool match=(uint64_t)sqlite3_column_int64(q,1)==stamp->bytes &&
+                   (uint64_t)sqlite3_column_int64(q,2)==stamp->modified;
+        hr=match ? S_OK : WD_E_MOVED;
+    }
+    sqlite3_finalize(q);
+    return hr;
+}
+
+HRESULT wd_store_add(WdStore *db,WdSource *s,const WdPoster *p,int64_t replace)
+{
+    if (!p || !p->size || p->size>WD_POSTER_BYTES || !s->path[0] || !s->stamp.bytes ||
+        !wd_valid_bitmap((unsigned)s->width,(unsigned)s->height)) return E_INVALIDARG;
+    if (!exec(db,"BEGIN IMMEDIATE")) return WD_E_STORE;
+    HRESULT hr=WD_E_STORE;
+    sqlite3_stmt *q=prepare(db,replace ?
+        "UPDATE catalog SET path=?,identity=?,size=?,modified=?,kind=?,width=?,height=?,duration=?,fps=? WHERE id=?" :
+        "INSERT INTO catalog(path,identity,size,modified,kind,width,height,duration,fps) VALUES(?,?,?,?,?,?,?,?,?)");
+    if (!q) goto done;
+    sqlite3_bind_text16(q,1,s->path,-1,SQLITE_STATIC);
+    sqlite3_bind_blob(q,2,&s->stamp,24,SQLITE_STATIC);
+    sqlite3_bind_int64(q,3,(int64_t)s->stamp.bytes);
+    sqlite3_bind_int64(q,4,(int64_t)s->stamp.modified);
+    sqlite3_bind_int(q,5,s->kind);
+    sqlite3_bind_int(q,6,s->width);
+    sqlite3_bind_int(q,7,s->height);
+    sqlite3_bind_int64(q,8,s->duration);
+    sqlite3_bind_int(q,9,s->fps1000);
+    if (replace) sqlite3_bind_int64(q,10,replace);
+    int rc=step(q);
+    if (rc==SQLITE_CONSTRAINT) {
+        int64_t id=0;
+        HRESULT match=wd_store_lookup(db,&s->stamp,&id);
+        if (!replace) s->id=id;
+        hr=match==S_OK ? WD_E_DUPLICATE : WD_E_MOVED;
+        goto done;
+    }
+    if (rc!=SQLITE_DONE || sqlite3_changes(db)!=1) goto done;
+    int64_t id=replace ? replace : sqlite3_last_insert_rowid(db);
+    sqlite3_finalize(q);
+    q=prepare(db,"INSERT OR REPLACE INTO poster(id,data) VALUES(?,?)");
+    if (!q) goto done;
+    sqlite3_bind_int64(q,1,id);
+    sqlite3_bind_blob(q,2,p->bytes,(int)p->size,SQLITE_STATIC);
+    if (step(q)==SQLITE_DONE && exec(db,"COMMIT")) {
+        s->id=id;
+        hr=S_OK;
+    }
+done:
+    sqlite3_finalize(q);
+    if (FAILED(hr)) exec(db,"ROLLBACK");
+    return hr;
+}
+
+static bool item(sqlite3_stmt *q,WdItem *out)
+{
+    const void *key=sqlite3_column_blob(q,2);
+    const WCHAR *path=sqlite3_column_text16(q,1);
+    if (!key || sqlite3_column_bytes(q,2)!=24 || !path ||
+        sqlite3_column_bytes16(q,1)!=(int)(wcslen(path)*2) || wcslen(path)>=WD_PATH) return false;
+    *out=(WdItem){.id=sqlite3_column_int64(q,0),.path=_wcsdup(path),
+        .kind=(WdKind)sqlite3_column_int(q,5),.width=sqlite3_column_int(q,6),
+        .height=sqlite3_column_int(q,7),.duration=sqlite3_column_int64(q,8),
+        .fps1000=sqlite3_column_int(q,9),.favorite=sqlite3_column_int(q,10)!=0};
+    memcpy(&out->stamp,key,24);
+    out->stamp.bytes=(uint64_t)sqlite3_column_int64(q,3);
+    out->stamp.modified=(uint64_t)sqlite3_column_int64(q,4);
+    return out->path!=nullptr;
+}
+
+#define SELECT_ITEM "SELECT id,path,identity,size,modified,kind,width,height,duration,fps,favorite FROM catalog "
+HRESULT wd_store_get(WdStore *db,int64_t id,WdSource *s)
+{
+    sqlite3_stmt *q=prepare(db,SELECT_ITEM "WHERE id=?");
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_int64(q,1,id);
+    WdItem i;
+    HRESULT hr=WD_E_MOVED;
+    if (step(q)==SQLITE_ROW && item(q,&i)) {
+        s->id=id;
+        s->stamp=i.stamp;
+        s->kind=i.kind;
+        s->width=i.width;
+        s->height=i.height;
+        s->duration=i.duration;
+        s->fps1000=i.fps1000;
+        wcscpy(s->path,i.path);
+        free(i.path);
+        hr=S_OK;
+    }
+    sqlite3_finalize(q);
+    return hr;
+}
+
+HRESULT wd_store_catalog(WdStore *db,WdCatalog *catalog)
+{
+    WdCatalog out={};
+    int capacity=0,rc;
+    sqlite3_stmt *q=prepare(db,SELECT_ITEM "ORDER BY id DESC");
+    while ((rc=step(q))==SQLITE_ROW) {
+        if (out.count>=capacity) {
+            if (capacity>=1048576) break;
+            capacity=capacity ? 2*capacity : 64;
+            WdItem *next=realloc(out.items,(size_t)capacity*sizeof(*next));
+            if (!next) break;
+            out.items=next;
+        }
+        if (!item(q,&out.items[out.count])) break;
+        out.count++;
+    }
+    sqlite3_finalize(q);
+    if (rc!=SQLITE_DONE) {
+        wd_catalog_free(&out);
+        return WD_E_STORE;
+    }
+    *catalog=out;
+    return S_OK;
+}
+
+void wd_catalog_free(WdCatalog *catalog)
+{
+    for (int i=0;i<catalog->count;i++) free(catalog->items[i].path);
+    free(catalog->items);
+    *catalog=(WdCatalog){};
+}
+
+HRESULT wd_store_poster(WdStore *db,int64_t id,WdImage *image)
+{
+    sqlite3_stmt *q=prepare(db,"SELECT data FROM poster WHERE id=?");
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_int64(q,1,id);
+    HRESULT hr=WD_E_STORE;
+    if (step(q)==SQLITE_ROW) {
+        const void *data=sqlite3_column_blob(q,0);
+        hr=wd_poster_read(data,(UINT)sqlite3_column_bytes(q,0),image);
+    }
+    sqlite3_finalize(q);
+    return hr;
+}
+
+HRESULT wd_store_favorite(WdStore *db,int64_t id,bool favorite)
+{
+    sqlite3_stmt *q=prepare(db,"UPDATE catalog SET favorite=? WHERE id=?");
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_int(q,1,favorite);
+    sqlite3_bind_int64(q,2,id);
+    bool ok=step(q)==SQLITE_DONE && sqlite3_changes(db)==1;
+    sqlite3_finalize(q);
+    return ok ? S_OK : WD_E_STORE;
+}
+
+HRESULT wd_store_delete(WdStore *db,int64_t id)
+{
+    sqlite3_stmt *q=prepare(db,"DELETE FROM catalog WHERE id=?");
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_int64(q,1,id);
+    int rc=step(q);
+    sqlite3_finalize(q);
+    if (rc==SQLITE_CONSTRAINT) return WD_E_ACTIVE;
+    return rc==SQLITE_DONE && sqlite3_changes(db)==1 ? S_OK : WD_E_STORE;
+}
+
+HRESULT wd_store_assign(WdStore *db,const WCHAR *key,WdAssignment a)
+{
+    if (!key[0]) return WD_E_DISPLAY;
+    sqlite3_stmt *q=prepare(db,a.id ?
+        "INSERT OR REPLACE INTO assignment(display,asset,fit,matte) VALUES(?,?,?,?)" :
+        "DELETE FROM assignment WHERE display=?");
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_text16(q,1,key,-1,SQLITE_STATIC);
+    if (a.id) {
+        sqlite3_bind_int64(q,2,a.id);
+        sqlite3_bind_int(q,3,a.fit);
+        sqlite3_bind_int(q,4,(int)a.matte);
+    }
+    int rc=step(q);
+    sqlite3_finalize(q);
+    return rc==SQLITE_DONE ? S_OK : WD_E_STORE;
+}
+
+WdAssignment wd_store_assignment(WdStore *db,const WCHAR *key)
+{
+    WdAssignment a={};
+    sqlite3_stmt *q=prepare(db,"SELECT asset,fit,matte FROM assignment WHERE display=?");
+    if (q) {
+        sqlite3_bind_text16(q,1,key,-1,SQLITE_STATIC);
+        if (step(q)==SQLITE_ROW)
+            a=(WdAssignment){sqlite3_column_int64(q,0),(WdFit)sqlite3_column_int(q,1),
+                             (COLORREF)sqlite3_column_int(q,2)};
+        sqlite3_finalize(q);
+    }
+    return a;
+}
+
+HRESULT wd_store_settings(WdStore *db,WdSettings s)
+{
+    sqlite3_stmt *q=prepare(db,"UPDATE settings SET preset=?,fps=?,covered=?,battery=? WHERE id=1");
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_int(q,1,s.preset);
+    sqlite3_bind_int(q,2,s.fps);
+    sqlite3_bind_int(q,3,s.pause_covered);
+    sqlite3_bind_int(q,4,s.pause_battery);
+    int rc=step(q);
+    sqlite3_finalize(q);
+    return rc==SQLITE_DONE ? S_OK : WD_E_STORE;
+}
+
+WdSettings wd_store_prefs(WdStore *db)
+{
+    WdSettings s=wd_defaults();
+    sqlite3_stmt *q=prepare(db,"SELECT preset,fps,covered,battery FROM settings WHERE id=1");
+    if (step(q)==SQLITE_ROW) {
+        s.preset=(WdPreset)sqlite3_column_int(q,0);
+        s.fps=sqlite3_column_int(q,1);
+        s.pause_covered=sqlite3_column_int(q,2)!=0;
+        s.pause_battery=sqlite3_column_int(q,3)!=0;
+    }
+    sqlite3_finalize(q);
+    s.autostart=wd_autostart_enabled();
+    return s;
+}
+
+int64_t wd_store_next(WdStore *db,int64_t current,bool favorites)
+{
+    sqlite3_stmt *q=prepare(db,"SELECT id FROM catalog WHERE (?=0 OR favorite=1) ORDER BY (id>?) DESC,id LIMIT 1");
+    if (!q) return 0;
+    sqlite3_bind_int(q,1,favorites);
+    sqlite3_bind_int64(q,2,current);
+    int64_t id=step(q)==SQLITE_ROW ? sqlite3_column_int64(q,0) : 0;
+    sqlite3_finalize(q);
+    return id;
+}
+
+static const WCHAR run_key[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+static bool startup_line(WCHAR *cmd)
+{
+    if (GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0)) return false;
+    WCHAR *exe=malloc(WD_PATH*sizeof(WCHAR));
+    bool ok=exe && wd_sibling(exe,L"WallpaperDesk.exe") && wcslen(exe)+10<MAX_PATH;
+    if (ok) swprintf(cmd,MAX_PATH,L"\"%ls\" --tray",exe);
+    free(exe);
+    return ok;
+}
+
+bool wd_autostart_enabled(void)
+{
+    WCHAR expected[MAX_PATH],value[MAX_PATH];
+    DWORD size=sizeof(value);
+    return startup_line(expected) &&
+        RegGetValueW(HKEY_CURRENT_USER,run_key,WD_ID,RRF_RT_REG_SZ,nullptr,value,&size)==ERROR_SUCCESS &&
+        !_wcsicmp(expected,value);
+}
+
+bool wd_autostart(bool enabled)
+{
+    WCHAR cmd[MAX_PATH];
+    if (!startup_line(cmd)) return false;
+    if (!enabled) {
+        if (!wd_autostart_enabled()) return true;
+        return RegDeleteKeyValueW(HKEY_CURRENT_USER,run_key,WD_ID)==ERROR_SUCCESS;
+    }
+    return RegSetKeyValueW(HKEY_CURRENT_USER,run_key,WD_ID,REG_SZ,cmd,
+                           (DWORD)((wcslen(cmd)+1)*sizeof(WCHAR)))==ERROR_SUCCESS;
+}

@@ -1,0 +1,304 @@
+#include "library.h"
+#include <stdlib.h>
+#include <shlwapi.h>
+
+static bool cancelled(HANDLE event)
+{
+    return WaitForSingleObject(event,0)==WAIT_OBJECT_0;
+}
+
+void wd_dispose(Task *t)
+{
+    if (!t) return;
+    wd_image_free(&t->image);
+    wd_catalog_free(&t->catalog);
+    free(t);
+}
+
+bool wd_submit(Worker *w,Task *job)
+{
+    if (!job) return false;
+    EnterCriticalSection(&w->lock);
+    if (job->type==JOB_THUMB || job->type==JOB_MISSING) {
+        if (w->last) w->last->next=job;
+        else w->first=job;
+        w->last=job;
+    } else {
+        Task **p=&w->first;
+        while (*p && (*p)->type!=JOB_THUMB && (*p)->type!=JOB_MISSING) p=&(*p)->next;
+        job->next=*p;
+        if (!*p) w->last=job;
+        *p=job;
+    }
+    LeaveCriticalSection(&w->lock);
+    SetEvent(w->event);
+    return true;
+}
+
+static Task *pop(Worker *w)
+{
+    EnterCriticalSection(&w->lock);
+    Task *job=w->first;
+    if (job) {
+        w->first=job->next;
+        if (!w->first) w->last=nullptr;
+        job->next=nullptr;
+    }
+    LeaveCriticalSection(&w->lock);
+    return job;
+}
+
+static bool check_paths(Worker *w,Task *job)
+{
+    WdCatalog *list=&job->catalog;
+    bool again=false;
+    WCHAR *path=malloc(WD_PATH*sizeof(WCHAR));
+    if (!path) return false;
+    int64_t end=job->id+48;
+    while (job->id<list->count && job->id<end) {
+        WdItem *item=&list->items[job->id++];
+        if (wcslen(item->path)+5>WD_PATH || item->path[1]!=L':' || item->path[2]!=L'\\') {
+            item->missing=true;
+            continue;
+        }
+        wcscpy(path,L"\\\\?\\");
+        wcscpy(path+4,item->path);
+        WIN32_FILE_ATTRIBUTE_DATA data;
+        item->missing=!GetFileAttributesExW(path,GetFileExInfoStandard,&data) ||
+            (((uint64_t)data.nFileSizeHigh<<32)|data.nFileSizeLow)!=item->stamp.bytes ||
+            (((uint64_t)data.ftLastWriteTime.dwHighDateTime<<32)|data.ftLastWriteTime.dwLowDateTime)!=item->stamp.modified;
+    }
+    if (job->id<list->count && !cancelled(w->cancel)) again=wd_submit(w,job);
+    free(path);
+    return again;
+}
+
+static DWORD WINAPI worker_thread(void *data)
+{
+    Worker *w=data;
+    HRESULT init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    WdStore *db=wd_store_open();
+    HANDLE events[]={w->cancel,w->event};
+    while (!cancelled(w->cancel)) {
+        Task *job=pop(w);
+        if (!job) {
+            WaitForMultipleObjects(WD_LEN(events),events,FALSE,INFINITE);
+            continue;
+        }
+        if (job->type==JOB_STATUS || job->type==JOB_COMMAND) {
+            job->result=wd_call(job->command,&job->status);
+        } else if (!db) job->result=WD_E_STORE;
+        else if (job->type==JOB_CATALOG) {
+            job->result=wd_store_catalog(db,&job->catalog);
+        } else if (job->type==JOB_MISSING) {
+            if ((unsigned)w->generation!=job->serial) { wd_dispose(job); continue; }
+            if (!job->id) job->result=wd_store_catalog(db,&job->catalog);
+            if (SUCCEEDED(job->result) && check_paths(w,job)) continue;
+        } else if (job->type==JOB_THUMB) {
+            job->result=wd_store_poster(db,job->id,&job->image);
+        } else if (job->type==JOB_FAVORITE) {
+            job->result=wd_store_favorite(db,job->id,job->enabled);
+        } else if (job->type==JOB_DELETE) {
+            job->result=wd_store_delete(db,job->id);
+        }
+        if (cancelled(w->cancel) || !PostMessageW(w->owner,UI_TASK,0,(LPARAM)job)) wd_dispose(job);
+    }
+    wd_store_close(db);
+    if (SUCCEEDED(init)) CoUninitialize();
+    return 0;
+}
+
+bool wd_worker_start(Worker *w,HWND owner)
+{
+    InitializeCriticalSection(&w->lock);
+    w->owner=owner;
+    w->cancel=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+    w->event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    w->job=wd_job();
+    if (w->event && w->cancel && w->job)
+        w->thread=CreateThread(nullptr,0,worker_thread,w,0,nullptr);
+    return w->thread!=nullptr;
+}
+
+void wd_worker_stop(Worker *w)
+{
+    if (w->cancel) SetEvent(w->cancel);
+    if (w->thread) {
+        WaitForSingleObject(w->thread,INFINITE);
+        CloseHandle(w->thread);
+    }
+    Task *task;
+    while ((task=pop(w))) wd_dispose(task);
+    MSG msg;
+    while (PeekMessageW(&msg,w->owner,UI_TASK,UI_TASK,PM_REMOVE)) wd_dispose((Task *)msg.lParam);
+    if (w->event) CloseHandle(w->event);
+    if (w->cancel) CloseHandle(w->cancel);
+    if (w->job) CloseHandle(w->job);
+    DeleteCriticalSection(&w->lock);
+}
+
+static DWORD WINAPI importer(void *data)
+{
+    Batch *batch=data;
+    HRESULT init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    WdStore *db=wd_store_open();
+    WdSource *source=calloc(1,sizeof(*source));
+    WdPoster *poster=malloc(sizeof(*poster));
+    if (!source || !poster || !db) {
+        batch->error=!db ? WD_E_STORE : E_OUTOFMEMORY;
+        batch->failed=batch->count;
+    } else for (int i=0;i<batch->count && !cancelled(batch->stop);i++) {
+        *source=(WdSource){};
+        HRESULT hr=WD_E_FORMAT;
+        if (wd_copy(source->path,WD_PATH,batch->paths[i]) && wd_file_kind(source->path,&source->kind)) {
+            HANDLE file;
+            hr=wd_source_file(source,&file);
+            if (SUCCEEDED(hr)) {
+                CloseHandle(file);
+                if (!batch->replace && wd_store_lookup(db,&source->stamp,&source->id)==S_OK) hr=WD_E_DUPLICATE;
+                else {
+                    source->id=0;
+                    hr=wd_probe_source(batch->job,source,poster,batch->stop);
+                    if (SUCCEEDED(hr)) hr=wd_store_add(db,source,poster,batch->replace);
+                }
+            }
+        }
+        if (hr==E_ABORT) break;
+        if (SUCCEEDED(hr)) {
+            batch->success++;
+            batch->latest=source->id;
+        } else if (hr==WD_E_DUPLICATE && !batch->replace) {
+            batch->duplicates++;
+            batch->latest=source->id;
+        } else {
+            batch->failed++;
+            batch->error=hr;
+        }
+        InterlockedExchange(&batch->progress,i+1);
+        PostMessageW(batch->owner,UI_PROGRESS,0,0);
+    }
+    free(poster);
+    free(source);
+    wd_store_close(db);
+    if (SUCCEEDED(init)) CoUninitialize();
+    PostMessageW(batch->owner,UI_IMPORTED,0,0);
+    return 0;
+}
+
+Batch *wd_import(HWND owner,HANDLE job,WCHAR **paths,int count,int64_t replace)
+{
+    Batch *batch=calloc(1,sizeof(*batch));
+    if (!batch) return nullptr;
+    *batch=(Batch){.owner=owner,.job=job,.paths=paths,.count=count,.replace=replace,
+                   .stop=CreateEventW(nullptr,TRUE,FALSE,nullptr)};
+    if (batch->stop) batch->thread=CreateThread(nullptr,0,importer,batch,0,nullptr);
+    if (!batch->thread) {
+        if (batch->stop) CloseHandle(batch->stop);
+        free(batch);
+        return nullptr;
+    }
+    return batch;
+}
+
+void wd_batch_free(Batch *batch)
+{
+    if (!batch) return;
+    SetEvent(batch->stop);
+    WaitForSingleObject(batch->thread,INFINITE);
+    CloseHandle(batch->thread);
+    CloseHandle(batch->stop);
+    for (int i=0;i<batch->count;i++) free(batch->paths[i]);
+    free(batch->paths);
+    free(batch);
+}
+
+static int by_name(const void *left,const void *right)
+{
+    const WdItem *a=*(WdItem *const *)left,*b=*(WdItem *const *)right;
+    int result=CompareStringOrdinal(wd_basename(a->path),-1,wd_basename(b->path),-1,TRUE)-CSTR_EQUAL;
+    return result ? result : (a->id>b->id)-(a->id<b->id);
+}
+
+void wd_sort(Library *ui)
+{
+    ui->count=0;
+    ui->active=-1;
+    for (int i=0;i<ui->library.count;i++) {
+        WdItem *item=&ui->library.items[i];
+        if ((ui->kind && ui->kind!=(int)item->kind+1) || (ui->favorites && !item->favorite)
+            || (ui->access==1 && item->missing) || (ui->access==2 && !item->missing)) continue;
+        if (ui->query[0] && !StrStrIW(wd_basename(item->path),ui->query)) continue;
+        ui->visible[ui->count++]=item;
+    }
+    if (ui->order==1 && ui->count>1)
+        qsort(ui->visible,(size_t)ui->count,sizeof(*ui->visible),by_name);
+    if (ui->order==2) for (int i=0,j=ui->count-1;i<j;i++,j--) {
+        WdItem *tmp=ui->visible[i];
+        ui->visible[i]=ui->visible[j];
+        ui->visible[j]=tmp;
+    }
+    for (int i=0;i<ui->count;i++) if (ui->visible[i]->id==ui->selected) ui->active=i;
+    if (ui->active<0 && ui->count>0) wd_choose(ui,0);
+    if (!ui->count) ui->selected=0;
+}
+
+WdItem *wd_find_item(Library *ui,int64_t id)
+{
+    int lo=0,hi=ui->library.count;
+    while (lo<hi) {
+        int mid=(lo+hi)/2;
+        WdItem *item=&ui->library.items[mid];
+        if (item->id==id) return item;
+        if (item->id>id) lo=mid+1; else hi=mid;
+    }
+    return nullptr;
+}
+
+WdItem *wd_selected(Library *ui)
+{
+    return ui->active>=0 && ui->active<ui->count ? ui->visible[ui->active] : nullptr;
+}
+
+WdScreen *wd_screen(Library *ui)
+{
+    return ui->index>=0 && ui->index<ui->status.count ? &ui->status.screen[ui->index] : nullptr;
+}
+
+void wd_choose(Library *ui,int pos)
+{
+    if (pos<0 || pos>=ui->count) return;
+    ui->active=pos;
+    ui->selected=ui->visible[pos]->id;
+    WdScreen *s=wd_screen(ui);
+    bool same=s && s->asset.id==ui->selected;
+    ui->fit=same ? s->asset.fit : WD_COVER;
+    ui->matte=same ? s->asset.matte : 0;
+}
+
+const WCHAR *wd_title(const WdItem *item,WCHAR *out)
+{
+    const WCHAR *name=wd_basename(item->path);
+    wcsncpy(out,name,WD_TITLE-1);
+    out[WD_TITLE-1]=0;
+    WCHAR *ext=wcsrchr(out,L'.');
+    if (ext && ext!=out) *ext=0;
+    return out;
+}
+
+Poster *wd_cached(Library *ui,int64_t id)
+{
+    if (!id) return nullptr;
+    Poster *victim=&ui->cache[0];
+    for (size_t i=0;i<WD_LEN(ui->cache);i++) {
+        Poster *entry=&ui->cache[i];
+        if (entry->id==id) { entry->last=++ui->use; return entry; }
+        if (entry->last<victim->last) victim=entry;
+    }
+    Task *t=calloc(1,sizeof(*t));
+    if (!t) return nullptr;
+    *t=(Task){.type=JOB_THUMB,.id=id,.serial=++ui->serial};
+    wd_texture_free(victim->texture);
+    *victim=(Poster){.id=id,.last=++ui->use,.serial=t->serial};
+    wd_submit(&ui->worker,t);
+    return victim;
+}

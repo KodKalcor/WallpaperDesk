@@ -1,0 +1,47 @@
+#pragma once
+
+#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
+#error ISO C23 required
+#endif
+#include <stddef.h>
+#include <stdint.h>
+
+enum { WD_MAX_OUTPUTS = 8, WD_PATH = 32768, WD_DISPLAY = 256,
+       WD_TITLE = 520, WD_HOLD_MS = 30000, WD_RETRY_MS = 5000 };
+typedef enum { WD_PHOTO, WD_VIDEO } WdKind;
+typedef enum { WD_COVER, WD_CONTAIN, WD_STRETCH, WD_CENTER, WD_FIT_COUNT } WdFit;
+typedef enum { WD_AUTO, WD_PAUSE, WD_UNLOAD } WdManual;
+typedef enum { WD_BALANCE, WD_ECO, WD_GAME, WD_CUSTOM } WdPreset;
+typedef enum { WD_RUN, WD_HOLD, WD_RELEASE } WdAction;
+typedef enum {
+    WD_OK, WD_EMPTY, WD_OFFLINE, WD_SESSION, WD_FORCED, WD_GAME_ACTIVE,
+    WD_MANUAL, WD_POWER, WD_COVERED, WD_FAILURE, WD_STARTING
+} WdReason;
+
+typedef struct { int x, y, w, h; } WdRect;
+typedef struct { WdRect source, target; } WdBlit;
+typedef struct {
+    WdPreset preset;
+    int fps;
+    bool pause_covered, pause_battery, autostart;
+} WdSettings;
+typedef struct {
+    WdKind kind;
+    WdManual manual;
+    bool assigned, online, locked, covered, battery, saver, fullscreen;
+    WdSettings prefs;
+} WdFacts;
+typedef struct {
+    WdAction action;
+    WdReason reason;
+    uint64_t deadline;
+} WdDecision;
+
+WdBlit wd_fit(int w, int h, int W, int H, WdFit fit);
+bool wd_covers(WdRect window, WdRect area);
+WdDecision wd_decide(const WdFacts *f, uint64_t now_ms, uint64_t prior_deadline);
+WdSettings wd_defaults(void);
+bool wd_fps_valid(int fps);
+int wd_limit(WdSettings prefs);
+bool wd_valid_bitmap(unsigned w, unsigned h);
+bool wd_frame_due(int64_t pts, int fps, int64_t *next);

@@ -1,0 +1,131 @@
+#include "win.h"
+#include <mfobjects.h>
+#include <stdlib.h>
+
+// Declared in mfidl.h by the Windows SDK, exported by mfplat on Windows 11.
+HRESULT WINAPI MFCreateMFByteStreamOnStream(IStream *, IMFByteStream **);
+
+// Keep a reference to the exact local file that passed the format and identity checks.
+typedef struct {
+    IStream stream;
+    LONG refs;
+    HANDLE file;
+    SRWLOCK lock;
+} Local;
+
+static ULONG STDMETHODCALLTYPE retain(IStream *self)
+{
+    return InterlockedIncrement(&((Local *)self)->refs);
+}
+static ULONG STDMETHODCALLTYPE release(IStream *self)
+{
+    Local *p=(Local *)self;
+    LONG refs=InterlockedDecrement(&p->refs);
+    if (!refs) {
+        CloseHandle(p->file);
+        free(p);
+    }
+    return refs;
+}
+static HRESULT STDMETHODCALLTYPE query(IStream *self, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=nullptr;
+    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_ISequentialStream)
+        && !IsEqualIID(iid,&IID_IStream)) return E_NOINTERFACE;
+    retain(self);
+    *out=self;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE read_bytes(IStream *self, void *dst, ULONG count, ULONG *out)
+{
+    Local *p=(Local *)self;
+    DWORD got=0;
+    AcquireSRWLockExclusive(&p->lock);
+    BOOL ok=ReadFile(p->file,dst,count,&got,nullptr);
+    ReleaseSRWLockExclusive(&p->lock);
+    if (out) *out=got;
+    return !ok ? STG_E_READFAULT : got<count ? S_FALSE : S_OK;
+}
+static HRESULT STDMETHODCALLTYPE seek(IStream *self, LARGE_INTEGER offset, DWORD origin, ULARGE_INTEGER *pos)
+{
+    Local *p=(Local *)self;
+    LARGE_INTEGER result;
+    if (origin > STREAM_SEEK_END) return STG_E_INVALIDFUNCTION;
+    AcquireSRWLockExclusive(&p->lock);
+    BOOL ok=SetFilePointerEx(p->file,offset,&result,origin);
+    ReleaseSRWLockExclusive(&p->lock);
+    if (!ok) return STG_E_SEEKERROR;
+    if (pos) pos->QuadPart=(uint64_t)result.QuadPart;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE stat_stream(IStream *self, STATSTG *s, DWORD flags)
+{
+    (void)flags;
+    if (!s) return E_POINTER;
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(((Local *)self)->file,&size)) return STG_E_READFAULT;
+    *s=(STATSTG){.type=STGTY_STREAM,.grfMode=STGM_READ};
+    s->cbSize.QuadPart=(uint64_t)size.QuadPart;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE deny_write(IStream *a, const void *b, ULONG c, ULONG *d)
+{
+    (void)a; (void)b; (void)c; (void)d;
+    return STG_E_ACCESSDENIED;
+}
+static HRESULT STDMETHODCALLTYPE deny_size(IStream *a, ULARGE_INTEGER b)
+{
+    (void)a; (void)b;
+    return STG_E_ACCESSDENIED;
+}
+static HRESULT STDMETHODCALLTYPE no_copy(IStream *a,IStream *b,ULARGE_INTEGER c,
+                                         ULARGE_INTEGER *d,ULARGE_INTEGER *e)
+{
+    (void)a; (void)b; (void)c; (void)d; (void)e;
+    return E_NOTIMPL;
+}
+static HRESULT STDMETHODCALLTYPE no_commit(IStream *a,DWORD b)
+{
+    (void)a; (void)b;
+    return E_NOTIMPL;
+}
+static HRESULT STDMETHODCALLTYPE no_revert(IStream *a)
+{
+    (void)a;
+    return E_NOTIMPL;
+}
+static HRESULT STDMETHODCALLTYPE no_lock(IStream *a,ULARGE_INTEGER b,ULARGE_INTEGER c,DWORD d)
+{
+    (void)a; (void)b; (void)c; (void)d;
+    return STG_E_INVALIDFUNCTION;
+}
+static HRESULT STDMETHODCALLTYPE no_clone(IStream *a,IStream **b)
+{
+    (void)a; (void)b;
+    return E_NOTIMPL;
+}
+
+static IStreamVtbl methods={query,retain,release,read_bytes,deny_write,seek,deny_size,
+                            no_copy,no_commit,no_revert,no_lock,no_lock,stat_stream,no_clone};
+
+HRESULT wd_stream(HANDLE file, IMFByteStream **out)
+{
+    *out=nullptr;
+    BYTE header[12];
+    DWORD read=0;
+    if (!ReadFile(file,header,sizeof(header),&read,nullptr) || read!=sizeof(header) ||
+        memcmp(header+4,"ftyp",4) || SetFilePointer(file,0,nullptr,FILE_BEGIN)!=0)
+        return WD_E_FORMAT;
+    Local *s=calloc(1,sizeof(*s));
+    if (!s) return E_OUTOFMEMORY;
+    if (!DuplicateHandle(GetCurrentProcess(),file,GetCurrentProcess(),&s->file,0,FALSE,DUPLICATE_SAME_ACCESS)) {
+        free(s);
+        return E_FAIL;
+    }
+    s->stream.lpVtbl=&methods;
+    s->refs=1;
+    HRESULT hr=MFCreateMFByteStreamOnStream(&s->stream,out);
+    release(&s->stream);
+    return hr;
+}

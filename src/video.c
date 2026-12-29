@@ -1,0 +1,449 @@
+#include "video.h"
+#include "com.h"
+#include <d3d11_4.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <mferror.h>
+#include <stdlib.h>
+
+HRESULT wd_stream(HANDLE file, IMFByteStream **out);
+
+typedef struct {
+    IMFSourceReaderCallback iface;
+    LONG refs;
+    HANDLE event;
+    HRESULT result;
+    DWORD flags;
+    LONGLONG pts;
+    IMFSample *sample;
+} Callback;
+
+struct WdVideo {
+    ID3D11Device *device;
+    ID3D11DeviceContext *context;
+    ID3D11VideoDevice *video;
+    ID3D11VideoContext *pipeline;
+    IMFDXGIDeviceManager *manager;
+    IMFSourceReader *reader;
+    IMFSample *sample;
+    Callback *callback;
+    IDXGISwapChain *swap;
+    ID3D11Texture2D *target;
+    ID3D11VideoProcessorEnumerator *formats;
+    ID3D11VideoProcessor *processor;
+    ID3D11VideoProcessorOutputView *view;
+    UINT width, height, numerator, denominator, rotation, matrix, range;
+    unsigned blanks, frames;
+    int64_t frame_time, first_time, last_time, epoch;
+    bool pending, startup;
+};
+
+static ULONG STDMETHODCALLTYPE retain(IMFSourceReaderCallback *self)
+{
+    return InterlockedIncrement(&((Callback *)self)->refs);
+}
+static ULONG STDMETHODCALLTYPE release(IMFSourceReaderCallback *self)
+{
+    Callback *cb=(Callback *)self;
+    LONG refs=InterlockedDecrement(&cb->refs);
+    if (!refs) {
+        WD_RELEASE_COM(cb->sample);
+        CloseHandle(cb->event);
+        free(cb);
+    }
+    return refs;
+}
+static HRESULT STDMETHODCALLTYPE query(IMFSourceReaderCallback *self, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out=nullptr;
+    if (!IsEqualIID(iid,&IID_IUnknown) && !IsEqualIID(iid,&IID_IMFSourceReaderCallback))
+        return E_NOINTERFACE;
+    retain(self);
+    *out=self;
+    return S_OK;
+}
+
+// One read in flight. The event transfers ownership of the sample to the player thread.
+static HRESULT STDMETHODCALLTYPE on_sample(IMFSourceReaderCallback *self, HRESULT result,
+    DWORD stream, DWORD flags, LONGLONG pts, IMFSample *sample)
+{
+    (void)stream;
+    Callback *cb=(Callback *)self;
+    cb->result=result;
+    cb->flags=flags;
+    cb->pts=pts;
+    if (sample) IMFSample_AddRef(sample);
+    cb->sample=sample;
+    SetEvent(cb->event);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE on_flush(IMFSourceReaderCallback *self,DWORD stream)
+{
+    (void)self; (void)stream;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE on_event(IMFSourceReaderCallback *self,DWORD stream,IMFMediaEvent *event)
+{
+    (void)self; (void)stream; (void)event;
+    return S_OK;
+}
+static IMFSourceReaderCallbackVtbl callbacks = {query,retain,release,on_sample,on_flush,on_event};
+
+void wd_video_close(WdVideo *v)
+{
+    if (!v) return;
+    if (v->reader && v->pending) IMFSourceReader_Flush(v->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+    WD_RELEASE_COM(v->sample);
+    WD_RELEASE_COM(v->reader);
+    if (v->callback) release(&v->callback->iface);
+    WD_RELEASE_COM(v->manager);
+    WD_RELEASE_COM(v->view);
+    WD_RELEASE_COM(v->processor);
+    WD_RELEASE_COM(v->formats);
+    WD_RELEASE_COM(v->target);
+    WD_RELEASE_COM(v->swap);
+    WD_RELEASE_COM(v->pipeline);
+    WD_RELEASE_COM(v->video);
+    WD_RELEASE_COM(v->context);
+    WD_RELEASE_COM(v->device);
+    if (v->startup) MFShutdown();
+    free(v);
+}
+
+static HRESULT init_gpu(WdVideo *v)
+{
+    HRESULT hr;
+    ID3D11Multithread *multi=nullptr;
+    const D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_11_1,D3D_FEATURE_LEVEL_11_0};
+    UINT flags=D3D11_CREATE_DEVICE_VIDEO_SUPPORT|D3D11_CREATE_DEVICE_BGRA_SUPPORT, token;
+    WD_TRY(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,flags,levels,WD_LEN(levels),
+                             D3D11_SDK_VERSION,&v->device,nullptr,&v->context));
+    WD_TRY(ID3D11Device_QueryInterface(v->device,&IID_ID3D11Multithread,(void **)&multi));
+    ID3D11Multithread_SetMultithreadProtected(multi,TRUE);
+    WD_TRY(ID3D11Device_QueryInterface(v->device,&IID_ID3D11VideoDevice,(void **)&v->video));
+    WD_TRY(ID3D11DeviceContext_QueryInterface(v->context,&IID_ID3D11VideoContext,(void **)&v->pipeline));
+    WD_TRY(MFCreateDXGIDeviceManager(&token,&v->manager));
+    WD_TRY(IMFDXGIDeviceManager_ResetDevice(v->manager,(IUnknown *)v->device,token));
+cleanup:
+    WD_RELEASE_COM(multi);
+    return hr;
+}
+
+static UINT number(IMFMediaType *type, REFGUID key, UINT fallback)
+{
+    UINT n;
+    return SUCCEEDED(IMFMediaType_GetUINT32(type,key,&n)) ? n : fallback;
+}
+
+static HRESULT inspect(WdVideo *v, WdSource *s, IMFMediaType *type)
+{
+    GUID codec;
+    UINT64 size, rate, par;
+    if (FAILED(IMFMediaType_GetGUID(type,&MF_MT_SUBTYPE,&codec)) ||
+        !IsEqualGUID(&codec,&MFVideoFormat_H264) ||
+        FAILED(IMFMediaType_GetUINT64(type,&MF_MT_FRAME_SIZE,&size)) ||
+        FAILED(IMFMediaType_GetUINT64(type,&MF_MT_FRAME_RATE,&rate))) return WD_E_VIDEO;
+    v->width=(UINT)(size>>32);
+    v->height=(UINT)size;
+    v->numerator=(UINT)(rate>>32);
+    v->denominator=(UINT)rate;
+    if (!v->width || !v->height || !v->numerator || !v->denominator ||
+        (v->width|v->height)&1 || v->width>4096 || v->height>4096 ||
+        (uint64_t)v->width*v->height > 4096u*2160u) return WD_E_TOO_BIG;
+    if (SUCCEEDED(IMFMediaType_GetUINT64(type,&MF_MT_PIXEL_ASPECT_RATIO,&par)) &&
+        (UINT)(par>>32)!=(UINT)par) return WD_E_VIDEO;
+    v->rotation=number(type,&MF_MT_VIDEO_ROTATION,0);
+    v->matrix=number(type,&MF_MT_YUV_MATRIX,0);
+    v->range=number(type,&MF_MT_VIDEO_NOMINAL_RANGE,0);
+    UINT mode=number(type,&MF_MT_INTERLACE_MODE,0);
+    UINT transfer=number(type,&MF_MT_TRANSFER_FUNCTION,0);
+    UINT profile=number(type,&MF_MT_MPEG2_PROFILE,0);
+    if ((mode && mode!=MFVideoInterlace_Progressive && mode!=MFVideoInterlace_MixedInterlaceOrProgressive) ||
+        (profile && profile!=66 && profile!=77 && profile!=100 && profile!=256) ||
+        v->rotation%90 || v->rotation>270 ||
+        number(type,&MF_MT_VIDEO_PRIMARIES,0)==MFVideoPrimaries_BT2020 ||
+        transfer==MFVideoTransFunc_2084 || transfer==MFVideoTransFunc_HLG) return WD_E_VIDEO;
+    uint64_t fps1000=((uint64_t)v->numerator*1000+v->denominator/2)/v->denominator;
+    if (fps1000<1000 || fps1000>60500) return WD_E_VIDEO;
+    v->frame_time=(WD_SECOND*v->denominator+v->numerator/2)/v->numerator;
+    s->fps1000=(int)fps1000;
+    s->width=(int)(v->rotation%180 ? v->height : v->width);
+    s->height=(int)(v->rotation%180 ? v->width : v->height);
+    D3D11_VIDEO_DECODER_DESC desc={D3D11_DECODER_PROFILE_H264_VLD_NOFGT,v->width,v->height,DXGI_FORMAT_NV12};
+    UINT count=0;
+    if (FAILED(ID3D11VideoDevice_GetVideoDecoderConfigCount(v->video,&desc,&count)) || !count)
+        return WD_E_DECODER;
+    return S_OK;
+}
+
+HRESULT wd_video_open(WdVideo **out, HANDLE file, WdSource *s)
+{
+    *out=nullptr;
+    WdVideo *v=calloc(1,sizeof(*v));
+    if (!v) return E_OUTOFMEMORY;
+    HRESULT hr;
+    IMFAttributes *attrs=nullptr;
+    IMFMediaType *native=nullptr, *output=nullptr;
+    IMFByteStream *stream=nullptr;
+    PROPVARIANT length={};
+    WD_TRY(MFStartup(MF_VERSION,MFSTARTUP_LITE));
+    v->startup=true;
+    WD_TRY(wd_stream(file,&stream));
+    WD_REQUIRE(SUCCEEDED(init_gpu(v)),WD_E_DECODER);
+    v->callback=calloc(1,sizeof(Callback));
+    WD_REQUIRE(v->callback,E_OUTOFMEMORY);
+    *v->callback=(Callback){.iface={&callbacks},.refs=1,.event=CreateEventW(nullptr,FALSE,FALSE,nullptr)};
+    WD_REQUIRE(v->callback->event,E_OUTOFMEMORY);
+    WD_TRY(MFCreateAttributes(&attrs,5));
+    WD_TRY(IMFAttributes_SetUnknown(attrs,&MF_SOURCE_READER_ASYNC_CALLBACK,(IUnknown *)v->callback));
+    WD_TRY(IMFAttributes_SetUnknown(attrs,&MF_SOURCE_READER_D3D_MANAGER,(IUnknown *)v->manager));
+    WD_TRY(IMFAttributes_SetUINT32(attrs,&MF_SOURCE_READER_DISABLE_DXVA,FALSE));
+    WD_TRY(IMFAttributes_SetUINT32(attrs,&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,TRUE));
+    WD_TRY(IMFAttributes_SetUINT32(attrs,&MF_LOW_LATENCY,TRUE));
+    WD_TRY(MFCreateSourceReaderFromByteStream(stream,attrs,&v->reader));
+    const DWORD track=MF_SOURCE_READER_FIRST_VIDEO_STREAM;
+    WD_TRY(IMFSourceReader_SetStreamSelection(v->reader,MF_SOURCE_READER_ALL_STREAMS,FALSE));
+    WD_TRY(IMFSourceReader_SetStreamSelection(v->reader,track,TRUE));
+    WD_TRY(IMFSourceReader_GetNativeMediaType(v->reader,track,0,&native));
+    WD_TRY(inspect(v,s,native));
+    WD_TRY(IMFSourceReader_GetPresentationAttribute(v->reader,MF_SOURCE_READER_MEDIASOURCE,
+                                                   &MF_PD_DURATION,&length));
+    WD_REQUIRE(length.vt==VT_UI8 && length.uhVal.QuadPart>0 &&
+               length.uhVal.QuadPart<=WD_SECOND*3600,WD_E_VIDEO);
+    s->duration=(int64_t)length.uhVal.QuadPart;
+    WD_TRY(MFCreateMediaType(&output));
+    WD_TRY(IMFMediaType_SetGUID(output,&MF_MT_MAJOR_TYPE,&MFMediaType_Video));
+    WD_TRY(IMFMediaType_SetGUID(output,&MF_MT_SUBTYPE,&MFVideoFormat_NV12));
+    WD_TRY(IMFSourceReader_SetCurrentMediaType(v->reader,track,nullptr,output));
+    *out=v;
+cleanup:
+    PropVariantClear(&length);
+    WD_RELEASE_COM(output);
+    WD_RELEASE_COM(native);
+    WD_RELEASE_COM(attrs);
+    WD_RELEASE_COM(stream);
+    if (FAILED(hr)) wd_video_close(v);
+    return hr;
+}
+
+static HRESULT make_target(WdVideo *v, HWND window, int width, int height)
+{
+    if (!window) {
+        D3D11_TEXTURE2D_DESC desc={.Width=width,.Height=height,.MipLevels=1,.ArraySize=1,
+            .Format=DXGI_FORMAT_B8G8R8A8_UNORM,.SampleDesc={1,0},.Usage=D3D11_USAGE_DEFAULT,
+            .BindFlags=D3D11_BIND_RENDER_TARGET};
+        return ID3D11Device_CreateTexture2D(v->device,&desc,nullptr,&v->target);
+    }
+    HRESULT hr;
+    IDXGIDevice *device=nullptr;
+    IDXGIAdapter *adapter=nullptr;
+    IDXGIFactory *factory=nullptr;
+    DXGI_SWAP_CHAIN_DESC swap={
+        .BufferDesc={.Width=width,.Height=height,.Format=DXGI_FORMAT_B8G8R8A8_UNORM},
+        .SampleDesc={1,0}, .BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        .BufferCount=1, .OutputWindow=window, .Windowed=TRUE, .SwapEffect=DXGI_SWAP_EFFECT_DISCARD
+    };
+    WD_TRY(ID3D11Device_QueryInterface(v->device,&IID_IDXGIDevice,(void **)&device));
+    WD_TRY(IDXGIDevice_GetAdapter(device,&adapter));
+    WD_TRY(IDXGIAdapter_GetParent(adapter,&IID_IDXGIFactory,(void **)&factory));
+    WD_TRY(IDXGIFactory_CreateSwapChain(factory,(IUnknown *)v->device,&swap,&v->swap));
+    IDXGIFactory_MakeWindowAssociation(factory,window,DXGI_MWA_NO_ALT_ENTER|DXGI_MWA_NO_WINDOW_CHANGES);
+    WD_TRY(IDXGISwapChain_GetBuffer(v->swap,0,&IID_ID3D11Texture2D,(void **)&v->target));
+cleanup:
+    WD_RELEASE_COM(factory);
+    WD_RELEASE_COM(adapter);
+    WD_RELEASE_COM(device);
+    return hr;
+}
+
+HRESULT wd_video_target(WdVideo *v, HWND window, int width, int height, WdFit fit, COLORREF bg)
+{
+    if (v->target || !wd_valid_bitmap((unsigned)width,(unsigned)height)) return E_INVALIDARG;
+    HRESULT hr;
+    WD_TRY(make_target(v,window,width,height));
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc={
+        .InputFrameFormat=D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+        .InputFrameRate={v->numerator,v->denominator}, .InputWidth=v->width, .InputHeight=v->height,
+        .OutputFrameRate={v->numerator,v->denominator}, .OutputWidth=width, .OutputHeight=height,
+        .Usage=D3D11_VIDEO_USAGE_OPTIMAL_SPEED
+    };
+    WD_TRY(ID3D11VideoDevice_CreateVideoProcessorEnumerator(v->video,&desc,&v->formats));
+    WD_TRY(ID3D11VideoDevice_CreateVideoProcessor(v->video,v->formats,0,&v->processor));
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC output={
+        .ViewDimension=D3D11_VPOV_DIMENSION_TEXTURE2D, .Texture2D={0}};
+    WD_TRY(ID3D11VideoDevice_CreateVideoProcessorOutputView(v->video,(ID3D11Resource *)v->target,
+                                                         v->formats,&output,&v->view));
+    bool turn=v->rotation%180!=0;
+    WdBlit blit=wd_fit(turn ? v->height : v->width,turn ? v->width : v->height,width,height,fit);
+    WdRect crop=blit.source;
+    if (turn) crop=(WdRect){crop.y,crop.x,crop.h,crop.w};
+    RECT src=wd_native(crop), dst=wd_native(blit.target);
+    D3D11_VIDEO_COLOR fill={.RGBA={GetRValue(bg)/255.f,GetGValue(bg)/255.f,GetBValue(bg)/255.f,1.f}};
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE input={
+        .YCbCr_Matrix=v->matrix ? v->matrix==MFVideoTransferMatrix_BT709 : v->height>=720,
+        .Nominal_Range=v->range==MFNominalRange_0_255 ? 2 : 1
+    };
+    D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb={.Nominal_Range=2};
+    ID3D11VideoContext *ctx=v->pipeline;
+    ID3D11VideoProcessor *p=v->processor;
+    ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(ctx,p,0,FALSE);
+    ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(ctx,p,0,D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+    ID3D11VideoContext_VideoProcessorSetStreamSourceRect(ctx,p,0,TRUE,&src);
+    ID3D11VideoContext_VideoProcessorSetStreamDestRect(ctx,p,0,TRUE,&dst);
+    ID3D11VideoContext_VideoProcessorSetStreamColorSpace(ctx,p,0,&input);
+    ID3D11VideoContext_VideoProcessorSetOutputColorSpace(ctx,p,&rgb);
+    ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(ctx,p,FALSE,&fill);
+    if (v->rotation) {
+        D3D11_VIDEO_PROCESSOR_CAPS caps;
+        WD_TRY(ID3D11VideoProcessorEnumerator_GetVideoProcessorCaps(v->formats,&caps));
+        WD_REQUIRE(caps.FeatureCaps&D3D11_VIDEO_PROCESSOR_FEATURE_CAPS_ROTATION,WD_E_VIDEO);
+        ID3D11VideoContext_VideoProcessorSetStreamRotation(ctx,p,0,TRUE,
+            (D3D11_VIDEO_PROCESSOR_ROTATION)(v->rotation/90));
+    }
+cleanup:
+    return hr;
+}
+
+HANDLE wd_video_event(WdVideo *v)
+{
+    return v->callback->event;
+}
+
+HRESULT wd_video_request(WdVideo *v)
+{
+    if (v->pending) return E_UNEXPECTED;
+    WD_RELEASE_COM(v->sample);
+    HRESULT hr=IMFSourceReader_ReadSample(v->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+                                         0,nullptr,nullptr,nullptr,nullptr);
+    v->pending=SUCCEEDED(hr);
+    return hr;
+}
+
+HRESULT wd_video_take(WdVideo *v, int64_t *pts)
+{
+    if (!v->pending) return E_UNEXPECTED;
+    v->pending=false;
+    Callback *cb=v->callback;
+    v->sample=cb->sample;
+    cb->sample=nullptr;
+    if (FAILED(cb->result)) return cb->result;
+    if (cb->flags & (MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED)) return WD_E_VIDEO;
+    if (cb->flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
+        IMFMediaType *current=nullptr;
+        GUID codec;
+        UINT64 size;
+        bool valid=SUCCEEDED(IMFSourceReader_GetCurrentMediaType(v->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM,&current)) &&
+            SUCCEEDED(IMFMediaType_GetGUID(current,&MF_MT_SUBTYPE,&codec)) && IsEqualGUID(&codec,&MFVideoFormat_NV12) &&
+            SUCCEEDED(IMFMediaType_GetUINT64(current,&MF_MT_FRAME_SIZE,&size)) &&
+            // H.264 surfaces can include codec padding, e.g. 1088 rows for 1080p.
+            (UINT)(size>>32)>=v->width && (UINT)(size>>32)<=((v->width+15)&~15u) &&
+            (UINT)size>=v->height && (UINT)size<=((v->height+15)&~15u);
+        WD_RELEASE_COM(current);
+        if (!valid) return WD_E_VIDEO;
+    }
+    if (cb->flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+        if (!v->frames) return WD_E_VIDEO;
+        PROPVARIANT start={.vt=VT_I8};
+        HRESULT hr=IMFSourceReader_SetCurrentPosition(v->reader,&GUID_NULL,&start);
+        // The last callback may still be returning while the player wakes up.
+        // Yield only on that race, keeping the previous frame on screen.
+        for (int attempt=0;hr==MF_E_INVALIDREQUEST && attempt<4;attempt++) {
+            Sleep(1);
+            hr=IMFSourceReader_SetCurrentPosition(v->reader,&GUID_NULL,&start);
+        }
+        if (FAILED(hr)) return hr;
+        v->epoch=v->last_time+v->frame_time;
+        v->frames=0;
+        return S_FALSE;
+    }
+    if (!v->sample) return ++v->blanks<16 ? S_FALSE : WD_E_VIDEO;
+    v->blanks=0;
+    if (cb->pts < -WD_SECOND || cb->pts > 3601*WD_SECOND) return WD_E_VIDEO;
+    if (!v->frames) v->first_time=cb->pts;
+    *pts=v->epoch+(cb->pts-v->first_time);
+    if (v->frames && (*pts<=v->last_time || *pts-v->last_time > 2*WD_SECOND)) return WD_E_VIDEO;
+    v->last_time=*pts;
+    v->frames++;
+    return S_OK;
+}
+
+HRESULT wd_video_draw(WdVideo *v)
+{
+    HRESULT hr;
+    IMFMediaBuffer *buffer=nullptr;
+    IMFDXGIBuffer *dxgi=nullptr;
+    ID3D11Texture2D *texture=nullptr;
+    ID3D11VideoProcessorInputView *input=nullptr;
+    UINT sub;
+    WD_REQUIRE(v->sample && v->view,E_UNEXPECTED);
+    WD_TRY(IMFSample_GetBufferByIndex(v->sample,0,&buffer));
+    WD_REQUIRE(SUCCEEDED(IMFMediaBuffer_QueryInterface(buffer,&IID_IMFDXGIBuffer,(void **)&dxgi)),WD_E_DECODER);
+    WD_TRY(IMFDXGIBuffer_GetResource(dxgi,&IID_ID3D11Texture2D,(void **)&texture));
+    WD_TRY(IMFDXGIBuffer_GetSubresourceIndex(dxgi,&sub));
+    D3D11_TEXTURE2D_DESC desc;
+    ID3D11Texture2D_GetDesc(texture,&desc);
+    // Reject software samples, converted RGB frames and ordinary upload textures.
+    WD_REQUIRE(desc.Format==DXGI_FORMAT_NV12 && desc.BindFlags&D3D11_BIND_DECODER &&
+               desc.Width>=v->width && desc.Height>=v->height && sub<desc.ArraySize,WD_E_DECODER);
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC view={
+        .ViewDimension=D3D11_VPIV_DIMENSION_TEXTURE2D, .Texture2D={.ArraySlice=sub}};
+    WD_TRY(ID3D11VideoDevice_CreateVideoProcessorInputView(v->video,(ID3D11Resource *)texture,
+                                                         v->formats,&view,&input));
+    D3D11_VIDEO_PROCESSOR_STREAM stream={.Enable=TRUE,.pInputSurface=input};
+    WD_TRY(ID3D11VideoContext_VideoProcessorBlt(v->pipeline,v->processor,v->view,0,1,&stream));
+    if (v->swap) WD_TRY(IDXGISwapChain_Present(v->swap,0,0));
+    hr=S_OK;
+cleanup:
+    WD_RELEASE_COM(input);
+    WD_RELEASE_COM(texture);
+    WD_RELEASE_COM(dxgi);
+    WD_RELEASE_COM(buffer);
+    return hr;
+}
+
+// This path is only used to create a library poster or a diagnostic capture.
+HRESULT wd_video_snapshot(WdVideo *v, WdImage *image)
+{
+    HRESULT hr;
+    ID3D11Texture2D *copy=nullptr;
+    D3D11_TEXTURE2D_DESC desc;
+    ID3D11Texture2D_GetDesc(v->target,&desc);
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.BindFlags=0;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags=0;
+    WD_TRY(ID3D11Device_CreateTexture2D(v->device,&desc,nullptr,&copy));
+    ID3D11DeviceContext_CopyResource(v->context,(ID3D11Resource *)copy,(ID3D11Resource *)v->target);
+    WD_REQUIRE(wd_image_new(image,desc.Width,desc.Height,0),E_OUTOFMEMORY);
+    D3D11_MAPPED_SUBRESOURCE map;
+    WD_TRY(ID3D11DeviceContext_Map(v->context,(ID3D11Resource *)copy,0,D3D11_MAP_READ,0,&map));
+    for (UINT y=0;y<desc.Height;y++)
+        memcpy(image->pixels+y*desc.Width,(BYTE *)map.pData+y*map.RowPitch,desc.Width*4);
+    ID3D11DeviceContext_Unmap(v->context,(ID3D11Resource *)copy,0);
+cleanup:
+    if (FAILED(hr)) wd_image_free(image);
+    WD_RELEASE_COM(copy);
+    return hr;
+}
+
+HRESULT wd_video_thumbnail(HANDLE file, WdSource *source, WdImage *image)
+{
+    WdVideo *v=nullptr;
+    HRESULT hr;
+    WD_TRY(wd_video_open(&v,file,source));
+    WdRect size=wd_fit(source->width,source->height,WD_THUMB_W,WD_THUMB_H,WD_CONTAIN).target;
+    WD_TRY(wd_video_target(v,nullptr,size.w,size.h,WD_STRETCH,0));
+    int64_t pts;
+    do {
+        WD_TRY(wd_video_request(v));
+        WD_REQUIRE(WaitForSingleObject(wd_video_event(v),5000)==WAIT_OBJECT_0,WD_E_TIMEOUT);
+        WD_TRY(wd_video_take(v,&pts));
+    } while (hr==S_FALSE);
+    WD_TRY(wd_video_draw(v));
+    WD_TRY(wd_video_snapshot(v,image));
+cleanup:
+    wd_video_close(v);
+    return hr;
+}

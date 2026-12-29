@@ -1,0 +1,156 @@
+#include "library.h"
+#include <stdio.h>
+#include <psapi.h>
+#include <stdlib.h>
+
+#define CHECK(test) do { if (!(test)) { fprintf(stderr,"Line %d: %s (%lu)\n",__LINE__,#test,GetLastError()); goto cleanup; } } while (0)
+static HWND window;
+static HWND button(const WCHAR *name)
+{
+    HWND w=nullptr;
+    while ((w=FindWindowExW(window,w,L"Button",name)))
+        if (IsWindowVisible(w)) return w;
+    return nullptr;
+}
+
+static HWND wait_button(const WCHAR *name)
+{
+    for (int i=0;i<200;i++) {
+        HWND w=button(name);
+        if (w) return w;
+        Sleep(15);
+    }
+    return nullptr;
+}
+
+static bool invoke(const WCHAR *name)
+{
+    HWND w=wait_button(name);
+    if (!w) {
+        WCHAR label[150];
+        while ((w=FindWindowExW(window,w,L"Button",nullptr))) {
+            if (IsWindowVisible(w)) {
+                GetWindowTextW(w,label,WD_LEN(label));
+                char line[512];
+                WideCharToMultiByte(CP_UTF8,0,label,-1,line,sizeof(line),nullptr,nullptr);
+                fprintf(stderr,"%s ",line);
+            }
+        }
+        fputc('\n',stderr);
+        return false;
+    }
+    DWORD_PTR result;
+    return SendMessageTimeoutW(w,BM_CLICK,0,0,SMTO_ABORTIFHUNG,1800,&result)!=0;
+}
+
+static bool status(WdStatus *s,int id,int fps,int mode)
+{
+    for (int i=0;i<100;i++) {
+        if (SUCCEEDED(wd_call((WdCommand){},s)) && s->screen[0].asset.id==id && s->prefs.fps==fps &&
+            (int)s->manual==mode && !s->screen[0].pending) return true;
+        Sleep(20);
+    }
+    fprintf(stderr,"State %lld pending %lld mode %d error %08lx\n",s->screen[0].asset.id,
+            s->screen[0].pending,s->manual,(DWORD)s->screen[0].error);
+    return false;
+}
+
+static double cpu(HANDLE p)
+{
+    FILETIME a,b,user,kernel;
+    GetProcessTimes(p,&a,&b,&user,&kernel);
+    return ((((uint64_t)user.dwHighDateTime<<32)|user.dwLowDateTime)+
+            (((uint64_t)kernel.dwHighDateTime<<32)|kernel.dwLowDateTime))/1e4;
+}
+
+int wmain(void)
+{
+    wd_initialize();
+    if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 1;
+    WCHAR dir[WD_PATH],temp[WD_PATH],name[120];
+    int result=1;
+    WdStore *db=nullptr;
+    WdImage pixels={};
+    HANDLE controller=nullptr,ui=nullptr,job=wd_job();
+    WdSource *s=calloc(1,sizeof(*s));
+    WdPoster *p=calloc(1,sizeof(*p));
+    WdStatus snapshot={};
+    CHECK(s && p && job && GetFullPathNameW(L".",WD_PATH,dir,nullptr));
+    swprintf(name,WD_LEN(name),L"gui-%lu-%llu",GetCurrentProcessId(),GetTickCount64());
+    CHECK(wd_join(dir,WD_PATH,dir,name) && CreateDirectoryW(dir,nullptr));
+    CHECK(SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",dir));
+    CHECK(SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_UI",L"1"));
+    CHECK(FAILED(wd_call((WdCommand){},nullptr)));
+    db=wd_store_open();
+    CHECK(db);
+    CHECK(wd_join(s->path,WD_PATH,dir,L"Тихий океан.png"));
+    CHECK(wd_image_new(&pixels,160,90,RGB(34,103,206)));
+    CHECK(SUCCEEDED(wd_image_save(&pixels,s->path)));
+    CHECK(wd_probe_source(job,s,p,nullptr)==S_OK && wd_store_add(db,s,p,0)==S_OK);
+    CHECK(wd_spawn(L"WallpaperDesk.exe",L"--tray",job,nullptr,0,&controller));
+    CHECK(status(&snapshot,0,30,WD_AUTO) && snapshot.pid==GetProcessId(controller));
+    int64_t start=wd_clock();
+    CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_OPEN},nullptr)));
+    for (int i=0;i<200 && !window;i++) {
+        HWND w=nullptr;
+        while ((w=FindWindowExW(nullptr,w,WD_LIBRARY,nullptr))) {
+            DWORD pid;
+            if (!GetWindowThreadProcessId(w,&pid)) continue;
+            HANDLE candidate=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ|SYNCHRONIZE,FALSE,pid);
+            BOOL ours=FALSE;
+            if (candidate && IsProcessInJob(candidate,job,&ours) && ours) {
+                ui=candidate;
+                window=w;
+                break;
+            }
+            if (candidate) CloseHandle(candidate);
+        }
+        if (!window) Sleep(10);
+    }
+    CHECK(window && ui && wait_button(L"Тихий океан"));
+    printf("open to title %.1f ms\n",(wd_clock()-start)/1e4);
+    CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_OPEN},nullptr)));
+    CHECK(invoke(L"Настройки") && invoke(L"24"));
+    CHECK(status(&snapshot,0,24,WD_AUTO));
+    CHECK(invoke(L"30") && status(&snapshot,0,30,WD_AUTO));
+    CHECK(invoke(L"Библиотека") && wait_button(L"Тихий океан"));
+    HWND search=GetDlgItem(window,UI_SEARCH);
+    CHECK(search && SendMessageW(search,WM_SETTEXT,0,(LPARAM)L"леса"));
+    CHECK(wait_button(L"Сбросить фильтры"));
+    CHECK(SendMessageW(search,WM_SETTEXT,0,(LPARAM)L"ОКЕАН") && wait_button(L"Тихий океан"));
+    CHECK(SendMessageW(search,WM_SETTEXT,0,(LPARAM)L""));
+    for (int i=0;i<200 && button(L"Очистить поиск");i++) Sleep(10);
+    CHECK(!button(L"Очистить поиск"));
+    CHECK(wait_button(L"Тихий океан"));
+    CHECK(invoke(L"Применить к экрану 1"));
+    CHECK(status(&snapshot,1,30,WD_AUTO));
+    CHECK(invoke(L"Пауза") && status(&snapshot,1,30,WD_PAUSE));
+    CHECK(invoke(L"Продолжить") && status(&snapshot,1,30,WD_AUTO));
+    CHECK(invoke(L"Снять обои с экрана") && status(&snapshot,0,30,WD_AUTO));
+    Sleep(200);
+    double start_cpu=cpu(ui);
+    Sleep(800);
+    PROCESS_MEMORY_COUNTERS_EX mem={.cb=sizeof(mem)};
+    GetProcessMemoryInfo(ui,(PROCESS_MEMORY_COUNTERS *)&mem,sizeof(mem));
+    printf("library idle %.1f ms CPU/800 ms, private %.1f MiB\n",cpu(ui)-start_cpu,mem.PrivateUsage/1048576.);
+    CHECK(PostMessageW(window,WM_CLOSE,0,0) && WaitForSingleObject(ui,2500)==WAIT_OBJECT_0);
+    CHECK(status(&snapshot,0,30,WD_AUTO));
+    CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_QUIT},nullptr)));
+    CHECK(WaitForSingleObject(controller,3000)==WAIT_OBJECT_0);
+    wd_store_close(db);
+    db=nullptr;
+    CHECK(wd_data(temp,L"library.db") && DeleteFileW(temp) && DeleteFileW(s->path));
+    CHECK(RemoveDirectoryW(dir));
+    puts("Window controls, Cyrillic search, apply, pause, clean close and tray lifetime OK");
+    result=0;
+cleanup:
+    if (job) CloseHandle(job);
+    if (ui) CloseHandle(ui);
+    if (controller) CloseHandle(controller);
+    wd_store_close(db);
+    wd_image_free(&pixels);
+    free(s);
+    free(p);
+    CoUninitialize();
+    return result;
+}

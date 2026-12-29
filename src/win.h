@@ -1,0 +1,69 @@
+#pragma once
+#include "core.h"
+#include <windows.h>
+#include <objbase.h>
+#include <wchar.h>
+
+#define WD_LEN(a) (sizeof(a) / sizeof((a)[0]))
+#define WD_MS_100NS 10000LL
+#define WD_SECOND 10000000LL
+#define WD_ID L"WallpaperDesk"
+#define WD_PRODUCT WD_ID L" " WD_WIDEN(WD_VERSION)
+#define WD_WIDE_IMPL(s) L##s
+#define WD_WIDEN(s) WD_WIDE_IMPL(s)
+
+typedef struct {
+    uint64_t volume;
+    uint8_t id[16];
+    uint64_t bytes, modified;
+} WdStamp;
+
+typedef struct {
+    int64_t id;
+    WdStamp stamp;
+    WdKind kind;
+    int width, height, fps1000;
+    int64_t duration;
+    WCHAR path[WD_PATH];
+} WdSource;
+
+typedef struct {
+    WCHAR key[WD_DISPLAY], label[128];
+    WdRect bounds, work;
+    HMONITOR monitor;
+    bool primary;
+} WdOutput;
+
+void wd_initialize(void);
+int64_t wd_clock(void);
+bool wd_copy(WCHAR *dst, size_t cap, const WCHAR *src);
+bool wd_join(WCHAR *out, size_t cap, const WCHAR *dir, const WCHAR *name);
+bool wd_sibling(WCHAR *path, const WCHAR *name);
+bool wd_data(WCHAR *path, const WCHAR *name);
+bool wd_instance(WCHAR *dst, size_t cap, const WCHAR *prefix, const WCHAR *suffix);
+const WCHAR *wd_basename(const WCHAR *path);
+bool wd_file_kind(const WCHAR *path, WdKind *out);
+HANDLE wd_open_source(const WCHAR *path, WdStamp *out, WCHAR *normal);
+bool wd_changed(const WdSource *src);
+int wd_outputs(WdOutput *out);
+WdRect wd_rect(RECT rect);
+RECT wd_native(WdRect rect);
+const WCHAR *wd_reason(WdReason reason);
+const WCHAR *wd_error(HRESULT hr);
+
+#define WD_E_MOVED     ((HRESULT)0x80040201L)
+#define WD_E_FORMAT    ((HRESULT)0x80040202L)
+#define WD_E_VIDEO     ((HRESULT)0x80040203L)
+#define WD_E_DECODER   ((HRESULT)0x80040204L)
+#define WD_E_DESKTOP   ((HRESULT)0x80040205L)
+#define WD_E_STORE     ((HRESULT)0x80040206L)
+#define WD_E_ACTIVE    ((HRESULT)0x80040207L)
+#define WD_E_TIMEOUT   ((HRESULT)0x80040208L)
+#define WD_E_OFFLINE   ((HRESULT)0x80040209L)
+#define WD_E_CRASH     ((HRESULT)0x8004020AL)
+#define WD_E_DUPLICATE ((HRESULT)0x8004020BL)
+#define WD_E_TOO_BIG   ((HRESULT)0x8004020CL)
+#define WD_E_DISPLAY   ((HRESULT)0x8004020DL)
+#define WD_E_MEDIA     ((HRESULT)0x8004020EL)
+#define WD_E_BUSY      ((HRESULT)0x8004020FL)
+#define WD_E_REJECT    ((HRESULT)0x80040210L)

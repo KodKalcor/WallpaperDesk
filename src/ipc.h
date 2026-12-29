@@ -1,0 +1,54 @@
+#pragma once
+#include "store.h"
+
+#define WD_NOTIFY (WM_APP+10)
+#define WD_LIBRARY L"WallpaperDesk.Library"
+#define WD_CONTROLLER L"WallpaperDesk.Controller"
+
+typedef enum {
+    WD_STATUS, WD_OPEN, WD_SET, WD_CLEAR, WD_GLOBAL, WD_PREFS, WD_NEXT,
+    WD_REFRESH, WD_QUIT, WD_SAFE, WD_CANCEL, WD_CLEAR_ALL
+} WdOperation;
+
+typedef struct {
+    WdOperation op;
+    int index;
+    unsigned topology;
+    WdAssignment asset;
+    WdSettings prefs;
+    WdManual manual;
+} WdCommand;
+
+typedef struct {
+    WCHAR label[128];
+    WdRect bounds;
+    WdAssignment asset;
+    int64_t pending;
+    WdReason reason;
+    HRESULT error;
+    DWORD pid;
+    int64_t frames, requests, first_us;
+    bool covered, primary, available;
+} WdScreen;
+
+typedef struct {
+    HRESULT result;
+    WdManual manual;
+    WdSettings prefs;
+    DWORD pid;
+    unsigned topology;
+    int count, total;
+    bool safe, battery, locked;
+    WdScreen screen[WD_MAX_OUTPUTS];
+} WdStatus;
+
+typedef struct WdServer WdServer;
+typedef void (*WdHandler)(const WdCommand *request, WdStatus *response);
+
+HRESULT wd_call(WdCommand command, WdStatus *reply);
+WdServer *wd_server_open(WdHandler handler);
+HANDLE wd_server_event(WdServer *server);
+uint64_t wd_server_timeout(WdServer *server);
+void wd_server_pump(WdServer *server);
+void wd_server_close(WdServer *server);
+bool wd_command_valid(const WdCommand *command);
