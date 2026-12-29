@@ -51,6 +51,9 @@ RECT wd_native(WdRect rect);
 const WCHAR *wd_reason(WdReason reason);
 const WCHAR *wd_error(HRESULT hr);
 
+#define WD_E_STALE     ((HRESULT)0x80040220L)
+#define WD_E_LIST_NAME ((HRESULT)0x80040221L)
+#define WD_E_LIST      ((HRESULT)0x80040222L)
 #define WD_E_MOVED     ((HRESULT)0x80040201L)
 #define WD_E_FORMAT    ((HRESULT)0x80040202L)
 #define WD_E_VIDEO     ((HRESULT)0x80040203L)

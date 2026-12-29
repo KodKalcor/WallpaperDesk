@@ -74,7 +74,7 @@ if(BUILD_TESTING)
     add_dependencies(wd_host_test DeskVideo DeskPhoto)
 endif()
 
-add_library(wd_store STATIC src/store.c)
+add_library(wd_store STATIC src/store.c src/lists.c)
 target_link_libraries(wd_store PUBLIC wd_image -l:libsqlite3.a)
 if(BUILD_TESTING)
     add_executable(wd_store_test tests/store.c)

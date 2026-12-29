@@ -42,6 +42,27 @@ static const char playback[]=
     "ALTER TABLE settings ADD COLUMN speaker INTEGER NOT NULL DEFAULT 0 CHECK(speaker BETWEEN 0 AND 7);"
     "PRAGMA user_version=2;";
 
+static const char playlists[]=
+    "CREATE TABLE playlist("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, revision INTEGER NOT NULL CHECK(revision>0),"
+    "name TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK(length(name) BETWEEN 1 AND 96),"
+    "mode INTEGER NOT NULL CHECK(mode BETWEEN 0 AND 3)) STRICT;"
+    "CREATE TABLE step("
+    "playlist INTEGER NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,"
+    "ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND 511),"
+    "asset INTEGER NOT NULL REFERENCES catalog(id) ON DELETE RESTRICT,"
+    "seconds INTEGER NOT NULL CHECK(seconds BETWEEN 0 AND 86400),"
+    "minute INTEGER NOT NULL CHECK(minute BETWEEN 0 AND 1439),"
+    "fit INTEGER NOT NULL CHECK(fit BETWEEN 0 AND 3),PRIMARY KEY(playlist,ordinal)) STRICT;"
+    "CREATE INDEX step_asset ON step(asset);"
+    "CREATE TABLE playing("
+    "display TEXT PRIMARY KEY NOT NULL COLLATE NOCASE REFERENCES assignment(display) ON DELETE CASCADE,"
+    "playlist INTEGER NOT NULL REFERENCES playlist(id) ON DELETE RESTRICT,"
+    "revision INTEGER NOT NULL CHECK(revision>0),"
+    "ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND 511),"
+    "seed INTEGER NOT NULL CHECK(seed BETWEEN 0 AND 4294967295)) STRICT;"
+    "PRAGMA user_version=3;";
+
 static bool exec(WdStore *db,const char *sql)
 {
     return sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK;
@@ -67,7 +88,7 @@ static int schema_version(WdStore *db)
 
 static bool migrate(WdStore *db)
 {
-    const int latest=2;
+    const int latest=3;
     int version=schema_version(db);
     if (version==latest) return true;
     if (version<0 || version>latest || !exec(db,"BEGIN IMMEDIATE")) return false;
@@ -75,6 +96,7 @@ static bool migrate(WdStore *db)
     version=schema_version(db);
     bool ok=version>=0 && version<=latest &&
         (version>=1 || exec(db,schema)) && (version>=2 || exec(db,playback)) &&
+        (version>=3 || exec(db,playlists)) &&
         schema_version(db)==latest && exec(db,"COMMIT");
     if (!ok) exec(db,"ROLLBACK");
     return ok;

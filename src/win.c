@@ -234,7 +234,10 @@ const WCHAR *wd_error(HRESULT hr)
     case WD_E_DESKTOP: return L"Не найден подходящий слой рабочего стола Windows.";
     case WD_E_DISPLAY: return L"Не удалось определить монитор. Проверьте подключение.";
     case WD_E_STORE: return L"Не удалось сохранить данные библиотеки.";
-    case WD_E_ACTIVE: return L"Сначала снимите обои на всех мониторах.";
+    case WD_E_ACTIVE: return L"Сначала остановите показ и удалите ссылки из плейлистов.";
+    case WD_E_STALE: return L"Плейлист уже изменён. Откройте его заново.";
+    case WD_E_LIST_NAME: return L"Укажите уникальное название плейлиста.";
+    case WD_E_LIST: return L"Проверьте список файлов, длительности и время показа.";
     case WD_E_TIMEOUT: return L"Истекло время ожидания. Повторите попытку.";
     case WD_E_OFFLINE: return L"Запустите WallpaperDesk и повторите попытку.";
     case WD_E_CRASH: return L"Проигрыватель остановлен после сбоя.";

@@ -1,5 +1,6 @@
 #pragma once
 #include "image.h"
+#include "playlist.h"
 
 typedef struct sqlite3 WdStore;
 typedef struct {
@@ -19,7 +20,29 @@ typedef struct {
 
 typedef struct { WdItem *items; int count; } WdCatalog;
 
+enum { WD_SET_NAME=97, WD_LISTS=256 };
+typedef struct {
+    int64_t id, revision;
+    WCHAR name[WD_SET_NAME];
+    WdOrder mode;
+    unsigned count;
+} WdListInfo;
+typedef struct { WdListInfo info; WdStep steps[WD_STEPS]; } WdPlaylist;
+typedef struct { WdListInfo *items; unsigned count; } WdLists;
+typedef struct {
+    int64_t id, revision;
+    int position;
+    uint32_t seed;
+} WdPlayback;
+
 WdStore *wd_store_open(void);
+HRESULT wd_lists(WdStore *db,WdLists *out);
+void wd_lists_free(WdLists *out);
+HRESULT wd_list_load(WdStore *db,int64_t id,WdPlaylist *list);
+HRESULT wd_list_save(WdStore *db,WdPlaylist *list);
+HRESULT wd_list_delete(WdStore *db,int64_t id,int64_t revision);
+HRESULT wd_list_play(WdStore *db,const WCHAR *key,WdAssignment a,WdPlayback playing);
+WdPlayback wd_list_playing(WdStore *db,const WCHAR *key);
 void wd_store_close(WdStore *db);
 HRESULT wd_store_add(WdStore *db, WdSource *src, const WdPoster *poster, int64_t replace);
 HRESULT wd_store_lookup(WdStore *db, const WdStamp *stamp, int64_t *id);
