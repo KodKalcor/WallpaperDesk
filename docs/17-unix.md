@@ -80,7 +80,7 @@ kill -TERM "$desk"  # Завершить показ
 
 ## Сборка
 
-Нужны CMake 3.21+, компилятор с поддержкой финального стандарта C23, заголовки X11, Xext, Xinerama, Imlib2, libmpv, Wayland и EGL. Например, в Debian-подобных системах эти заголовки входят в `libx11-dev libxext-dev libxinerama-dev libimlib2-dev libmpv-dev libwayland-dev libegl-dev`. Для сборки редактора добавьте pkg-config и заголовки GTK 3.24 (`libgtk-3-dev`). Компилятор должен поддерживать `#embed`. Если нужны только команды терминала, можно передать CMake параметр `-DWD_GTK=OFF`. Для запуска также нужен соответствующий набор библиотек из таблицы.
+Нужны CMake 3.21+, компилятор с поддержкой финального стандарта C23, заголовки X11, Xext, Xinerama, Imlib2, libmpv, Wayland и EGL. Например, в Debian-подобных системах эти заголовки входят в `libx11-dev libxext-dev libxinerama-dev libimlib2-dev libmpv-dev libwayland-dev libegl-dev`. Для сборки редактора добавьте pkg-config и заголовки GTK 3.24 (`libgtk-3-dev`). Если `pkg-config --exists gtk+-3.0` завершается с ошибкой, проверьте наличие `shared-mime-info`. Эта зависимость понадобилась в чистой системе Alpine Linux. Компилятор должен поддерживать `#embed`. Если нужны только команды терминала, можно передать CMake параметр `-DWD_GTK=OFF`. Для запуска также нужен соответствующий набор библиотек из таблицы.
 
 ```sh
 CC=clang cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

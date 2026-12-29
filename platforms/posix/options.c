@@ -79,7 +79,7 @@ void wd_options_init(WdOptions *o)
     *o=(WdOptions){.control=-1,.hwdec="auto-safe",.output="*",.auto_pause=true};
 }
 
-static bool load(WdPlan *plan,const char *file)
+bool wd_read_plan(WdPlan *plan,const char *file)
 {
     int fd=open(file,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
     if (fd<0) return false;
@@ -124,7 +124,7 @@ int wd_options_resolve(WdOptions *o,const char *playlist)
     char *dir=nullptr;
     if (playlist) {
         dir=realpath(playlist,nullptr);
-        if (!dir || !load(p,dir)) {
+        if (!dir || !wd_read_plan(p,dir)) {
             fprintf(stderr,"Cannot read playlist: %s\n",playlist);
             free(dir);
             return 2;

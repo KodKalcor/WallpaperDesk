@@ -18,4 +18,5 @@ uint64_t wd_now_ms(void);
 unsigned wd_local_ms(void);
 uint32_t wd_seed(void);
 const char *wd_backend_name(WdBackend backend);
+bool wd_read_plan(WdPlan *plan,const char *file);
 bool wd_plan_write(const WdPlan *plan,int fd,const char *folder);

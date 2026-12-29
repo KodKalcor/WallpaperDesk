@@ -1,4 +1,5 @@
 #include "album.h"
+#include "files.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,7 +23,7 @@ int main(void)
     char *path=malloc(n);
     CHECK(path);
     snprintf(path,n,"%s/Mixed.wdlist",real);
-    free(real);
+
     WdOptions a={},b={},c={};
     wd_options_init(&a);
     a.volume=38;
@@ -45,6 +46,17 @@ int main(void)
     CHECK(c.video[0] && c.plan.deck.steps[1].minute==0);
     CHECK(!strcmp(c.plan.paths[1],a.plan.paths[1]));
     CHECK(album_remove(&a,0) && !a.video[0] && a.plan.deck.steps[0].asset==1);
+    CHECK(mobile_export(&c,path));
+    CHECK(mobile_import(&a,path,"/folder-missing",real));
+    CHECK(a.plan.deck.count==2 && a.volume==38 && a.video[0]);
+    CHECK(album_remove(&a,0));
+    FILE *invalid=fopen(path,"wb");
+    CHECK(invalid && fputs("WallpaperDesk/1\tloop\n4\t12:00\tcover\t../../hidden.png\n",invalid)>=0);
+    CHECK(!fclose(invalid) && !mobile_import(&a,path,real,real));
+    CHECK(a.plan.deck.count==1 && a.volume==38);
+    CHECK(!symlink("stars.mp4","hidden.png"));
+    CHECK(!mobile_import(&a,path,real,nullptr) && !unlink("hidden.png"));
+    free(real);
     CHECK(!unlink(files[1]) && !album_append(&a,files,2) && a.plan.deck.count==1);
     CHECK(!album_open(&a,path) && a.plan.deck.count==1);
     CHECK(!unlink(files[0]) && !unlink(path));
