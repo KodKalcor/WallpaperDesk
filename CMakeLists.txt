@@ -204,7 +204,7 @@ if(BUILD_TESTING)
     add_test(NAME group_photo COMMAND wd_group_test "${CMAKE_CURRENT_SOURCE_DIR}/examples/Горное озеро.png")
 endif()
 
-add_library(wd_store STATIC src/store.c src/lists.c src/transfer.c)
+add_library(wd_store STATIC src/store.c src/lists.c src/transfer.c src/profiles.c)
 target_link_libraries(wd_store PUBLIC wd_child)
 set(WD_SQLITE_DIR "" CACHE PATH "Directory containing sqlite3.c and sqlite3.h for this architecture")
 if(WD_SQLITE_DIR)

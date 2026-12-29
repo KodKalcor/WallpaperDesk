@@ -35,6 +35,31 @@ typedef struct {
     uint32_t seed;
 } WdPlayback;
 
+typedef struct {
+    WdAssignment asset;
+    WdPlayback playing;
+    WdLayout mode;
+    int64_t group;
+} WdBinding;
+
+typedef struct {
+    int64_t id;
+    WCHAR name[WD_SET_NAME];
+    unsigned screens;
+} WdProfile;
+
+typedef struct { WdProfile *items; unsigned count; } WdProfiles;
+
+int64_t wd_group_id(void);
+HRESULT wd_layout_read(WdStore *db,const WdOutput *outputs,int count,int64_t profile,
+                       WdBinding *rows,unsigned *mask);
+HRESULT wd_layout_write(WdStore *db,const WdOutput *outputs,int count,
+                        const WdBinding *rows,unsigned mask);
+HRESULT wd_profiles(WdStore *db,WdProfiles *out);
+void wd_profiles_free(WdProfiles *out);
+HRESULT wd_profile_save(WdStore *db,const WCHAR *name,const WdOutput *outputs,int count,int64_t *id);
+HRESULT wd_profile_delete(WdStore *db,int64_t id);
+
 WdStore *wd_store_open(void);
 HRESULT wd_lists(WdStore *db,WdLists *out);
 void wd_lists_free(WdLists *out);

@@ -63,6 +63,23 @@ static const char playlists[]=
     "seed INTEGER NOT NULL CHECK(seed BETWEEN 0 AND 4294967295)) STRICT;"
     "PRAGMA user_version=3;";
 
+static const char layouts[]=
+    "CREATE TABLE grouping("
+    "display TEXT PRIMARY KEY NOT NULL COLLATE NOCASE REFERENCES assignment(display) ON DELETE CASCADE,"
+    "cluster INTEGER NOT NULL CHECK(cluster>0),layout INTEGER NOT NULL CHECK(layout IN(1,2))) STRICT;"
+    "CREATE TABLE profile("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "name TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK(length(name) BETWEEN 1 AND 96)) STRICT;"
+    "CREATE TABLE profile_display("
+    "profile INTEGER NOT NULL REFERENCES profile(id) ON DELETE CASCADE,"
+    "display TEXT NOT NULL COLLATE NOCASE, asset INTEGER REFERENCES catalog(id) ON DELETE RESTRICT,"
+    "fit INTEGER,matte INTEGER,playlist INTEGER REFERENCES playlist(id) ON DELETE RESTRICT,"
+    "revision INTEGER,ordinal INTEGER,seed INTEGER,cluster INTEGER,layout INTEGER,"
+    "PRIMARY KEY(profile,display)) STRICT;"
+    "CREATE INDEX profile_asset ON profile_display(asset);"
+    "CREATE INDEX profile_playlist ON profile_display(playlist);"
+    "PRAGMA user_version=4;";
+
 static bool exec(WdStore *db,const char *sql)
 {
     return sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK;
@@ -88,7 +105,7 @@ static int schema_version(WdStore *db)
 
 static bool migrate(WdStore *db)
 {
-    const int latest=3;
+    const int latest=4;
     int version=schema_version(db);
     if (version==latest) return true;
     if (version<0 || version>latest || !exec(db,"BEGIN IMMEDIATE")) return false;
@@ -96,7 +113,7 @@ static bool migrate(WdStore *db)
     version=schema_version(db);
     bool ok=version>=0 && version<=latest &&
         (version>=1 || exec(db,schema)) && (version>=2 || exec(db,playback)) &&
-        (version>=3 || exec(db,playlists)) &&
+        (version>=3 || exec(db,playlists)) && (version>=4 || exec(db,layouts)) &&
         schema_version(db)==latest && exec(db,"COMMIT");
     if (!ok) exec(db,"ROLLBACK");
     return ok;

@@ -186,16 +186,15 @@ HRESULT wd_list_delete(WdStore *db,int64_t id,int64_t revision)
 
 // Replacing an assignment cascades to its previous playing row. Write the new
 // row in the same transaction, after the player has displayed its first frame.
-HRESULT wd_list_play(WdStore *db,const WCHAR *key,WdAssignment a,WdPlayback playing)
+static HRESULT write_playing(WdStore *db,const WCHAR *key,WdAssignment a,WdPlayback playing)
 {
-    if (!execute(db,"BEGIN IMMEDIATE")) return WD_E_STORE;
     HRESULT hr=wd_store_assign(db,key,a);
-    if (FAILED(hr)) return finish(db,hr);
+    if (FAILED(hr)) return hr;
     sqlite3_stmt *q=prepare(db,
         "INSERT INTO playing(display,playlist,revision,ordinal,seed) "
         "SELECT ?,p.id,p.revision,s.ordinal,? FROM playlist p JOIN step s ON s.playlist=p.id "
         "WHERE p.id=? AND p.revision=? AND s.ordinal=? AND s.asset=? AND s.fit=?");
-    if (!q) return finish(db,WD_E_STORE);
+    if (!q) return WD_E_STORE;
     sqlite3_bind_text16(q,1,key,-1,SQLITE_STATIC);
     sqlite3_bind_int64(q,2,playing.seed);
     sqlite3_bind_int64(q,3,playing.id);
@@ -205,8 +204,16 @@ HRESULT wd_list_play(WdStore *db,const WCHAR *key,WdAssignment a,WdPlayback play
     sqlite3_bind_int(q,7,a.fit);
     int rc=sqlite3_step(q);
     sqlite3_finalize(q);
-    if (rc!=SQLITE_DONE) return finish(db,WD_E_STORE);
-    return finish(db,sqlite3_changes(db) ? S_OK : WD_E_STALE);
+    if (rc!=SQLITE_DONE) return WD_E_STORE;
+    return sqlite3_changes(db) ? S_OK : WD_E_STALE;
+}
+
+HRESULT wd_list_play(WdStore *db,const WCHAR *key,WdAssignment a,WdPlayback playing)
+{
+    bool own=sqlite3_get_autocommit(db)!=0;
+    if (own && !execute(db,"BEGIN IMMEDIATE")) return WD_E_STORE;
+    HRESULT hr=write_playing(db,key,a,playing);
+    return own ? finish(db,hr) : hr;
 }
 
 WdPlayback wd_list_playing(WdStore *db,const WCHAR *key)
