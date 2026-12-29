@@ -1,0 +1,49 @@
+#include <windows.h>
+#pragma code_page(65001)
+
+243 DIALOGEX 0,0,410,303
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Правила приложений"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT "Действие применяется на экранах активного окна. Точный путь важнее имени. Среди одинаковых совпадений действует первое включённое правило.", -1, 12, 8, 386, 27
+    LISTBOX 100, 12, 38, 386, 79, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP | WS_BORDER
+    PUSHBUTTON "Новое", 109, 12, 123, 80, 19
+    PUSHBUTTON "Выше", 106, 98, 123, 72, 19
+    PUSHBUTTON "Ниже", 107, 176, 123, 72, 19
+    PUSHBUTTON "Удалить", 108, 316, 123, 82, 19
+    LTEXT "Имя программы или полный путь к ней", -1, 12, 151, 290, 12
+    EDITTEXT 101, 12, 166, 297, 18, ES_AUTOHSCROLL
+    PUSHBUTTON "Обзор…", 102, 316, 165, 82, 20
+    LTEXT "Действие", -1, 12, 193, 169, 12
+    COMBOBOX 103, 12, 207, 165, 119, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Временная раскладка всех экранов", -1, 189, 193, 209, 12
+    COMBOBOX 104, 189, 207, 209, 128, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "Включить правило", 105, 12, 233, 206, 14
+    LTEXT "Загрузка…", 111, 12, 251, 386, 18
+    DEFPUSHBUTTON "Сохранить", 110, 228, 272, 82, 20
+    PUSHBUTTON "Закрыть", IDCANCEL, 316, 272, 82, 20
+END
+
+244 DIALOGEX 0,0,410,280
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Горячие клавиши"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT "Сочетания работают при свёрнутом окне. Нажмите Ctrl или Alt вместе с буквой, цифрой или клавишей F1–F24. Можно добавить Shift. F12 и Alt+F4 недоступны.", -1, 12, 8, 386, 27
+    LISTBOX 100, 12, 38, 386, 79, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP | WS_BORDER
+    PUSHBUTTON "Новое", 109, 12, 123, 80, 19
+    PUSHBUTTON "Повторить регистрацию", 106, 98, 123, 149, 19
+    PUSHBUTTON "Удалить", 108, 316, 123, 82, 19
+    LTEXT "Нажмите сочетание", -1, 12, 152, 165, 12
+    CONTROL "", 101, "msctls_hotkey32", WS_TABSTOP | WS_BORDER, 12, 166, 165, 18
+    LTEXT "Действие", -1, 189, 152, 208, 12
+    COMBOBOX 103, 189, 166, 209, 163, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Экран для смены обоев", -1, 12, 194, 165, 12
+    COMBOBOX 112, 12, 208, 165, 110, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Раскладка", -1, 189, 194, 208, 12
+    COMBOBOX 104, 189, 208, 209, 128, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Загрузка…", 111, 12, 231, 386, 16
+    DEFPUSHBUTTON "Сохранить", 110, 228, 249, 82, 20
+    PUSHBUTTON "Закрыть", IDCANCEL, 316, 249, 82, 20
+END

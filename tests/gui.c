@@ -1,6 +1,7 @@
 #include "library.h"
 #include <stdio.h>
 #include <psapi.h>
+#include <commctrl.h>
 #include <stdlib.h>
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr,"Line %d: %s (%lu)\n",__LINE__,#test,GetLastError()); goto cleanup; } } while (0)
@@ -58,6 +59,16 @@ static HWND modal(const WCHAR *name)
         Sleep(10);
     }
     return nullptr;
+}
+
+static bool ready(HWND w,int rows)
+{
+    for (int i=0;i<300;i++) {
+        if (IsWindowEnabled(GetDlgItem(w,110)) && SendDlgItemMessageW(w,100,LB_GETCOUNT,0,0)==rows) return true;
+        Sleep(15);
+    }
+    fprintf(stderr,"Dialog did not load %d rows\n",rows);
+    return false;
 }
 
 static bool status(WdStatus *s,int id,int fps,int mode)
@@ -174,6 +185,43 @@ int wmain(void)
         CHECK(SUCCEEDED(wd_call((WdCommand){},&snapshot)));
     }
     CHECK(snapshot.prefs.volume==50 && !snapshot.prefs.sound);
+    CHECK(trigger(L"Правила приложений"));
+    HWND rules=modal(L"Правила приложений");
+    CHECK(rules && ready(rules,0));
+    CHECK(SendMessageW(GetDlgItem(rules,101),WM_SETTEXT,0,(LPARAM)L"C:\\Программы\\Тест.exe"));
+    CHECK(SendDlgItemMessageW(rules,103,CB_SETCURSEL,WD_RULE_MUTE,0)==WD_RULE_MUTE);
+    SendMessageW(rules,WM_COMMAND,110,0);
+    CHECK(ready(rules,1));
+    WdBindings configured={};
+    CHECK(wd_bindings(db,&configured)==S_OK && configured.count==1 && configured.rules[0].enabled &&
+          configured.rules[0].reaction==WD_RULE_MUTE &&
+          !wcscmp(configured.rules[0].target,L"C:\\Программы\\Тест.exe"));
+    wd_bindings_free(&configured);
+    SendMessageW(rules,WM_COMMAND,109,0);
+    CHECK(SendMessageW(GetDlgItem(rules,101),WM_SETTEXT,0,(LPARAM)L"Тест.exe"));
+    SendMessageW(rules,WM_COMMAND,110,0);
+    CHECK(ready(rules,2) && IsWindowEnabled(GetDlgItem(rules,106)));
+    SendMessageW(rules,WM_COMMAND,106,0);
+    CHECK(ready(rules,2) && !IsWindowEnabled(GetDlgItem(rules,106)));
+    CHECK(wd_bindings(db,&configured)==S_OK && configured.count==2 &&
+          !wcscmp(configured.rules[0].target,L"Тест.exe"));
+    wd_bindings_free(&configured);
+    SendMessageW(rules,WM_COMMAND,IDCANCEL,0);
+    CHECK(trigger(L"Горячие клавиши"));
+    HWND keys=modal(L"Горячие клавиши");
+    CHECK(keys && ready(keys,0));
+    SendDlgItemMessageW(keys,101,HKM_SETHOTKEY,MAKEWORD('K',HOTKEYF_CONTROL|HOTKEYF_ALT|HOTKEYF_SHIFT),0);
+    CHECK(SendDlgItemMessageW(keys,103,CB_SETCURSEL,WD_KEY_NEXT,0)==WD_KEY_NEXT);
+    SendMessageW(keys,WM_COMMAND,MAKEWPARAM(103,CBN_SELCHANGE),(LPARAM)GetDlgItem(keys,103));
+    CHECK(IsWindowEnabled(GetDlgItem(keys,112)) && !IsWindowEnabled(GetDlgItem(keys,104)));
+    CHECK(SendDlgItemMessageW(keys,112,CB_SETCURSEL,1,0)==1);
+    SendMessageW(keys,WM_COMMAND,110,0);
+    CHECK(ready(keys,1));
+    CHECK(wd_bindings(db,&configured)==S_OK && configured.key_count==1 && configured.keys[0].screen==1 &&
+          configured.keys[0].action==WD_KEY_NEXT && configured.keys[0].key=='K' &&
+          configured.keys[0].mods==(MOD_ALT|MOD_SHIFT|MOD_CONTROL));
+    wd_bindings_free(&configured);
+    SendMessageW(keys,WM_COMMAND,IDCANCEL,0);
     CHECK(invoke(L"Библиотека") && wait_button(L"Тихий океан"));
     HWND search=GetDlgItem(window,UI_SEARCH);
     CHECK(search && SendMessageW(search,WM_SETTEXT,0,(LPARAM)L"леса"));

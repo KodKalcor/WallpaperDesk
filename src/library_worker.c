@@ -15,6 +15,10 @@ void wd_dispose(Task *t)
     wd_catalog_free(&t->catalog);
     wd_lists_free(&t->lists);
     wd_profiles_free(&t->profiles);
+    if (t->binding) {
+        wd_bindings_free(&t->binding->loaded);
+        free(t->binding);
+    }
     free(t->list);
     free(t->plan_file);
     free(t);
@@ -38,6 +42,25 @@ bool wd_submit(Worker *w,Task *job)
     LeaveCriticalSection(&w->lock);
     SetEvent(w->event);
     return true;
+}
+
+static HRESULT bindings(WdStore *db,Task *job)
+{
+    BindingJob *b=job->binding;
+    HRESULT hr=S_OK;
+    switch (b->op) {
+    case EDIT_READ: case EDIT_RETRY: break;
+    case EDIT_SAVE:
+        hr=b->keys ? wd_key_write(db,&b->key,&job->id) : wd_rule_write(db,&b->rule,&job->id);
+        break;
+    case EDIT_DELETE: hr=wd_binding_remove(db,job->id,b->keys); break;
+    case EDIT_UP: case EDIT_DOWN: hr=wd_rule_move(db,job->id,b->op==EDIT_UP ? -1 : 1); break;
+    }
+    if (FAILED(hr)) return hr;
+    job->status.result=wd_call((WdCommand){.op=b->op==EDIT_READ ? WD_STATUS : WD_BINDINGS},&job->status);
+    hr=wd_bindings(db,&b->loaded);
+    if (SUCCEEDED(hr)) hr=wd_profiles(db,&job->profiles);
+    return hr;
 }
 
 static HRESULT layouts(WdStore *db,Task *job)
@@ -150,6 +173,7 @@ static DWORD WINAPI worker_thread(void *data)
         if (job->type==JOB_STATUS || job->type==JOB_COMMAND) {
             job->result=wd_call(job->command,&job->status);
         } else if (!db) job->result=WD_E_STORE;
+        else if (job->type==JOB_BINDINGS) job->result=bindings(db,job);
         else if (job->type>=JOB_LIST_OPEN) job->result=edit_list(db,job,w->cancel);
         else if (job->type>=JOB_PROFILES) job->result=layouts(db,job);
         else if (job->type==JOB_CATALOG) {

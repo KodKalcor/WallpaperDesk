@@ -458,6 +458,8 @@ void ui_menu(Library *ui,int id)
         AppendMenuW(menu,MF_STRING,MENU_UNLOAD,L"Выгрузить из памяти");
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,UI_LAYOUTS,L"Раскладки экранов\tCtrl+M");
+        AppendMenuW(menu,MF_STRING,UI_RULES,L"Правила приложений…\tCtrl+R");
+        AppendMenuW(menu,MF_STRING,UI_KEYS,L"Горячие клавиши…\tCtrl+K");
         AppendMenuW(menu,MF_STRING,MENU_RESCAN,L"Обновить библиотеку\tF5");
         AppendMenuW(menu,MF_STRING,MENU_EXAMPLES,L"Добавить примеры");
         AppendMenuW(menu,MF_STRING,MENU_REPORT,L"Сохранить отчёт…");
@@ -569,7 +571,8 @@ static void about(Library *ui)
         .pszContent=L"Разработчик — <a href=\"https://github.com/KodKalcor\">KodKalcor</a>\n"
             L"Издатель — <a href=\"https://varneth.ru/\">VARNETH INTERACTIVE</a>\n\n"
             L"© 2026 KodKalcor   ·   Лицензия MIT",
-        .pszExpandedInformation=L"Ctrl+O    Добавить файлы\nCtrl+F    Поиск\nCtrl+L    Плейлисты\nCtrl+M    Экраны\nПробел    Предпросмотр\n"
+        .pszExpandedInformation=L"Ctrl+O    Добавить файлы\nCtrl+F    Поиск\nCtrl+L    Плейлисты\nCtrl+M    Экраны\n"
+            L"Ctrl+R    Правила приложений\nCtrl+K    Горячие клавиши\nПробел    Предпросмотр\n"
             L"Enter    Применить обои\nF    Избранное\nDel    Убрать из библиотеки\n"
             L"Ctrl+P    Общая пауза\nF5    Обновить\n\n"
             L"Закрытие окна оставляет значок в трее.\nДля завершения выберите «Выйти из WallpaperDesk».",
@@ -667,6 +670,7 @@ void ui_activate(Library *ui,int id)
         ui_request(ui,JOB_COMMAND,(WdCommand){.op=WD_GLOBAL,.manual=mode});
         break;
     }
+    case UI_RULES: case UI_KEYS: ui_controls(ui,id==UI_KEYS); break;
     case UI_THEME: ui_theme(ui,true); break;
     case UI_SOUND:
     case UI_COVERED:

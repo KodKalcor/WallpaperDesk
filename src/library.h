@@ -2,6 +2,7 @@
 #include "draw.h"
 #include "ipc.h"
 #include "child.h"
+#include "bindings.h"
 #include <shellapi.h>
 
 enum {
@@ -12,7 +13,7 @@ enum {
     UI_PREVIEW, UI_BACK, UI_RESET, UI_CANCEL, UI_IDENTIFY, UI_COVERED, UI_BATTERY,
     UI_AUTOSTART, UI_REPORT, UI_THEME, UI_EXAMPLES, UI_STOP_IMPORT, UI_ZOOM,
     UI_MINIMIZE, UI_MAXIMIZE, UI_CLOSE, UI_OPEN_FOLDER, UI_CLEAR_SEARCH,
-    UI_SOUND, UI_VOLUME, UI_SPEAKER, UI_VOLUME_LEVEL=170, UI_SPEAKER_ID=185,
+    UI_SOUND, UI_VOLUME, UI_SPEAKER, UI_RULES, UI_KEYS, UI_VOLUME_LEVEL=170, UI_SPEAKER_ID=185,
     UI_PRESET=200, UI_FPS=220, UI_TARGET=240, UI_FIT=260, UI_ORDER=280, UI_AVAILABLE=300, UI_GPU=320,
     UI_PLAYLISTS=350, UI_LIST_CHOOSE, UI_LIST_NEW, UI_LIST_RENAME, UI_LIST_DELETE, UI_LIST_PLAY,
     UI_LIST_STOP, UI_LIST_PREV, UI_LIST_ADD, UI_LIST_EDIT, UI_LIST_REMOVE, UI_LIST_UP, UI_LIST_DOWN,
@@ -25,14 +26,25 @@ enum {
 
 enum { UI_CACHE=48, UI_ACTIONS=256, UI_TOAST=1, UI_IMPORT_TIMER=2, UI_FOCUS=3, UI_NUMBERS=4 };
 typedef enum { JOB_STATUS, JOB_COMMAND, JOB_CATALOG, JOB_THUMB, JOB_MISSING,
-               JOB_FAVORITE, JOB_DELETE, JOB_PROFILES, JOB_PROFILE_SAVE, JOB_PROFILE_DELETE,
+               JOB_FAVORITE, JOB_DELETE, JOB_BINDINGS, JOB_PROFILES, JOB_PROFILE_SAVE, JOB_PROFILE_DELETE,
                JOB_LIST_OPEN, JOB_LIST_SAVE, JOB_LIST_DELETE,
                JOB_LIST_IMPORT, JOB_LIST_EXPORT } JobType;
+
+typedef enum { EDIT_READ, EDIT_SAVE, EDIT_DELETE, EDIT_UP, EDIT_DOWN, EDIT_RETRY } EditOp;
+typedef struct {
+    WdRule rule;
+    WdShortcut key;
+    WdBindings loaded;
+    EditOp op;
+    bool keys;
+    WCHAR target[WD_PATH];
+} BindingJob;
 
 typedef struct Task {
     struct Task *next;
     JobType type;
     WdCommand command;
+    BindingJob *binding;
     WdStatus status;
     WdCatalog catalog;
     WdProfiles profiles;
@@ -77,7 +89,8 @@ typedef struct {
     bool dark, contrast;
 } Palette;
 typedef struct {
-    HWND window,edit,buttons[UI_ACTIONS], preview;
+    HWND window,edit,buttons[UI_ACTIONS], preview, control_dialog;
+    unsigned control_serial;
     WdChild player;
     WdSource *preview_source;
     HWND numbers[WD_MAX_OUTPUTS];
@@ -162,6 +175,8 @@ void ui_command(Library *ui,WdOperation op);
 void ui_key(Library *ui,WPARAM key);
 bool ui_pick_layout_file(Library *ui,WdAssignment *asset);
 bool ui_ask_name(Library *ui,const WCHAR *title,WCHAR *name);
+void ui_controls(Library *ui,bool keyboard);
+void ui_controls_received(Library *ui,Task *job);
 void ui_layouts_load(Library *ui);
 void ui_layouts_reset(Library *ui);
 void ui_layouts_received(Library *ui,Task *job);

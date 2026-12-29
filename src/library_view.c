@@ -146,7 +146,7 @@ static void header(Library *ui)
         ui->index+1,s->bounds.w,s->bounds.h);
     else wcscpy(target,L"Нет экранов");
     int mw=w<1110 ? 135 : 226;
-    if (w<673) icon(ui,UI_SCREEN,BOX(w-175,12,36,36),0xe7b4,18,target,false);
+    if (w<673) icon(ui,UI_SCREEN,BOX(w-175,12,36,36),DOWN,12,target,false);
     else dropdown(ui,UI_SCREEN,BOX(w-161-mw,12,mw,36),MONITOR,target);
     const int ids[]={UI_MINIMIZE,UI_MAXIMIZE,UI_CLOSE};
     const WCHAR glyphs[]={0xe921,ui->maximized ? 0xe923 : 0xe922,0xe8bb};
@@ -475,8 +475,14 @@ static void settings_view(Library *ui,int bottom)
     int y=75-ui->settings_scroll;
     int initial=ui->action_count;
     wd_clip(c,BOX(0,60,ui->width,area));
-    wd_text(c,BOX(x,y,width-200,40),L"Настройки",26,WD_BOLD,WD_LEFT,p.ink);
-    wd_text(c,BOX(x+width-200,y,200,40),WD_PRODUCT,13,WD_NORMAL,WD_RIGHT,p.faint);
+    wd_text(c,BOX(x,y,176,40),L"Настройки",26,WD_BOLD,WD_LEFT,p.ink);
+    if (!small) wd_text(c,BOX(x+174,y,width-574,40),WD_PRODUCT,13,WD_NORMAL,WD_LEFT,p.faint);
+    int keys_w=small ? 106 : 185,rules_w=small ? 113 : 199;
+    button(ui,UI_RULES,BOX(x+width-keys_w-10-rules_w,y,rules_w,38),small ? 0 : SLIDERS,
+           small ? L"Правила" : L"Правила приложений",false);
+    button(ui,UI_KEYS,BOX(x+width-keys_w,y,keys_w,38),small ? 0 : 0xe765,
+           small ? L"Клавиши" : L"Горячие клавиши",false);
+    if (ui->status.key_conflicts) wd_fill(c,BOX(x+width-12,y+5,7,7),4,p.danger);
     y+=50;
     wd_text(c,BOX(x,y,width,25),L"Профиль производительности",16,WD_BOLD,WD_LEFT,p.ink);
     y+=37;
@@ -540,7 +546,8 @@ static void settings_view(Library *ui,int bottom)
     const WCHAR *audio=L"Выключен";
     if (options.sound && options.speaker<(unsigned)ui->status.count) {
         WdScreen *speaker=&ui->status.screen[options.speaker];
-        audio=!options.volume ? L"Громкость на нуле" :
+        audio=speaker->rule==WD_RULE_MUTE ? L"Приглушено по правилу приложения" :
+            !options.volume ? L"Громкость на нуле" :
             speaker->sound==WD_SOUND_PLAYING ? L"Воспроизводится" :
             speaker->sound==WD_SOUND_MISSING ? L"В видео нет звуковой дорожки" :
             speaker->sound==WD_SOUND_ERROR ? L"Не удалось воспроизвести звук" :

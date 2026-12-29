@@ -131,7 +131,9 @@ static void update_status(Library *ui,Task *job)
     if (s && FAILED(s->error) && s->error!=error) ui_toast(ui,wd_error(s->error),true);
     if (s && s->asset.id!=previous && s->asset.id && !wd_find_item(ui,s->asset.id))
         ui_catalog(ui,s->asset.id);
-    if (s && job->type==JOB_COMMAND && job->command.op==WD_SET && s->pending && s->reason!=WD_STARTING)
+    if (job->type==JOB_COMMAND && ui->status.deferred)
+        ui_toast(ui,L"Изменения сохранены и вступят в силу после смены активного окна",false);
+    else if (s && job->type==JOB_COMMAND && job->command.op==WD_SET && s->pending && s->reason!=WD_STARTING)
         ui_toast(ui,L"Обои сменятся после возобновления показа",false);
     if (ui->preview && (ui->status.manual!=WD_AUTO || ui->status.locked || ui->status.safe ||
          (ui->status.battery && ui->status.prefs.pause_battery))) ui_end_preview(ui);
@@ -142,6 +144,7 @@ static void received(Library *ui,Task *job)
     if (job->type==JOB_STATUS) ui->status_pending=false;
     if (job->type==JOB_COMMAND && job->command.op==WD_PREFS && ui->writing_prefs) ui->writing_prefs--;
     if (job->type>=JOB_LIST_OPEN) ui_lists_received(ui,job);
+    else if (job->type==JOB_BINDINGS) ui_controls_received(ui,job);
     else if (job->type>=JOB_PROFILES) ui_layouts_received(ui,job);
     else if (job->type==JOB_THUMB) {
         for (size_t i=0;i<WD_LEN(ui->cache);i++) {
@@ -391,6 +394,8 @@ void ui_key(Library *ui,WPARAM key)
         ui_activate(ui,UI_SEARCH);
         return;
     }
+    if (ctrl && key=='R') { ui_activate(ui,UI_RULES); return; }
+    if (ctrl && key=='K') { ui_activate(ui,UI_KEYS); return; }
     if (ctrl && key=='M') { ui_activate(ui,UI_LAYOUTS); return; }
     if (ctrl && key=='L') { ui_activate(ui,UI_PLAYLISTS); return; }
     if (ctrl && key=='O') { ui_activate(ui,UI_ADD); return; }
@@ -704,7 +709,7 @@ static bool dispatch_key(Library *ui,MSG *msg)
     if (msg->message!=WM_KEYDOWN || ui->preview || !IsWindowEnabled(ui->window)) return false;
     WPARAM key=msg->wParam;
     if (GetFocus()==ui->edit && key!=VK_TAB && key!=VK_ESCAPE && key!=VK_RETURN && key!=VK_DOWN &&
-        !(GetKeyState(VK_CONTROL)<0 && (key=='F' || key=='O' || key=='P' || key=='L'))) return false;
+        !(GetKeyState(VK_CONTROL)<0 && (key=='F' || key=='O' || key=='P' || key=='L' || key=='K' || key=='R' || key=='M'))) return false;
     ui_key(ui,key);
     return true;
 }
@@ -765,7 +770,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
     (void)prior; (void)cmd; (void)show;
     wd_initialize();
     if (FAILED(OleInitialize(nullptr))) return 1;
-    INITCOMMONCONTROLSEX init={sizeof(init),ICC_STANDARD_CLASSES};
+    INITCOMMONCONTROLSEX init={sizeof(init),ICC_STANDARD_CLASSES|ICC_HOTKEY_CLASS};
     InitCommonControlsEx(&init);
     Library *ui=&state;
     ui->active=-1;
