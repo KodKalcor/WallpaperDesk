@@ -71,6 +71,7 @@ HRESULT wd_child_open(WdChild *c,HANDLE job,const WdSource *s,WdLaunch o)
     ch->fit=o.fit;
     ch->matte=o.matte;
     ch->fps=o.fps;
+    ch->gpu=o.gpu;
     ch->source=*s;
     WCHAR args[160];
     swprintf(args,WD_LEN(args),L"--channel %llu %llu %llu",(uintptr_t)mapping,

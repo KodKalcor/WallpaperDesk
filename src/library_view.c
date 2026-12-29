@@ -458,7 +458,7 @@ static void settings_view(Library *ui,int bottom)
     int width=ui->width>950 ? 880 : ui->width-48;
     int x=(ui->width-width)/2;
     int area=bottom-60;
-    int height=small ? 737 : 623;
+    int height=small ? 795 : 681;
     int max=height-area;
     if (max<0) max=0;
     ui->settings_max=max;
@@ -489,7 +489,7 @@ static void settings_view(Library *ui,int bottom)
         action(ui,UI_PRESET+i,r,modes[i]);
     }
     y+=small ? 221 : 108;
-    WdRect block=BOX(x,y,width,178);
+    WdRect block=BOX(x,y,width,236);
     wd_fill(c,block,12,p.panel);
     wd_border(c,block,12,p.line,1);
     wd_glyph(c,BOX(x+16,y,26,60),MONITOR,17,p.muted);
@@ -512,7 +512,22 @@ static void settings_view(Library *ui,int bottom)
     wd_fill(c,BOX(x+17,y+118,width-34,1),0,p.line);
     toggle(ui,BOX(x+1,y+119,width-2,58),UI_BATTERY,
            small ? L"Пауза на батарее" : L"Приостанавливать видео при работе от батареи",options.pause_battery,0xe850);
-    y+=194;
+    wd_fill(c,BOX(x+17,y+177,width-34,1),0,p.line);
+    wd_glyph(c,BOX(x+16,y+178,26,57),0xe950,17,p.muted);
+    wd_text(c,BOX(x+54,y+178,132,57),L"Видеокарта",15,WD_NORMAL,WD_LEFT,p.ink);
+    const WCHAR *devices[]={small ? L"Экран" : L"По монитору",L"Экономия",small ? L"Скорость" : L"Производительность"};
+    int group=small ? 288 : 410;
+    sx=x+width-group-20;
+    wd_fill(c,BOX(sx,y+188,group,36),9,p.soft);
+    for (int i=0;i<3;i++) {
+        int cell=small ? 94 : 116;
+        WdRect r=BOX(sx+3+i*cell,y+191,i==2 ? group-2*cell-6 : cell,30);
+        bool chosen=(int)options.gpu==i;
+        if (chosen || ui->hot==UI_GPU+i) wd_fill(c,r,7,chosen ? p.blue : p.hover);
+        wd_text(c,r,devices[i],13,WD_BOLD,WD_MIDDLE,chosen ? p.on_blue : p.ink);
+        action(ui,UI_GPU+i,r,devices[i]);
+    }
+    y+=252;
     wd_text(c,BOX(x,y,width,26),L"Приложение",16,WD_BOLD,WD_LEFT,p.ink);
     y+=37;
     wd_fill(c,BOX(x,y,width,113),12,p.panel);

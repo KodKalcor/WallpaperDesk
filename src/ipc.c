@@ -3,7 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-enum { VERSION=0x57440101, HEADER=16, FIELDS=20, LABEL_WORDS=32,
+enum { VERSION=0x57440102, HEADER=16, FIELDS=20, LABEL_WORDS=32,
        ROW=FIELDS+LABEL_WORDS, REPLY=HEADER+ROW*WD_MAX_OUTPUTS, TIMEOUT=2000 };
 typedef uint64_t Word;
 typedef enum { CONNECT, READ_REQUEST, WRITE_REPLY, ACK, RESET } Phase;
@@ -22,7 +22,8 @@ bool wd_command_valid(const WdCommand *c)
 {
     if ((unsigned)c->op>WD_CLEAR_ALL || c->index<0 || c->index>=WD_MAX_OUTPUTS ||
         (unsigned)c->manual>WD_UNLOAD || (unsigned)c->asset.fit>=WD_FIT_COUNT ||
-        c->asset.matte>0xffffff || (unsigned)c->prefs.preset>WD_CUSTOM) return false;
+        c->asset.matte>0xffffff || (unsigned)c->prefs.preset>WD_CUSTOM ||
+        (unsigned)c->prefs.gpu>WD_GPU_SPEED) return false;
     if (c->op==WD_SET && c->asset.id<=0) return false;
     if (c->op==WD_PREFS && !wd_fps_valid(c->prefs.fps)) return false;
     return true;
@@ -31,18 +32,18 @@ bool wd_command_valid(const WdCommand *c)
 static Word options(WdSettings s)
 {
     return (unsigned)s.preset | ((Word)(unsigned)s.fps<<8) | ((Word)s.pause_covered<<16) |
-        ((Word)s.pause_battery<<17) | ((Word)s.autostart<<18);
+        ((Word)s.pause_battery<<17) | ((Word)s.autostart<<18) | ((Word)s.gpu<<19);
 }
 static WdSettings settings(Word value)
 {
     return (WdSettings){(WdPreset)(value&255),(int)((value>>8)&255),
-        (value&0x10000)!=0,(value&0x20000)!=0,(value&0x40000)!=0};
+        (value&0x10000)!=0,(value&0x20000)!=0,(value&0x40000)!=0,(WdGpuMode)((value>>19)&3)};
 }
 
 static bool decode(const Word *w,WdCommand *c)
 {
     if (w[0]!=VERSION || w[1]>WD_CLEAR_ALL || w[2]>=WD_MAX_OUTPUTS || w[3]>UINT_MAX ||
-        w[4]>INT64_MAX || w[5]>=WD_FIT_COUNT || w[6]>0xffffff || w[7]>=0x80000 || w[8]>WD_UNLOAD)
+        w[4]>INT64_MAX || w[5]>=WD_FIT_COUNT || w[6]>0xffffff || w[7]>=0x200000 || w[8]>WD_UNLOAD)
         return false;
     for (int i=9;i<HEADER;i++) if (w[i]) return false;
     *c=(WdCommand){.op=(WdOperation)w[1],.index=(int)w[2],.topology=(unsigned)w[3],
@@ -84,6 +85,8 @@ static void encode(Word *w,const WdStatus *s)
         row[14]=a->covered;
         row[15]=a->primary;
         row[16]=a->available;
+        row[17]=a->vendor;
+        row[18]=a->device;
         static_assert(sizeof(a->label)==LABEL_WORDS*sizeof(Word));
         memcpy(row+FIELDS,a->label,sizeof(a->label));
     }
@@ -105,7 +108,8 @@ static HRESULT unpack(const Word *w,WdStatus *s)
         *a=(WdScreen){.bounds={(int)r[0],(int)r[1],(int)r[2],(int)r[3]},
             .asset={(int64_t)r[4],(WdFit)r[5],(COLORREF)r[6]},.pending=(int64_t)r[7],
             .reason=(WdReason)r[8],.error=(HRESULT)r[9],.pid=(DWORD)r[10],.frames=r[11],
-            .requests=r[12],.first_us=r[13],.covered=r[14]!=0,.primary=r[15]!=0,.available=r[16]!=0};
+            .requests=r[12],.first_us=r[13],.covered=r[14]!=0,.primary=r[15]!=0,.available=r[16]!=0,
+            .vendor=(unsigned)r[17],.device=(unsigned)r[18]};
         memcpy(a->label,r+FIELDS,sizeof(a->label));
         a->label[WD_LEN(a->label)-1]=0;
     }

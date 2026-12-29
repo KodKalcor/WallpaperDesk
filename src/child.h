@@ -1,7 +1,7 @@
 #pragma once
 #include "image.h"
 
-enum { WD_CHANNEL_VERSION=0x57440003, WD_READY_MS=12000 };
+enum { WD_CHANNEL_VERSION=0x57440004, WD_READY_MS=12000 };
 typedef enum { WD_MODE_DESKTOP, WD_MODE_PROBE, WD_MODE_TEST, WD_MODE_PREVIEW } WdHostMode;
 typedef enum { WD_STAGE, WD_SHOW, WD_FREEZE, WD_STOP } WdControl;
 typedef enum { WD_LOADING, WD_PREPARED, WD_PLAYING, WD_FROZEN, WD_FAILED, WD_FINISHED } WdState;
@@ -13,6 +13,8 @@ typedef struct {
     WdRect bounds;
     WdFit fit;
     COLORREF matte;
+    WdGpuMode gpu;
+    unsigned vendor, device;
     // Private parent/child channel. Only the producer writes each field.
     volatile LONG control, fps;
     volatile LONG state, result;
@@ -33,6 +35,7 @@ typedef struct {
     WdFit fit;
     COLORREF matte;
     int fps;
+    WdGpuMode gpu;
 } WdLaunch;
 
 HANDLE wd_job(void);

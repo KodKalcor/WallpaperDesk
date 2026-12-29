@@ -41,8 +41,11 @@ if(BUILD_TESTING)
     add_test(NAME image COMMAND wd_image_test)
 endif()
 
+add_library(wd_gpu STATIC src/gpu.c)
+target_link_libraries(wd_gpu PUBLIC wd_core d3d11 dxgi dxguid)
+
 add_library(wd_video STATIC src/video.c src/stream.c)
-target_link_libraries(wd_video PUBLIC wd_image d3d11 dxgi dxguid mfplat mfreadwrite mfuuid)
+target_link_libraries(wd_video PUBLIC wd_image wd_gpu mfplat mfreadwrite mfuuid)
 if(BUILD_TESTING)
     add_executable(wd_video_test tests/video.c)
     target_link_libraries(wd_video_test PRIVATE wd_video)
@@ -83,7 +86,7 @@ target_link_libraries(WallpaperDesk PRIVATE wd_ipc wd_child wd_desktop wd_store 
 add_dependencies(WallpaperDesk DeskPhoto DeskVideo)
 
 add_executable(wdctl src/cli.c)
-target_link_libraries(wdctl PRIVATE wd_ipc wd_child wd_store)
+target_link_libraries(wdctl PRIVATE wd_ipc wd_child wd_store wd_gpu)
 
 add_library(wd_draw STATIC src/draw.c)
 target_link_libraries(wd_draw PUBLIC wd_image d2d1 dwrite)

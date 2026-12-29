@@ -112,23 +112,20 @@ void wd_video_close(WdVideo *v)
     free(v);
 }
 
-static HRESULT init_gpu(WdVideo *v)
+static HRESULT init_gpu(WdVideo *v,WdGpuMode mode,HMONITOR monitor,UINT w,UINT h,WdGpuInfo *info)
 {
-    HRESULT hr;
-    ID3D11Multithread *multi=nullptr;
-    const D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_11_1,D3D_FEATURE_LEVEL_11_0};
-    UINT flags=D3D11_CREATE_DEVICE_VIDEO_SUPPORT|D3D11_CREATE_DEVICE_BGRA_SUPPORT, token;
-    WD_TRY(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,flags,levels,WD_LEN(levels),
-                             D3D11_SDK_VERSION,&v->device,nullptr,&v->context));
-    WD_TRY(ID3D11Device_QueryInterface(v->device,&IID_ID3D11Multithread,(void **)&multi));
-    ID3D11Multithread_SetMultithreadProtected(multi,TRUE);
-    WD_TRY(ID3D11Device_QueryInterface(v->device,&IID_ID3D11VideoDevice,(void **)&v->video));
-    WD_TRY(ID3D11DeviceContext_QueryInterface(v->context,&IID_ID3D11VideoContext,(void **)&v->pipeline));
-    WD_TRY(MFCreateDXGIDeviceManager(&token,&v->manager));
-    WD_TRY(IMFDXGIDeviceManager_ResetDevice(v->manager,(IUnknown *)v->device,token));
-cleanup:
-    WD_RELEASE_COM(multi);
-    return hr;
+    WdGpu gpu;
+    HRESULT hr=wd_gpu_create(&gpu,mode,monitor,w,h);
+    if (FAILED(hr)) return hr;
+    v->device=gpu.device;
+    v->context=gpu.context;
+    v->video=gpu.video;
+    v->pipeline=gpu.pipeline;
+    *info=gpu.info;
+    UINT token;
+    hr=MFCreateDXGIDeviceManager(&token,&v->manager);
+    if (FAILED(hr)) return hr;
+    return IMFDXGIDeviceManager_ResetDevice(v->manager,(IUnknown *)v->device,token);
 }
 
 static UINT number(IMFMediaType *type, REFGUID key, UINT fallback)
@@ -171,14 +168,17 @@ static HRESULT inspect(WdVideo *v, WdSource *s, IMFMediaType *type)
     s->fps1000=(int)fps1000;
     s->width=(int)(v->rotation%180 ? v->height : v->width);
     s->height=(int)(v->rotation%180 ? v->width : v->height);
-    D3D11_VIDEO_DECODER_DESC desc={D3D11_DECODER_PROFILE_H264_VLD_NOFGT,v->width,v->height,DXGI_FORMAT_NV12};
-    UINT count=0;
-    if (FAILED(ID3D11VideoDevice_GetVideoDecoderConfigCount(v->video,&desc,&count)) || !count)
-        return WD_E_DECODER;
     return S_OK;
 }
 
-HRESULT wd_video_open(WdVideo **out, HANDLE file, WdSource *s)
+HRESULT wd_video_open(WdVideo **out,HANDLE file,WdSource *s)
+{
+    WdGpuInfo info;
+    return wd_video_open_on(out,file,s,WD_GPU_DISPLAY,nullptr,&info);
+}
+
+static HRESULT open_on(WdVideo **out,HANDLE file,WdSource *s,WdGpuMode mode,
+                       HMONITOR monitor,WdGpuInfo *info,UINT w,UINT h,UINT *retry_w,UINT *retry_h)
 {
     *out=nullptr;
     WdVideo *v=calloc(1,sizeof(*v));
@@ -191,7 +191,7 @@ HRESULT wd_video_open(WdVideo **out, HANDLE file, WdSource *s)
     WD_TRY(MFStartup(MF_VERSION,MFSTARTUP_LITE));
     v->startup=true;
     WD_TRY(wd_stream(file,&stream));
-    WD_REQUIRE(SUCCEEDED(init_gpu(v)),WD_E_DECODER);
+    WD_REQUIRE(SUCCEEDED(init_gpu(v,mode,monitor,w,h,info)),WD_E_DECODER);
     v->callback=calloc(1,sizeof(Callback));
     WD_REQUIRE(v->callback,E_OUTOFMEMORY);
     *v->callback=(Callback){.iface={&callbacks},.refs=1,.event=CreateEventW(nullptr,FALSE,FALSE,nullptr)};
@@ -208,6 +208,12 @@ HRESULT wd_video_open(WdVideo **out, HANDLE file, WdSource *s)
     WD_TRY(IMFSourceReader_SetStreamSelection(v->reader,track,TRUE));
     WD_TRY(IMFSourceReader_GetNativeMediaType(v->reader,track,0,&native));
     WD_TRY(inspect(v,s,native));
+    if ((w!=v->width || h!=v->height) && !wd_gpu_support(v->video,v->width,v->height,info)) {
+        *retry_w=v->width;
+        *retry_h=v->height;
+        hr=WD_E_DECODER;
+        goto cleanup;
+    }
     WD_TRY(IMFSourceReader_GetPresentationAttribute(v->reader,MF_SOURCE_READER_MEDIASOURCE,
                                                    &MF_PD_DURATION,&length));
     WD_REQUIRE(length.vt==VT_UI8 && length.uhVal.QuadPart>0 &&
@@ -225,6 +231,21 @@ cleanup:
     WD_RELEASE_COM(attrs);
     WD_RELEASE_COM(stream);
     if (FAILED(hr)) wd_video_close(v);
+    return hr;
+}
+
+HRESULT wd_video_open_on(WdVideo **out,HANDLE file,WdSource *s,
+                         WdGpuMode mode,HMONITOR monitor,WdGpuInfo *info)
+{
+    // Catalog dimensions are already known except during import or rotation.
+    UINT w=s->width>0 ? (UINT)s->width : 1280, h=s->height>0 ? (UINT)s->height : 720;
+    UINT actual_w=0,actual_h=0;
+    HRESULT hr=open_on(out,file,s,mode,monitor,info,w,h,&actual_w,&actual_h);
+    if (!actual_w) return hr;
+    HANDLE next=ReOpenFile(file,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,FILE_FLAG_SEQUENTIAL_SCAN);
+    if (next==INVALID_HANDLE_VALUE) return hr;
+    hr=open_on(out,next,s,mode,monitor,info,actual_w,actual_h,&w,&h);
+    CloseHandle(next);
     return hr;
 }
 

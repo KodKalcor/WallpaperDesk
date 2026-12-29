@@ -162,7 +162,7 @@ static HRESULT launch(int i,Slot *s,WdAssignment a)
     HRESULT hr=wd_store_get(app.db,a.id,source);
     if (SUCCEEDED(hr)) {
         WdLaunch o={.mode=app.headless ? WD_MODE_TEST : WD_MODE_DESKTOP,
-            .bounds=app.displays[i].bounds,.fit=a.fit,.matte=a.matte,.fps=wd_limit(app.prefs)};
+            .bounds=app.displays[i].bounds,.fit=a.fit,.matte=a.matte,.fps=wd_limit(app.prefs),.gpu=app.prefs.gpu};
         hr=wd_child_open(&s->stage,app.job,source,o);
     }
     free(source);
@@ -300,6 +300,8 @@ static void status(WdStatus *r,HRESULT result)
                  s->decision.action==WD_RUN) a->reason=WD_FAILURE;
         if (c->process) {
             a->pid=GetProcessId(c->process);
+            a->vendor=c->shared->vendor;
+            a->device=c->shared->device;
             a->frames=InterlockedCompareExchange64(&c->shared->frames,0,0);
             a->requests=InterlockedCompareExchange64(&c->shared->requests,0,0);
             a->first_us=InterlockedCompareExchange64(&c->shared->first_us,0,0);
@@ -343,8 +345,16 @@ static HRESULT execute(const WdCommand *c)
         bool change=c->prefs.autostart!=app.prefs.autostart;
         if (change && !wd_autostart(c->prefs.autostart)) return WD_E_STORE;
         HRESULT hr=wd_store_settings(app.db,c->prefs);
-        if (SUCCEEDED(hr)) app.prefs=c->prefs;
-        else if (change) wd_autostart(app.prefs.autostart);
+        if (SUCCEEDED(hr)) {
+            bool migrate=c->prefs.gpu!=app.prefs.gpu;
+            app.prefs=c->prefs;
+            if (migrate) for (int j=0;j<app.count;j++) {
+                Slot *slot=&app.slots[j];
+                if (slot->pending && slot->next_kind==WD_VIDEO) wd_child_close(&slot->stage,false);
+                if (!slot->pending && slot->saved.id && slot->kind==WD_VIDEO)
+                    assign(j,slot->saved);
+            }
+        } else if (change) wd_autostart(app.prefs.autostart);
         app.rescan=true;
         return hr;
     }

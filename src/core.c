@@ -51,7 +51,7 @@ bool wd_covers(WdRect w, WdRect a)
 
 WdSettings wd_defaults(void)
 {
-    return (WdSettings){ WD_BALANCE, 30, true, true, false };
+    return (WdSettings){.preset=WD_BALANCE,.fps=30,.pause_covered=true,.pause_battery=true};
 }
 
 bool wd_fps_valid(int fps)

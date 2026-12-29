@@ -8,7 +8,6 @@ static_assert(sizeof(WdStamp)==40);
 static_assert(sizeof(WCHAR)==2);
 
 static const char schema[]=
-    "BEGIN IMMEDIATE;"
     "CREATE TABLE IF NOT EXISTS catalog("
     "id INTEGER PRIMARY KEY AUTOINCREMENT,"
     "path TEXT NOT NULL UNIQUE CHECK(length(path) BETWEEN 1 AND 32767),"
@@ -34,7 +33,14 @@ static const char schema[]=
     "covered INTEGER NOT NULL CHECK(covered IN(0,1)),"
     "battery INTEGER NOT NULL CHECK(battery IN(0,1))) STRICT;"
     "INSERT OR IGNORE INTO settings VALUES(1,0,30,1,1);"
-    "PRAGMA user_version=1; COMMIT;";
+    "PRAGMA user_version=1;";
+
+static const char playback[]=
+    "ALTER TABLE settings ADD COLUMN gpu INTEGER NOT NULL DEFAULT 0 CHECK(gpu BETWEEN 0 AND 2);"
+    "ALTER TABLE settings ADD COLUMN sound INTEGER NOT NULL DEFAULT 0 CHECK(sound IN(0,1));"
+    "ALTER TABLE settings ADD COLUMN volume INTEGER NOT NULL DEFAULT 25 CHECK(volume BETWEEN 0 AND 100);"
+    "ALTER TABLE settings ADD COLUMN speaker INTEGER NOT NULL DEFAULT 0 CHECK(speaker BETWEEN 0 AND 7);"
+    "PRAGMA user_version=2;";
 
 static bool exec(WdStore *db,const char *sql)
 {
@@ -51,6 +57,29 @@ static int step(sqlite3_stmt *q)
     return q ? sqlite3_step(q) : SQLITE_ERROR;
 }
 
+static int schema_version(WdStore *db)
+{
+    sqlite3_stmt *q=prepare(db,"PRAGMA user_version");
+    int version=step(q)==SQLITE_ROW ? sqlite3_column_int(q,0) : -1;
+    sqlite3_finalize(q);
+    return version;
+}
+
+static bool migrate(WdStore *db)
+{
+    const int latest=2;
+    int version=schema_version(db);
+    if (version==latest) return true;
+    if (version<0 || version>latest || !exec(db,"BEGIN IMMEDIATE")) return false;
+    // Another process may have upgraded the database before we got the write lock.
+    version=schema_version(db);
+    bool ok=version>=0 && version<=latest &&
+        (version>=1 || exec(db,schema)) && (version>=2 || exec(db,playback)) &&
+        schema_version(db)==latest && exec(db,"COMMIT");
+    if (!ok) exec(db,"ROLLBACK");
+    return ok;
+}
+
 WdStore *wd_store_open(void)
 {
     WCHAR *path=malloc(WD_PATH*sizeof(WCHAR));
@@ -63,11 +92,7 @@ WdStore *wd_store_open(void)
     sqlite3_db_config(db,SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION,0,nullptr);
     if (!exec(db,"PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;"
                 "PRAGMA synchronous=FULL; PRAGMA cache_size=-768; PRAGMA wal_autocheckpoint=256;")) goto error;
-    sqlite3_stmt *q=prepare(db,"PRAGMA user_version");
-    int version=step(q)==SQLITE_ROW ? sqlite3_column_int(q,0) : -1;
-    sqlite3_finalize(q);
-    if (version==0 && !exec(db,schema)) goto error;
-    if (version<0 || version>1) goto error;
+    if (!migrate(db)) goto error;
     free(path);
     return db;
 error:
@@ -285,12 +310,13 @@ WdAssignment wd_store_assignment(WdStore *db,const WCHAR *key)
 
 HRESULT wd_store_settings(WdStore *db,WdSettings s)
 {
-    sqlite3_stmt *q=prepare(db,"UPDATE settings SET preset=?,fps=?,covered=?,battery=? WHERE id=1");
+    sqlite3_stmt *q=prepare(db,"UPDATE settings SET preset=?,fps=?,covered=?,battery=?,gpu=? WHERE id=1");
     if (!q) return WD_E_STORE;
     sqlite3_bind_int(q,1,s.preset);
     sqlite3_bind_int(q,2,s.fps);
     sqlite3_bind_int(q,3,s.pause_covered);
     sqlite3_bind_int(q,4,s.pause_battery);
+    sqlite3_bind_int(q,5,s.gpu);
     int rc=step(q);
     sqlite3_finalize(q);
     return rc==SQLITE_DONE ? S_OK : WD_E_STORE;
@@ -299,12 +325,13 @@ HRESULT wd_store_settings(WdStore *db,WdSettings s)
 WdSettings wd_store_prefs(WdStore *db)
 {
     WdSettings s=wd_defaults();
-    sqlite3_stmt *q=prepare(db,"SELECT preset,fps,covered,battery FROM settings WHERE id=1");
+    sqlite3_stmt *q=prepare(db,"SELECT preset,fps,covered,battery,gpu FROM settings WHERE id=1");
     if (step(q)==SQLITE_ROW) {
         s.preset=(WdPreset)sqlite3_column_int(q,0);
         s.fps=sqlite3_column_int(q,1);
         s.pause_covered=sqlite3_column_int(q,2)!=0;
         s.pause_battery=sqlite3_column_int(q,3)!=0;
+        s.gpu=(WdGpuMode)sqlite3_column_int(q,4);
     }
     sqlite3_finalize(q);
     s.autostart=wd_autostart_enabled();

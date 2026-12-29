@@ -1,8 +1,11 @@
 #pragma once
 #include "image.h"
+#include "gpu.h"
 
 typedef struct WdVideo WdVideo;
 HRESULT wd_video_open(WdVideo **out, HANDLE file, WdSource *source);
+HRESULT wd_video_open_on(WdVideo **out,HANDLE file,WdSource *source,
+                         WdGpuMode mode,HMONITOR monitor,WdGpuInfo *info);
 HRESULT wd_video_target(WdVideo *v, HWND window, int width, int height, WdFit fit, COLORREF bg);
 HANDLE wd_video_event(WdVideo *v);
 HRESULT wd_video_request(WdVideo *v);

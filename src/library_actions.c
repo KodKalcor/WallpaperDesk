@@ -362,7 +362,7 @@ static void preview(Library *ui,WdItem *item)
         wd_copy(source->path,WD_PATH,item->path);
         hr=wd_child_open(&ui->player,ui->worker.job,source,(WdLaunch){
             .mode=WD_MODE_PREVIEW,.parent=ui->preview,.bounds=wd_rect(client),.fit=ui->fit,
-            .matte=ui->matte,.fps=wd_limit(ui->status.prefs)});
+            .matte=ui->matte,.fps=wd_limit(ui->status.prefs),.gpu=ui->status.prefs.gpu});
         free(source);
     }
     if (FAILED(hr)) {
@@ -476,6 +476,7 @@ static void set_prefs(Library *ui,int id)
         options.autostart=automatic;
         options.preset=preset;
     }
+    if (id>=UI_GPU && id<UI_GPU+3) options.gpu=(WdGpuMode)(id-UI_GPU);
     if (id>=UI_FPS && id<UI_FPS+4) {
         static const int fps[]={15,24,30,60};
         options.fps=fps[id-UI_FPS];
@@ -562,7 +563,8 @@ void ui_activate(Library *ui,int id)
     } else if (id>=UI_FIT && id<UI_FIT+WD_FIT_COUNT) ui->fit=(WdFit)(id-UI_FIT);
     else if (id>=UI_ORDER && id<UI_ORDER+3) { ui->order=id-UI_ORDER; filter=true; }
     else if (id>=UI_AVAILABLE && id<UI_AVAILABLE+3) { ui->access=id-UI_AVAILABLE; filter=true; }
-    else if ((id>=UI_PRESET && id<UI_PRESET+4) || (id>=UI_FPS && id<UI_FPS+4)) set_prefs(ui,id);
+    else if ((id>=UI_PRESET && id<UI_PRESET+4) || (id>=UI_FPS && id<UI_FPS+4) ||
+             (id>=UI_GPU && id<UI_GPU+3)) set_prefs(ui,id);
     else switch (id) {
     case UI_LIBRARY: ui->settings=false; ui->details=false; break;
     case UI_PREFS: ui->settings=true; break;

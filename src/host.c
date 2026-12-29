@@ -82,7 +82,15 @@ static HRESULT read_frame(Host *p)
 static HRESULT first_video(Host *p,HANDLE file)
 {
     WdChannel *ch=p->ch;
-    HRESULT hr=wd_video_open(&p->video,file,&ch->source);
+    WdGpuInfo info;
+    RECT rect=wd_native(ch->bounds);
+    HMONITOR output=ch->mode==WD_MODE_DESKTOP ? MonitorFromRect(&rect,MONITOR_DEFAULTTONEAREST) :
+        ch->mode==WD_MODE_PREVIEW ? MonitorFromWindow(ch->parent,MONITOR_DEFAULTTONEAREST) : nullptr;
+    HRESULT hr=wd_video_open_on(&p->video,file,&ch->source,ch->gpu,output,&info);
+    if (SUCCEEDED(hr)) {
+        ch->vendor=info.vendor;
+        ch->device=info.device;
+    }
     if (FAILED(hr)) return hr;
     hr=wd_video_target(p->video,p->hwnd,ch->bounds.w,ch->bounds.h,ch->fit,ch->matte);
     if (FAILED(hr)) return hr;
@@ -216,7 +224,7 @@ static HRESULT play(Host *p,int64_t started)
 {
     WdChannel *ch=p->ch;
     if (!wd_fps_valid(ch->fps) || (unsigned)ch->mode>WD_MODE_PREVIEW ||
-        (unsigned)ch->fit>=WD_FIT_COUNT || ch->source.path[WD_PATH-1]!=0) return E_INVALIDARG;
+        (unsigned)ch->gpu>WD_GPU_SPEED || (unsigned)ch->fit>=WD_FIT_COUNT || ch->source.path[WD_PATH-1]!=0) return E_INVALIDARG;
     HANDLE file;
     HRESULT hr=wd_source_file(&ch->source,&file);
     if (FAILED(hr)) return hr;

@@ -9,6 +9,7 @@
 enum { WD_MAX_OUTPUTS = 8, WD_PATH = 32768, WD_DISPLAY = 256,
        WD_TITLE = 520, WD_HOLD_MS = 30000, WD_RETRY_MS = 5000 };
 typedef enum { WD_PHOTO, WD_VIDEO } WdKind;
+typedef enum { WD_GPU_DISPLAY, WD_GPU_POWER, WD_GPU_SPEED } WdGpuMode;
 typedef enum { WD_COVER, WD_CONTAIN, WD_STRETCH, WD_CENTER, WD_FIT_COUNT } WdFit;
 typedef enum { WD_AUTO, WD_PAUSE, WD_UNLOAD } WdManual;
 typedef enum { WD_BALANCE, WD_ECO, WD_GAME, WD_CUSTOM } WdPreset;
@@ -24,6 +25,7 @@ typedef struct {
     WdPreset preset;
     int fps;
     bool pause_covered, pause_battery, autostart;
+    WdGpuMode gpu;
 } WdSettings;
 typedef struct {
     WdKind kind;

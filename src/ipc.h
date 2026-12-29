@@ -27,6 +27,7 @@ typedef struct {
     WdReason reason;
     HRESULT error;
     DWORD pid;
+    unsigned vendor, device;
     int64_t frames, requests, first_us;
     bool covered, primary, available;
 } WdScreen;

@@ -1,4 +1,5 @@
 #include "ipc.h"
+#include "gpu.h"
 #include "child.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,12 +8,13 @@
 static int usage(int error)
 {
     FILE *f=error ? stderr : stdout;
-    fputs("WallpaperDesk " WD_VERSION " | Windows x64\n"
+    fputs("WallpaperDesk " WD_VERSION " | Windows\n"
           "  wdctl start | open | safe | status | quit\n"
           "  wdctl add FILE [FILE ...] | list | favorite ID on|off | remove ID\n"
           "  wdctl apply SCREEN ID [cover|contain|stretch|center] [RRGGBB]\n"
           "  wdctl clear SCREEN | cancel SCREEN | next SCREEN\n"
           "  wdctl pause | auto | unload\n"
+          "  wdctl gpu [WIDTH HEIGHT] | config gpu display|power|speed\n"
           "  wdctl config fps 15|24|30|60\n"
           "  wdctl config preset balanced|eco|game|custom\n"
           "  wdctl config covered|battery|autostart on|off\n"
@@ -37,6 +39,8 @@ static void string(const WCHAR *text)
     putchar('"');
 }
 
+static const char *policies[]={"display","power","speed"};
+
 static void status(const WdStatus *s)
 {
     const char *reasons[]={"running","system","offline","session","unloaded","game",
@@ -45,19 +49,20 @@ static void status(const WdStatus *s)
     const char *presets[]={"balanced","eco","game","custom"};
     printf("{\"version\":\"%s\",\"pid\":%lu,\"mode\":\"%s\",\"safe\":%d,\"locked\":%d,"
            "\"battery\":%d,\"preset\":\"%s\",\"fps\":%d,\"limit\":%d,\"pause_covered\":%d,"
-           "\"pause_battery\":%d,\"autostart\":%d,\"detected\":%d,\"screens\":[",
+           "\"pause_battery\":%d,\"autostart\":%d,\"gpu\":\"%s\",\"detected\":%d,\"screens\":[",
         WD_VERSION,s->pid,modes[s->manual],s->safe,s->locked,s->battery,
         (unsigned)s->prefs.preset<WD_LEN(presets) ? presets[s->prefs.preset] : "unknown",
         s->prefs.fps,wd_limit(s->prefs),s->prefs.pause_covered,s->prefs.pause_battery,
-        s->prefs.autostart,s->total);
+        s->prefs.autostart,(unsigned)s->prefs.gpu<WD_LEN(policies) ? policies[s->prefs.gpu] : "unknown",s->total);
     for (int i=0;i<s->count;i++) {
         const WdScreen *a=&s->screen[i];
         if (i) putchar(',');
         printf("{\"number\":%d,\"primary\":%d,\"width\":%d,\"height\":%d,\"available\":%d,"
             "\"asset\":%lld,\"pending\":%lld,\"reason\":\"%s\",\"error\":\"0x%08lX\","
-            "\"covered\":%d,\"pid\":%lu,\"frames\":%lld,\"requests\":%lld,\"first_us\":%lld}",
+            "\"covered\":%d,\"pid\":%lu,\"frames\":%lld,\"requests\":%lld,\"first_us\":%lld,"
+            "\"vendor\":%u,\"device\":%u}",
             i+1,a->primary,a->bounds.w,a->bounds.h,a->available,a->asset.id,a->pending,
-            reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us);
+            reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us,a->vendor,a->device);
     }
     puts("]}");
 }
@@ -80,6 +85,26 @@ static int64_t number(const WCHAR *text)
     errno=0;
     int64_t n=wcstoll(text,&end,10);
     return !errno && !*end && n>0 ? n : -1;
+}
+
+static int adapters(int argc,WCHAR **args)
+{
+    if (argc!=2 && argc!=4) return usage(2);
+    int64_t w=argc==2 ? 1920 : number(args[2]),h=argc==2 ? 1080 : number(args[3]);
+    if (w<2 || h<2 || (w|h)&1 || w>4096 || h>4096 || w*h>4096*2160) return usage(2);
+    WdGpuInfo info[32];
+    int count=wd_gpu_inspect(info,WD_LEN(info),(UINT)w,(UINT)h);
+    printf("{\"width\":%lld,\"height\":%lld,\"adapters\":[",w,h);
+    for (int i=0;i<count;i++) {
+        const WdGpuInfo *g=&info[i];
+        if (i) putchar(',');
+        printf("{\"vendor\":%u,\"device\":%u,\"name\":",g->vendor,g->device);
+        string(g->name);
+        printf(",\"outputs\":%u,\"nv12\":%d,\"h264_configs\":%u,\"processor\":%d,\"usable\":%d}",
+               g->outputs,g->nv12,g->configs,g->processor,g->nv12 && g->configs && g->processor);
+    }
+    puts("]}");
+    return 0;
 }
 
 static int add(WdStore *db,int argc,WCHAR **argv)
@@ -144,6 +169,7 @@ static int run(int argc,WCHAR **args)
 {
     if (argc<2 || !wcscmp(args[1],L"help") || !wcscmp(args[1],L"--help")) return usage(0);
     const WCHAR *op=args[1];
+    if (!wcscmp(op,L"gpu")) return adapters(argc,args);
     if (argc==2 && !wcscmp(op,L"--remove-startup"))
         return wd_autostart_enabled() && !wd_autostart(false);
     if (!wcscmp(op,L"add") || !wcscmp(op,L"list") || !wcscmp(op,L"remove") || !wcscmp(op,L"favorite"))
@@ -177,6 +203,11 @@ static int run(int argc,WCHAR **args)
             int64_t n=number(args[3]);
             if (n>60 || !wd_fps_valid((int)n)) return usage(2);
             c.prefs.fps=(int)n;
+        } else if (!wcscmp(args[2],L"gpu")) {
+            const WCHAR *names[]={L"display",L"power",L"speed"};
+            int policy=index_of(args[3],names,WD_LEN(names));
+            if (policy<0) return usage(2);
+            c.prefs.gpu=(WdGpuMode)policy;
         } else if (!wcscmp(args[2],L"preset")) {
             const WCHAR *presets[]={L"balanced",L"eco",L"game",L"custom"};
             int p=index_of(args[3],presets,WD_LEN(presets));
