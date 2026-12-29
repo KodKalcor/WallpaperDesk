@@ -125,24 +125,28 @@ static void header(Library *ui)
     wd_fill(c,BOX(0,0,w,60),0,p.panel);
     wd_fill(c,BOX(0,59,w,1),0,p.line);
     wd_text(c,BOX(63,0,151,60),WD_ID,18,WD_BOLD,WD_LEFT,p.ink);
-    int x=w<1020 ? 205 : 233;
-    bool library=!ui->settings && !ui->playlists;
-    if (w<925) {
+    int x=w<1120 ? 201 : 225;
+    bool library=!ui->settings && !ui->playlists && !ui->layouts;
+    if (w<1025) {
         icon(ui,UI_LIBRARY,BOX(204,12,35,36),GALLERY,19,L"Библиотека",library);
-        icon(ui,UI_PLAYLISTS,BOX(244,12,35,36),0xe8fd,18,L"Плейлисты",ui->playlists);
-        icon(ui,UI_PREFS,BOX(284,12,35,36),GEAR,18,L"Настройки",ui->settings);
+        icon(ui,UI_PLAYLISTS,BOX(w<550 ? 243 : 244,12,35,36),0xe8fd,18,L"Плейлисты",ui->playlists);
+        icon(ui,UI_LAYOUTS,BOX(w<550 ? 281 : 284,12,35,36),MONITOR,18,L"Экраны",ui->layouts);
+        icon(ui,UI_PREFS,BOX(w<550 ? 319 : 324,12,35,36),GEAR,18,L"Настройки",ui->settings);
     } else {
         navigation(ui,x,132,UI_LIBRARY,GALLERY,L"Библиотека",library);
         navigation(ui,x+136,130,UI_PLAYLISTS,0xe8fd,L"Плейлисты",ui->playlists);
-        navigation(ui,x+270,130,UI_PREFS,GEAR,L"Настройки",ui->settings);
+        navigation(ui,x+269,111,UI_LAYOUTS,MONITOR,L"Экраны",ui->layouts);
+        navigation(ui,x+383,130,UI_PREFS,GEAR,L"Настройки",ui->settings);
     }
     WdScreen *s=wd_screen(ui);
     WCHAR target[80];
-    if (s) swprintf(target,WD_LEN(target),w<1030 ? L"Экран %d" : L"Экран %d   ·   %d × %d",
+    if (s && s->layout!=WD_SINGLE) swprintf(target,WD_LEN(target),w<1110 ? L"Экран %d" : L"Экран %d   ·   %ls",
+        ui->index+1,ui_layout_name(s->layout));
+    else if (s) swprintf(target,WD_LEN(target),w<1110 ? L"Экран %d" : L"Экран %d   ·   %d × %d",
         ui->index+1,s->bounds.w,s->bounds.h);
     else wcscpy(target,L"Нет экранов");
-    int mw=w<1030 ? 135 : 226;
-    if (w<640) icon(ui,UI_SCREEN,BOX(w-180,12,36,36),MONITOR,18,target,false);
+    int mw=w<1110 ? 135 : 226;
+    if (w<673) icon(ui,UI_SCREEN,BOX(w-175,12,36,36),0xe7b4,18,target,false);
     else dropdown(ui,UI_SCREEN,BOX(w-161-mw,12,mw,36),MONITOR,target);
     const int ids[]={UI_MINIMIZE,UI_MAXIMIZE,UI_CLOSE};
     const WCHAR glyphs[]={0xe921,ui->maximized ? 0xe923 : 0xe922,0xe8bb};
@@ -425,13 +429,15 @@ static void inspector(Library *ui,int left,int bottom)
             L"Ожидает возобновления",13,WD_NORMAL,WD_LEFT,p.muted);
     }
     WCHAR apply[80];
-    swprintf(apply,WD_LEN(apply),L"Применить к экрану %d",ui->index+1);
+    bool group=s && s->layout!=WD_SINGLE;
+    if (group) wcscpy(apply,L"Применить к группе");
+    else swprintf(apply,WD_LEN(apply),L"Применить к экрану %d",ui->index+1);
     bool pending=s && s->pending==v->id;
     if (v->missing) button(ui,UI_RELINK,BOX(x,bottom-116,w,44),0,L"Указать файл",true);
     else if (pending) button(ui,UI_CANCEL,BOX(x,bottom-116,w,44),0,L"Отменить смену",true);
     else if (s && s->available) button(ui,UI_APPLY,BOX(x,bottom-116,w,44),0,apply,true);
     else wd_text(c,BOX(x,bottom-116,w,44),L"Подключите монитор",14,WD_BOLD,WD_MIDDLE,p.danger);
-    if (s && s->asset.id) button(ui,UI_CLEAR,BOX(x,bottom-61,w,40),0,L"Снять обои с экрана",false);
+    if (s && s->asset.id) button(ui,UI_CLEAR,BOX(x,bottom-61,w,40),0,group ? L"Снять обои с группы" : L"Снять обои с экрана",false);
     else button(ui,UI_FAVORITE,BOX(x,bottom-61,w,40),0,v->favorite ? L"Убрать из избранного" :
                 L"Добавить в избранное",false);
 }
@@ -731,6 +737,189 @@ static void playlist_view(Library *ui,int bottom)
     } else button(ui,UI_LIST_PLAY,BOX(side+16,base+59,284,43),PLAY,L"Запустить показ",true);
 }
 
+static WdRect display_area(Library *ui,unsigned mask)
+{
+    WdRect panels[WD_MAX_OUTPUTS]={};
+    unsigned count=0;
+    for (int i=0;i<ui->status.count;i++) if (mask&(1u<<i)) panels[count++]=ui->status.screen[i].bounds;
+    return wd_layout_bounds(panels,count);
+}
+
+static WdRect scaled(WdRect a,WdRect bounds,WdRect out)
+{
+    if (!bounds.w || !bounds.h) return (WdRect){};
+    int left=MulDiv(a.x-bounds.x,out.w,bounds.w),top=MulDiv(a.y-bounds.y,out.h,bounds.h);
+    int w=MulDiv(a.x-bounds.x+a.w,out.w,bounds.w)-left,h=MulDiv(a.y-bounds.y+a.h,out.h,bounds.h)-top;
+    return BOX(out.x+left,out.y+top,w>0 ? w : 1,h>0 ? h : 1);
+}
+
+static void display_preview(Library *ui,WdRect rect,WdCommand choice,int index)
+{
+    WdScreen *s=&ui->status.screen[index];
+    unsigned bit=1u<<index;
+    bool picked=(choice.members&bit)!=0;
+    WdAssignment a=s->asset;
+    WdRect area=s->bounds;
+    if (picked) {
+        if (!ui->layout_current) a=ui->layout_preview;
+        else if (choice.layout!=WD_SINGLE) a=ui->status.screen[choice.index].asset;
+        if (choice.layout==WD_SPAN) area=display_area(ui,choice.members);
+    } else if (s->layout==WD_SPAN) area=display_area(ui,s->members&~choice.members);
+    Palette p=ui->colors;
+    WdCanvas *c=ui->draw;
+    WdRect r=inset(rect,5);
+    int id=UI_LAYOUT_MONITOR+index;
+    if (r.w<8 || r.h<8) return;
+    wd_fill(c,r,6,a.id ? color(a.matte) : p.soft);
+    Poster *poster=wd_cached(ui,a.id);
+    WdItem *v=wd_find_item(ui,a.id);
+    if (v && poster && poster->texture && v->width>0 && v->height>0) {
+        WdBlit viewport=wd_viewport(v->width,v->height,a.fit,area,s->bounds);
+        if (viewport.target.w>0 && viewport.target.h>0) {
+            WdRect t=scaled(viewport.target,BOX(0,0,s->bounds.w,s->bounds.h),r);
+            WdRect crop=scaled(viewport.source,BOX(0,0,v->width,v->height),BOX(0,0,poster->w,poster->h));
+            if (crop.x>=poster->w) crop.x=poster->w-1;
+            if (crop.y>=poster->h) crop.y=poster->h-1;
+            wd_blit(c,poster->texture,t,crop,t.w==r.w && t.h==r.h ? 6 : 0);
+        }
+    }
+    if (!picked) wd_shade(c,r,6,p.panel,.46f);
+    wd_border(c,inset(r,-2),8,picked ? p.blue : ui->hot==id ? p.faint : p.line,picked ? 2 : 1);
+    WCHAR label[112],num[5];
+    swprintf(num,WD_LEN(num),L"%d",index+1);
+    swprintf(label,WD_LEN(label),L"Экран %d, %d × %d%ls, %ls",index+1,s->bounds.w,s->bounds.h,
+             s->primary ? L", основной" : L"",picked ? L"выбран" : L"не выбран");
+    if (r.w>=25 && r.h>=25) {
+        int n=r.w>=76 && r.h>=64 ? 36 : 24;
+        WdRect badge=BOX(r.x+(r.w-n)/2,r.y+(r.h-n)/2,n,n);
+        wd_shade(c,badge,9,0x101827,.78f);
+        wd_text(c,badge,num,n==36 ? 19 : 14,WD_BOLD,WD_MIDDLE,WHITE);
+    }
+    if (r.w>145 && r.h>99) {
+        WCHAR size[40];
+        swprintf(size,WD_LEN(size),L"%d × %d",s->bounds.w,s->bounds.h);
+        WdRect tag=BOX(r.x+(r.w-112)/2,r.y+r.h-32,112,23);
+        wd_shade(c,tag,6,0x101827,.73f);
+        wd_text(c,tag,size,12,WD_NORMAL,WD_MIDDLE,WHITE);
+    }
+    action(ui,id,r,label);
+}
+
+static void layouts_view(Library *ui,int bottom)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    bool compact=ui->width<830,shorter=bottom<563;
+    int x=compact ? 16 : 26,w=ui->width-2*x,right=x+w;
+    int map_y=shorter ? 121 : 146;
+    int saves_y=bottom-(shorter ? 78 : 101);
+    int controls_y=saves_y-(shorter ? 62 : 83);
+    int map_h=controls_y-map_y-(shorter ? 12 : 18);
+    WdCommand choice=ui_layout_choice(ui);
+    wd_text(c,BOX(x,shorter ? 67 : 73,w-254,44),L"Экраны",25,WD_BOLD,WD_LEFT,p.ink);
+    if (!shorter) wd_text(c,BOX(x,111,w-249,23),compact ? L"Выберите экраны на схеме" :
+        L"Нажмите на экран, чтобы включить его в группу или убрать из неё",14,WD_NORMAL,WD_LEFT,p.muted);
+    int buttons_y=shorter ? 72 : 87;
+    button(ui,UI_LAYOUT_ALL,BOX(right-247,buttons_y,120,37),0,L"Выбрать все",false);
+    button(ui,UI_IDENTIFY,BOX(right-117,buttons_y,117,37),0,L"Определить",false);
+
+    WdRect panel=BOX(x,map_y,w,map_h);
+    wd_fill(c,panel,15,p.panel);
+    wd_border(c,panel,15,p.line,1);
+    int gap=shorter ? 10 : 24;
+    WdRect inside=BOX(x+gap,map_y+gap,w-2*gap,map_h-2*gap-42);
+    WdRect entire=display_area(ui,~0u);
+    int count=ui->status.count;
+    if (entire.w && entire.h) {
+        WdRect map=wd_fit(entire.w,entire.h,inside.w,inside.h,WD_CONTAIN).target;
+        map.x+=inside.x;
+        map.y+=inside.y;
+        for (int i=0;i<count;i++) display_preview(ui,scaled(ui->status.screen[i].bounds,entire,map),choice,i);
+    } else wd_text(c,inside,L"Подключите монитор",15,WD_NORMAL,WD_MIDDLE,p.muted);
+    int cell=compact ? 41 : 48;
+    for (int i=0;i<count;i++) {
+        WCHAR name[48],num[5];
+        bool selected=(ui->layout_mask&(1u<<i))!=0;
+        swprintf(name,WD_LEN(name),L"Экран %d, %ls",i+1,selected ? L"выбран" : L"не выбран");
+        swprintf(num,WD_LEN(num),L"%d",i+1);
+        WdRect r=BOX(x+(w-count*cell)/2+i*cell+3,map_y+map_h-(shorter ? 42 : 53),cell-6,32);
+        int id=UI_LAYOUT_NUM+i;
+        wd_fill(c,r,8,selected ? p.tint : ui->hot==id ? p.hover : p.soft);
+        wd_border(c,r,8,selected ? p.blue : p.line,1);
+        wd_text(c,r,num,14,WD_BOLD,WD_MIDDLE,selected ? p.blue : p.muted);
+        action(ui,id,r,name);
+    }
+    WdRect span=display_area(ui,choice.members);
+    if (!compact && span.w && choice.layout==WD_SPAN && (!shorter || count<8)) {
+        WCHAR resolution[80];
+        swprintf(resolution,WD_LEN(resolution),L"Полотно   %d × %d",span.w,span.h);
+        wd_text(c,BOX(x+15,map_y+map_h-(shorter ? 42 : 53),181,32),resolution,13,WD_NORMAL,WD_LEFT,p.muted);
+    }
+    if (!compact && ui->status.switching) wd_text(c,BOX(right-188,map_y+map_h-(shorter ? 42 : 53),171,32),
+        ui->status.manual==WD_AUTO ? L"Подготовка кадров…" : L"Ожидает запуска",13,WD_NORMAL,WD_RIGHT,p.blue);
+
+    int source_width=w-(compact ? 275 : 584);
+    int mode_x=x+source_width+12;
+    int go_width=compact ? 113 : 157;
+    int go_x=right-go_width;
+    int mode_w=go_x-mode_x-12;
+    int line=controls_y+(shorter ? 5 : 24);
+    if (!shorter) {
+        wd_text(c,BOX(x,controls_y-4,source_width,23),L"Файл или плейлист",13,WD_BOLD,WD_LEFT,p.muted);
+        wd_text(c,BOX(mode_x,controls_y-4,mode_w,23),L"Размещение",13,WD_BOLD,WD_LEFT,p.muted);
+    }
+    WCHAR title[WD_TITLE];
+    if (ui->layout_current) {
+        if (choice.layout==WD_SINGLE) wcscpy(title,L"Оставить текущие обои");
+        else swprintf(title,WD_LEN(title),L"Обои экрана %d",choice.index+1);
+    } else if (ui->layout_list) {
+        wcscpy(title,L"Плейлист");
+        for (unsigned i=0;i<ui->sources.count;i++) if (ui->sources.items[i].id==ui->layout_list)
+            wd_copy(title,WD_LEN(title),ui->sources.items[i].name);
+    } else {
+        WdItem *item=wd_find_item(ui,ui->layout_preview.id);
+        if (item) wd_title(item,title);
+        else wcscpy(title,L"Выберите файл");
+    }
+    dropdown(ui,UI_LAYOUT_SOURCE,BOX(x,line,source_width,42),ui->layout_list ? 0xe8fd : GALLERY,title);
+    if (compact) dropdown(ui,UI_LAYOUT_CHOOSE,BOX(mode_x,line,mode_w,42),0,ui_layout_name(choice.layout));
+    else {
+        wd_fill(c,BOX(mode_x,line,mode_w,42),9,p.soft);
+        for (int i=0;i<3;i++) {
+            WdLayout mode=(WdLayout)i;
+            int id=UI_LAYOUT_MODE+i;
+            bool active=choice.layout==mode;
+            WdRect r=BOX(mode_x+3+i*(mode_w-6)/3,line+3,(mode_w-6)/3,36);
+            if (active || ui->hot==id) wd_fill(c,r,7,active ? p.panel : p.hover);
+            if (active) wd_border(c,r,7,p.blue,1);
+            wd_text(c,r,ui_layout_name(mode),14,WD_BOLD,WD_MIDDLE,active ? p.blue : p.muted);
+            action(ui,id,r,ui_layout_name(mode));
+        }
+    }
+    button(ui,UI_LAYOUT_APPLY,BOX(go_x,line,go_width,42),0,ui->status.switching ? L"Отменить" : L"Применить",true);
+
+    wd_fill(c,BOX(x,saves_y,w,1),0,p.line);
+    int row_y=saves_y+(shorter ? 18 : 32);
+    int save_w=compact ? 115 : 217;
+    int restore_w=compact ? 108 : 126;
+    int left=x;
+    if (!compact) {
+        wd_text(c,BOX(x,row_y-5,200,26),L"Раскладки",17,WD_BOLD,WD_LEFT,p.ink);
+        wd_text(c,BOX(x,row_y+20,202,26),L"Все подключённые экраны",13,WD_NORMAL,WD_LEFT,p.muted);
+        left+=202;
+    }
+    const WdProfile *profile=ui_profile(ui);
+    int save_x=right-save_w,remove_x=save_x-52,restore_x=remove_x-restore_w-9;
+    if (profile) {
+        dropdown(ui,UI_PROFILE_PICK,BOX(left,row_y,restore_x-left-10,41),compact ? 0 : MONITOR,profile->name);
+        button(ui,UI_PROFILE_APPLY,BOX(restore_x,row_y,restore_w,41),0,compact ? L"Загрузить" : L"Восстановить",false);
+        icon(ui,UI_PROFILE_DELETE,BOX(remove_x,row_y,41,41),0xe74d,16,L"Удалить раскладку",false);
+    } else wd_text(c,BOX(left,row_y,save_x-left-10,41),ui->layout_busy ? L"Загрузка…" : L"Нет сохранённых раскладок",
+                   14,WD_NORMAL,WD_LEFT,p.muted);
+    button(ui,UI_LAYOUT_SAVE,BOX(save_x,row_y,save_w,41),compact ? 0 : SAVE,
+           compact ? L"Сохранить" : L"Сохранить текущую",false);
+}
+
 static void footer(Library *ui,int top)
 {
     Palette p=ui->colors;
@@ -791,7 +980,8 @@ void wd_library_draw(Library *ui)
     int side=ui->width>1280 ? 369 : ui->width<1000 ? 300 : 339;
     int left=ui->compact ? ui->width : ui->width-side;
     header(ui);
-    if (ui->playlists) playlist_view(ui,bottom);
+    if (ui->layouts) layouts_view(ui,bottom);
+    else if (ui->playlists) playlist_view(ui,bottom);
     else if (ui->settings) settings_view(ui,bottom);
     else if (ui->compact && ui->details && wd_selected(ui)) inspector(ui,0,bottom);
     else {

@@ -60,7 +60,7 @@ void ui_catalog(Library *ui,int64_t selected)
 
 void ui_reset(Library *ui)
 {
-    ui->playlists=ui->settings=ui->details=ui->favorites=false;
+    ui->layouts=ui->playlists=ui->settings=ui->details=ui->favorites=false;
     ui->kind=ui->order=ui->access=ui->scroll=0;
     ui->query[0]=0;
     SetWindowTextW(ui->edit,L"");
@@ -98,6 +98,10 @@ static void catalog_loaded(Library *ui,Task *job)
     ui->after_load=0;
     wd_sort(ui);
     wd_choose(ui,ui->active);
+    if (ui->layouts && !ui->layout_busy) {
+        if (ui->screenshot) ui_layouts_reset(ui);
+        ui_layouts_load(ui);
+    }
     ui_show_active(ui);
     ui->request=(unsigned)InterlockedIncrement(&ui->worker.generation);
     Task *t=calloc(1,sizeof(*t));
@@ -115,9 +119,14 @@ static void update_status(Library *ui,Task *job)
     // A reply from a read issued before the last click may still be queued.
     // Keep every edit visible until the final preferences write completes.
     WdSettings newest=ui->status.prefs;
+    bool topology=ui->status.topology!=job->status.topology;
     ui->status=job->status;
     if (ui->writing_prefs) ui->status.prefs=newest;
     if (ui->index>=ui->status.count) ui->index=0;
+    if (ui->layouts && topology) {
+        ui_layouts_reset(ui);
+        ui_toast(ui,L"Состав экранов изменился. Проверьте выбор.",false);
+    }
     WdScreen *s=wd_screen(ui);
     if (s && FAILED(s->error) && s->error!=error) ui_toast(ui,wd_error(s->error),true);
     if (s && s->asset.id!=previous && s->asset.id && !wd_find_item(ui,s->asset.id))
@@ -133,6 +142,7 @@ static void received(Library *ui,Task *job)
     if (job->type==JOB_STATUS) ui->status_pending=false;
     if (job->type==JOB_COMMAND && job->command.op==WD_PREFS && ui->writing_prefs) ui->writing_prefs--;
     if (job->type>=JOB_LIST_OPEN) ui_lists_received(ui,job);
+    else if (job->type>=JOB_PROFILES) ui_layouts_received(ui,job);
     else if (job->type==JOB_THUMB) {
         for (size_t i=0;i<WD_LEN(ui->cache);i++) {
             Poster *p=&ui->cache[i];
@@ -208,6 +218,7 @@ static int hit(Library *ui,int x,int y)
 
 static void scroll(Library *ui,int amount)
 {
+    if (ui->layouts) return;
     int *value=ui->settings ? &ui->settings_scroll : ui->playlists ? &ui->list_scroll : &ui->scroll;
     int limit=ui->settings ? ui->settings_max : ui->playlists ? ui->list_max : ui->maximum;
     *value+=amount;
@@ -328,7 +339,7 @@ static bool paint(Library *ui,HDC dc,RECT rect)
 static void capture(Library *ui)
 {
     ui->capture_ready=false;
-    if (!ui->ready || !capture_path || ui->list_busy) return;
+    if (!ui->ready || !capture_path || ui->list_busy || ui->layout_busy) return;
     HDC dc=CreateCompatibleDC(nullptr);
     WdImage image={.w=capture_width,.h=capture_height};
     BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=image.w,
@@ -373,13 +384,14 @@ void ui_key(Library *ui,WPARAM key)
     bool shift=GetKeyState(VK_SHIFT)<0;
     if (key==VK_TAB) { tab(ui,shift); return; }
     if (ctrl && key=='F') {
-        ui->playlists=ui->settings=ui->details=false;
+        ui->layouts=ui->playlists=ui->settings=ui->details=false;
         ui->focus=UI_SEARCH;
         ui_redraw(ui);
         UpdateWindow(ui->window);
         ui_activate(ui,UI_SEARCH);
         return;
     }
+    if (ctrl && key=='M') { ui_activate(ui,UI_LAYOUTS); return; }
     if (ctrl && key=='L') { ui_activate(ui,UI_PLAYLISTS); return; }
     if (ctrl && key=='O') { ui_activate(ui,UI_ADD); return; }
     if (ctrl && key=='P') { ui_activate(ui,UI_PAUSE); return; }
@@ -388,7 +400,7 @@ void ui_key(Library *ui,WPARAM key)
     if (key==VK_F1) { ui_activate(ui,UI_INFO); return; }
     if (key==VK_ESCAPE) {
         if (ui->toast[0]) ui->toast[0]=0;
-        else if (ui->settings || ui->details || ui->playlists) ui->playlists=ui->settings=ui->details=false;
+        else if (ui->layouts || ui->settings || ui->details || ui->playlists) ui->layouts=ui->playlists=ui->settings=ui->details=false;
         else if (ui->query[0]) SetWindowTextW(ui->edit,L"");
         else if (GetFocus()!=ui->edit) PostMessageW(ui->window,WM_CLOSE,0,0);
         SetFocus(ui->window);
@@ -411,6 +423,12 @@ void ui_key(Library *ui,WPARAM key)
     }
     if ((key==VK_RETURN || key==VK_SPACE) && ui->focus>0 && ui->focus<UI_TILE) {
         ui_activate(ui,ui->focus);
+        return;
+    }
+    if (ui->layouts) {
+        if (key>='1' && key<'1'+(WPARAM)ui->status.count) ui_activate(ui,UI_LAYOUT_NUM+(int)key-'1');
+        else if (ctrl && key=='S') ui_activate(ui,UI_LAYOUT_SAVE);
+        else if (key==VK_RETURN) ui_activate(ui,UI_LAYOUT_APPLY);
         return;
     }
     if (ui->playlists) {
@@ -761,6 +779,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
         capture_path=args[2];
         if (GetFileAttributesW(capture_path)!=INVALID_FILE_ATTRIBUTES) return 4;
         ui->settings=argc>=4 && !wcscmp(args[3],L"settings");
+        ui->layouts=argc>=4 && !wcscmp(args[3],L"layouts");
         ui->playlists=argc>=4 && !wcscmp(args[3],L"playlists");
         if (argc>=6) {
             capture_width=_wtoi(args[4]);
@@ -787,6 +806,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
     wd_batch_free(ui->batch);
     wd_worker_stop(&ui->worker);
     clear_posters(ui);
+    wd_profiles_free(&ui->profiles);
+    wd_lists_free(&ui->sources);
     wd_lists_free(&ui->lists);
     wd_catalog_free(&ui->library);
     free(ui->visible);

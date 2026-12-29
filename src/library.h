@@ -17,12 +17,16 @@ enum {
     UI_PLAYLISTS=350, UI_LIST_CHOOSE, UI_LIST_NEW, UI_LIST_RENAME, UI_LIST_DELETE, UI_LIST_PLAY,
     UI_LIST_STOP, UI_LIST_PREV, UI_LIST_ADD, UI_LIST_EDIT, UI_LIST_REMOVE, UI_LIST_UP, UI_LIST_DOWN,
     UI_LIST_FROM_FILE, UI_LIST_IMPORT, UI_LIST_EXPORT, UI_LIST_MODE=370, UI_STEP=400, UI_STEP_END=UI_STEP+WD_STEPS,
+    UI_LAYOUTS=920, UI_LAYOUT_ALL, UI_LAYOUT_SOURCE, UI_LAYOUT_APPLY, UI_LAYOUT_SAVE,
+    UI_PROFILE_PICK, UI_PROFILE_APPLY, UI_PROFILE_DELETE, UI_LAYOUT_CHOOSE, UI_LAYOUT_MODE=940,
+    UI_LAYOUT_MONITOR=950, UI_LAYOUT_NUM=960, UI_LAYOUT_END=970,
     UI_TILE=1000, UI_STAR=2000000
 };
 
 enum { UI_CACHE=48, UI_ACTIONS=256, UI_TOAST=1, UI_IMPORT_TIMER=2, UI_FOCUS=3, UI_NUMBERS=4 };
 typedef enum { JOB_STATUS, JOB_COMMAND, JOB_CATALOG, JOB_THUMB, JOB_MISSING,
-               JOB_FAVORITE, JOB_DELETE, JOB_LIST_OPEN, JOB_LIST_SAVE, JOB_LIST_DELETE,
+               JOB_FAVORITE, JOB_DELETE, JOB_PROFILES, JOB_PROFILE_SAVE, JOB_PROFILE_DELETE,
+               JOB_LIST_OPEN, JOB_LIST_SAVE, JOB_LIST_DELETE,
                JOB_LIST_IMPORT, JOB_LIST_EXPORT } JobType;
 
 typedef struct Task {
@@ -31,6 +35,8 @@ typedef struct Task {
     WdCommand command;
     WdStatus status;
     WdCatalog catalog;
+    WdProfiles profiles;
+    WCHAR name[WD_SET_NAME];
     WdLists lists;
     WdPlaylist *list;
     WCHAR *plan_file;
@@ -81,6 +87,13 @@ typedef struct {
     WdCanvas *draw;
     WdStatus status;
     WdCatalog library;
+    WdProfiles profiles;
+    WdLists sources;
+    int64_t profile, layout_list;
+    WdAssignment layout_preview;
+    unsigned layout_mask;
+    WdLayout layout_mode;
+    bool layouts, layout_busy, layout_current;
     WdLists lists;
     WdPlaylist list;
     int64_t add_media;
@@ -147,6 +160,15 @@ void ui_menu(Library *ui,int id);
 void ui_set_volume(Library *ui,int volume);
 void ui_command(Library *ui,WdOperation op);
 void ui_key(Library *ui,WPARAM key);
+bool ui_pick_layout_file(Library *ui,WdAssignment *asset);
+bool ui_ask_name(Library *ui,const WCHAR *title,WCHAR *name);
+void ui_layouts_load(Library *ui);
+void ui_layouts_reset(Library *ui);
+void ui_layouts_received(Library *ui,Task *job);
+void ui_layouts_action(Library *ui,int id);
+const WdProfile *ui_profile(const Library *ui);
+const WCHAR *ui_layout_name(WdLayout mode);
+WdCommand ui_layout_choice(Library *ui);
 void ui_lists_load(Library *ui,int64_t id);
 void ui_lists_received(Library *ui,Task *job);
 void ui_lists_action(Library *ui,int id);

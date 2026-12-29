@@ -36,6 +36,7 @@ typedef struct {
     WdStep step;
     int64_t choices[257];
     WCHAR name[WD_SET_NAME];
+    const WCHAR *caption;
 } Editor;
 
 static void place(HWND dialog,Library *ui)
@@ -50,6 +51,7 @@ static INT_PTR CALLBACK name_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         e=(Editor *)lp;
         SetWindowLongPtrW(w,DWLP_USER,lp);
         place(w,e->ui);
+        if (e->caption) SetWindowTextW(w,e->caption);
         SendDlgItemMessageW(w,101,EM_SETLIMITTEXT,WD_SET_NAME-1,0);
         SetDlgItemTextW(w,101,e->name);
         return TRUE;
@@ -65,6 +67,14 @@ static INT_PTR CALLBACK name_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         return TRUE;
     }
     return FALSE;
+}
+
+bool ui_ask_name(Library *ui,const WCHAR *title,WCHAR *name)
+{
+    Editor e={.ui=ui,.caption=title};
+    wd_copy(e.name,WD_LEN(e.name),name);
+    if (DialogBoxParamW(nullptr,MAKEINTRESOURCEW(240),ui->window,name_proc,(LPARAM)&e)!=IDOK) return false;
+    return wd_copy(name,WD_SET_NAME,e.name);
 }
 
 static void transfer(Library *ui,bool importing)
@@ -144,6 +154,11 @@ static bool load_step(HWND w,Editor *e)
     if (n<0 || n>=(LRESULT)WD_LEN(e->choices)) return false;
     WdItem *v=wd_find_item(e->ui,e->choices[n]);
     if (!v || v->missing) return false;
+    if (e->caption) {
+        e->step.asset=v->id;
+        e->step.fit=(WdFit)SendDlgItemMessageW(w,103,CB_GETCURSEL,0,0);
+        return (unsigned)e->step.fit<WD_FIT_COUNT;
+    }
     BOOL ok=FALSE;
     UINT seconds=GetDlgItemInt(w,104,&ok,FALSE);
     WCHAR at[8];
@@ -189,6 +204,14 @@ static INT_PTR CALLBACK step_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         return TRUE;
     }
     return FALSE;
+}
+
+bool ui_pick_layout_file(Library *ui,WdAssignment *asset)
+{
+    Editor e={.ui=ui,.caption=L"Обои для экранов",.step={.asset=asset->id,.fit=asset->fit}};
+    if (DialogBoxParamW(nullptr,MAKEINTRESOURCEW(242),ui->window,step_proc,(LPARAM)&e)!=IDOK) return false;
+    *asset=(WdAssignment){e.step.asset,e.step.fit,ui->matte};
+    return true;
 }
 
 static int choose_list(Library *ui)
@@ -266,7 +289,7 @@ void ui_lists_received(Library *ui,Task *job)
 void ui_lists_action(Library *ui,int id)
 {
     if (id==UI_PLAYLISTS || id==UI_LIST_FROM_FILE) {
-        ui->settings=ui->details=false;
+        ui->layouts=ui->settings=ui->details=false;
         ui->playlists=true;
         ui->focus=0;
         ui->add_media=id==UI_LIST_FROM_FILE ? ui->selected : 0;

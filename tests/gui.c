@@ -73,6 +73,27 @@ static bool status(WdStatus *s,int id,int fps,int mode)
     return false;
 }
 
+static bool layout(WdStatus *s,int64_t file,WdLayout mode,unsigned mask)
+{
+    uint64_t deadline=GetTickCount64()+7000;
+    do {
+        if (SUCCEEDED(wd_call((WdCommand){},s)) && !s->switching && s->count==3) {
+            WdScreen *a=&s->screen[0];
+            bool ok=true;
+            for (int i=0;i<3;i++) if (mask&(1u<<i)) {
+                WdScreen *b=&s->screen[i];
+                if (b->asset.id!=file || b->layout!=mode || b->members!=mask || !b->pid ||
+                    b->pid!=a->pid || b->pending || b->error!=S_OK) ok=false;
+            }
+            if (ok) return true;
+        }
+        Sleep(15);
+    } while (GetTickCount64()<deadline);
+    fprintf(stderr,"Layout %u group %u switching %u error %08lx\n",s->screen[0].layout,
+            s->screen[0].members,s->switching,(DWORD)s->screen[0].error);
+    return false;
+}
+
 static double cpu(HANDLE p)
 {
     FILETIME a,b,user,kernel;
@@ -97,6 +118,7 @@ int wmain(void)
     swprintf(name,WD_LEN(name),L"gui-%lu-%llu",GetCurrentProcessId(),GetTickCount64());
     CHECK(wd_join(dir,WD_PATH,dir,name) && CreateDirectoryW(dir,nullptr));
     CHECK(SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",dir));
+    CHECK(SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_OUTPUTS",L"3"));
     CHECK(SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_UI",L"1"));
     CHECK(FAILED(wd_call((WdCommand){},nullptr)));
     db=wd_store_open();
@@ -166,6 +188,19 @@ int wmain(void)
     CHECK(invoke(L"Пауза") && status(&snapshot,1,30,WD_PAUSE));
     CHECK(invoke(L"Продолжить") && status(&snapshot,1,30,WD_AUTO));
     CHECK(invoke(L"Снять обои с экрана") && status(&snapshot,0,30,WD_AUTO));
+    CHECK(invoke(L"Экраны") && invoke(L"Экран 3, выбран") && wait_button(L"Экран 3, не выбран"));
+    CHECK(invoke(L"Панорама") && invoke(L"Применить") && layout(&snapshot,1,WD_SPAN,3));
+    CHECK(!snapshot.screen[2].asset.id && trigger(L"Сохранить текущую"));
+    HWND save=modal(L"Сохранить раскладку");
+    CHECK(save && SendMessageW(GetDlgItem(save,101),WM_SETTEXT,0,(LPARAM)L"Вечер дома"));
+    CHECK(PostMessageW(save,WM_COMMAND,IDOK,0) && wait_button(L"Вечер дома"));
+    CHECK(invoke(L"Выбрать все") && invoke(L"Дублировать") && invoke(L"Применить") &&
+          layout(&snapshot,1,WD_DUPLICATE,7));
+    CHECK(invoke(L"Восстановить") && layout(&snapshot,1,WD_SPAN,3) && !snapshot.screen[2].asset.id);
+    CHECK(invoke(L"Раздельно") && invoke(L"Применить") && layout(&snapshot,1,WD_SINGLE,1));
+    CHECK(snapshot.screen[1].pid && snapshot.screen[1].pid!=snapshot.screen[0].pid);
+    CHECK(invoke(L"Библиотека") && invoke(L"Снять обои с экрана") && status(&snapshot,0,30,WD_AUTO));
+    CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_CLEAR,.index=1},nullptr)));
     CHECK(invoke(L"Плейлисты") && trigger(L"Создать плейлист"));
     HWND dialog=modal(L"Плейлист");
     CHECK(dialog && SendMessageW(GetDlgItem(dialog,101),WM_SETTEXT,0,(LPARAM)L"Тихая бухта"));
@@ -190,7 +225,11 @@ int wmain(void)
         CHECK(SUCCEEDED(wd_call((WdCommand){},&snapshot)));
     }
     CHECK(!snapshot.screen[0].playlist && snapshot.screen[0].asset.id==1);
-    CHECK(invoke(L"Библиотека") && invoke(L"Снять обои с экрана") && status(&snapshot,0,30,WD_AUTO));
+    CHECK(invoke(L"Экраны") && wait_button(L"Тихая бухта"));
+    CHECK(invoke(L"Применить") && layout(&snapshot,1,WD_SPAN,7) && snapshot.screen[1].playlist==saved.info.id);
+    CHECK(invoke(L"Библиотека") && wait_button(L"Применить к группе"));
+    CHECK(invoke(L"Снять обои с группы") && status(&snapshot,0,30,WD_AUTO));
+    CHECK(!snapshot.screen[1].asset.id && !snapshot.screen[2].asset.id);
     Sleep(200);
     double start_cpu=cpu(ui);
     Sleep(800);

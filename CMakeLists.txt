@@ -234,7 +234,7 @@ target_link_libraries(wdctl PRIVATE wd_ipc wd_child wd_store wd_gpu)
 add_library(wd_draw STATIC src/draw.c)
 target_link_libraries(wd_draw PUBLIC wd_image d2d1 dwrite)
 
-add_library(wd_library STATIC src/library_worker.c src/library_view.c src/library_actions.c src/library_lists.c)
+add_library(wd_library STATIC src/library_worker.c src/library_view.c src/library_actions.c src/library_lists.c src/library_layouts.c)
 target_link_libraries(wd_library PUBLIC wd_draw wd_child wd_ipc wd_store shlwapi comctl32 comdlg32)
 foreach(program WallpaperDesk DeskVideo DeskPhoto wdctl)
     target_sources(${program} PRIVATE res/app.rc)

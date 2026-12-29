@@ -14,6 +14,7 @@ void wd_dispose(Task *t)
     wd_image_free(&t->image);
     wd_catalog_free(&t->catalog);
     wd_lists_free(&t->lists);
+    wd_profiles_free(&t->profiles);
     free(t->list);
     free(t->plan_file);
     free(t);
@@ -37,6 +38,31 @@ bool wd_submit(Worker *w,Task *job)
     LeaveCriticalSection(&w->lock);
     SetEvent(w->event);
     return true;
+}
+
+static HRESULT layouts(WdStore *db,Task *job)
+{
+    HRESULT hr=S_OK;
+    if (job->type==JOB_PROFILE_SAVE) {
+        WdStatus state={};
+        hr=wd_call((WdCommand){},&state);
+        if (FAILED(hr)) return hr;
+        if (state.switching || state.temporary) return WD_E_BUSY;
+        for (int i=0;i<state.count;i++) if (state.screen[i].pending) return WD_E_BUSY;
+        WdOutput outputs[WD_MAX_OUTPUTS]={};
+        int count=wd_outputs(outputs);
+        if (count>WD_MAX_OUTPUTS) count=WD_MAX_OUTPUTS;
+        if (count!=state.count || job->command.topology!=state.topology) return WD_E_DISPLAY;
+        hr=wd_profile_save(db,job->name,outputs,count,&job->id);
+    } else if (job->type==JOB_PROFILE_DELETE) hr=wd_profile_delete(db,job->id);
+    if (SUCCEEDED(hr)) hr=wd_profiles(db,&job->profiles);
+    if (SUCCEEDED(hr)) hr=wd_lists(db,&job->lists);
+    if (SUCCEEDED(hr) && job->command.asset.id) {
+        job->list=calloc(1,sizeof(*job->list));
+        if (!job->list) return E_OUTOFMEMORY;
+        if (FAILED(wd_list_load(db,job->command.asset.id,job->list))) job->list->info.id=0;
+    }
+    return hr;
 }
 
 static Task *pop(Worker *w)
@@ -125,6 +151,7 @@ static DWORD WINAPI worker_thread(void *data)
             job->result=wd_call(job->command,&job->status);
         } else if (!db) job->result=WD_E_STORE;
         else if (job->type>=JOB_LIST_OPEN) job->result=edit_list(db,job,w->cancel);
+        else if (job->type>=JOB_PROFILES) job->result=layouts(db,job);
         else if (job->type==JOB_CATALOG) {
             job->result=wd_store_catalog(db,&job->catalog);
         } else if (job->type==JOB_MISSING) {
