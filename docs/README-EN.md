@@ -1,5 +1,6 @@
 <p align="center">
   <img src="../res/logo-header.svg" alt="WallpaperDesk" width="1000"><br><br>
+  <a href="#platforms">Platforms</a> •
   <a href="#getting-started">Getting started</a> •
   <a href="#features">Features</a> •
   <a href="#playlists">Playlists</a> •
@@ -10,20 +11,47 @@
   <a href="../README.md" lang="ru">Русский</a> | <b>English</b>
 </p>
 
-**WallpaperDesk** displays local photos and looping videos on the Windows desktop. Choose a different wallpaper for each monitor. When an application covers one screen, video on that screen pauses while the other screens keep playing.
+**WallpaperDesk** plays local photos and videos. Set a duration or a time of day for each step, choose how it fits on screen and adjust the sound. Copy a playlist and its media files between devices.
 
 <p align="center">
-  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.2.0/WallpaperDesk-0.2.0-windows-x64.msi"><b>Download for Windows x64 · 0.2.0</b></a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.2.0/WallpaperDesk-0.2.0-windows-x64.zip">ZIP</a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.2.0/SHA256SUMS.txt">SHA-256</a>
+  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-windows-x64.msi"><b>Download for Windows x64 · 0.3.0</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-windows-x64.zip">ZIP</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/SHA256SUMS.txt">SHA-256</a>
   &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases">All releases</a><br>
-  Windows x86 &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.2.0/WallpaperDesk-0.2.0-windows-x86.msi">MSI</a> · <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.2.0/WallpaperDesk-0.2.0-windows-x86.zip">ZIP</a>
-  &nbsp; | &nbsp; Windows ARM64 &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.2.0/WallpaperDesk-0.2.0-windows-arm64.msi">MSI</a> · <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.2.0/WallpaperDesk-0.2.0-windows-arm64.zip">ZIP</a>
+  Windows x86 &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-windows-x86.msi">MSI</a> · <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-windows-x86.zip">ZIP</a>
+  &nbsp; | &nbsp; Windows ARM64 &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-windows-arm64.msi">MSI</a> · <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-windows-arm64.zip">ZIP</a><br>
+  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-linux-x64.deb">Linux x64</a> · <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-android.apk">Android</a> · <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-macos-universal.zip">macOS</a> · <a href="#platforms"><b>All platforms</b></a>
 </p>
 
 <p align="center"><img src="../res/windows-home.png" alt="The WallpaperDesk library showing six wallpapers and a video preview" width="900"></p>
 
+## Platforms
+
+| System | Download | Getting started |
+| --- | --- | --- |
+| [Windows](15-windows-builds.md) | [x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-windows-x64.msi) · [x86](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-windows-x86.msi) · [ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-windows-arm64.msi) | Install the MSI or extract the ZIP and open `WallpaperDesk.exe`. The x64 and x86 builds were tested on Windows 11 x64 |
+| [Linux](17-unix.md) | [DEB x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-linux-x64.deb) · [DEB ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-linux-arm64.deb) · [glibc](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-linux-x64.tar.gz) · [musl](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-linux-x64-musl.tar.gz) | Run `wallpaperdesk --gui`. Video works with X11 or Wayland with wlr-layer-shell. GNOME and Plasma have dedicated photo modes |
+| [Android and Android TV](18-android.md) | [APK](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-android.apk) | Add media and select a live wallpaper in the system picker. Use full-screen playback on TV. Test signature, verified in an emulator |
+| [macOS 11+](19-macos.md) | [Intel and Apple Silicon](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-macos-universal.zip) | Experimental `WallpaperDesk.app` with an ad hoc signature and no notarization. Testing on a Mac is still pending |
+| [iOS and iPadOS 16+](20-ios.md) | [Xcode project](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-ios-source.zip) | Build and sign in Xcode. Play a list inside the app, save a frame and select it manually in Wallpaper settings |
+| [BSD](17-unix.md#freebsd) | [FreeBSD](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-freebsd-x64.tar.gz) · [NetBSD](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-netbsd-x64.tar.gz) · [OpenBSD](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-openbsd-x64.tar.gz) · [DragonFly](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-dragonfly-x64.tar.gz) | Extract and run `./wallpaperdesk --help`. Commands and playlist checks ran on x64. Graphics require the libraries for your desktop |
+| [ChromeOS](21-web.md) | [Extension](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-chromeos.zip) | Choose a photo or a video frame as a static wallpaper. The system API was tested with a mock |
+| [Other systems with a browser](21-web.md) | [Offline player](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-web.zip) | Extract the ZIP and open `WallpaperDesk.html`. Playlists run locally in a window or full screen, without a server |
+
+[All packages and architectures](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.3.0) · [Six samples and two playlists](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.3.0/WallpaperDesk-0.3.0-examples.zip) · [Test coverage and limitations](22-release.md)
+
+<details>
+<summary>Preview the Linux, Android and browser interfaces</summary>
+
+<p align="center"><b>Linux · GTK</b><br><br><img src="../res/linux-playlists.png" alt="GTK playlist editor on Linux" width="900"></p>
+<p align="center"><b>Android</b><br><br><img src="../res/android-playlists.png" alt="Playlist controls on an Android tablet" width="900"></p>
+<p align="center"><b>Browser</b><br><br><img src="../res/web-playlists.png" alt="A playlist in the offline player" width="900"></p>
+
+</details>
+
 ## Features
+
+The following guide covers Windows. See [Platforms](#platforms) for instructions for other systems.
 
 | Feature | Behavior |
 | --- | --- |
@@ -55,6 +83,8 @@ Open **Плейлисты** with `Ctrl+L`, create a playlist and use **Доба�
 <p align="center"><img src="../res/windows-playlists.png" alt="A five-step local-time schedule with photo and video previews" width="900"></p>
 
 See the [playlist guide](13-playlists.md) for a sample schedule and commands.
+
+Import and export [`.wdlist`](16-wdlist.md) files from the playlist editor. Try [Tour.wdlist](../examples/Tour.wdlist) for a change roughly every ten seconds or [Day.wdlist](../examples/Day.wdlist) for a local-time schedule. Keep the six media files with the playlist.
 
 ## Settings
 
@@ -119,7 +149,7 @@ Run `.\wdctl.exe help` for the full command list. Use `WallpaperDesk.exe --tray`
 
 See the [LLVM-MinGW guide](15-windows-builds.md) to build x86, x64 and ARM64 packages in PowerShell 7.
 
-For a local **C23** build, use GCC 15 or newer with C23 support, MinGW-w64, CMake, Ninja and SQLite. Run the following in **MSYS2 MINGW64** at the repository root.
+For a local build of the **C23** Windows application, use GCC 15 or newer with C23 support, MinGW-w64, CMake, Ninja and SQLite. Run the following in **MSYS2 MINGW64** at the repository root.
 
 ```bash
 pacman -S --needed mingw-w64-x86_64-{gcc,cmake,ninja,sqlite3}
