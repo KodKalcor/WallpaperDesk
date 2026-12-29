@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="262" viewBox="0 0 1000 262">
+  <title>WallpaperDesk</title>
+  <defs>
+    <linearGradient id="background" x2="1" y2="0.34">
+      <stop stop-color="#e4f2ff"/><stop offset=".52" stop-color="#f6faff"/><stop offset="1" stop-color="#e9f1ff"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" x2="0.88" y1="0" y2="1">
+      <stop stop-color="#4CD9FE"/><stop offset="1" stop-color="#3462F4"/>
+    </linearGradient>
+    <linearGradient id="peak" x2="0.24" y2="1">
+      <stop stop-color="#F6FFFF"/><stop offset="1" stop-color="#97EBFF"/>
+    </linearGradient>
+    <linearGradient id="lake" x1="0.8" x2="0.2" y1="0" y2="1">
+      <stop stop-color="#2B76FA"/><stop offset="1" stop-color="#1837C1"/>
+    </linearGradient>
+    <linearGradient id="mount" x2="0" y2="1">
+      <stop stop-color="#357afa" stop-opacity=".14"/><stop offset="1" stop-color="#689cff" stop-opacity=".01"/>
+    </linearGradient>
+    <clipPath id="frame"><rect x="3" y="5" width="58" height="54" rx="14"/></clipPath>
+    <clipPath id="page"><rect width="1000" height="262" rx="24"/></clipPath>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="6" cy="6" r="1.25" fill="#6996dc" opacity=".24"/>
+    </pattern>
+    <linearGradient id="sides">
+      <stop stop-color="white"/><stop offset=".32"/><stop offset=".68"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <mask id="fade"><rect width="1000" height="262" fill="url(#sides)"/></mask>
+  </defs>
+  <g clip-path="url(#page)">
+    <rect width="1000" height="262" fill="url(#background)"/>
+    <rect width="1000" height="262" fill="url(#grid)" mask="url(#fade)"/>
+    <circle cx="839" cy="83" r="25" fill="#fff" opacity=".86"/>
+    <path d="M0 102 37 78 90 138 139 96 186 155 223 142 349 261H0ZM1000 84 931 150 906 137 834 210 771 165 680 262H1000Z" fill="url(#mount)"/>
+    <path d="M0 122 42 150 96 140 175 194 208 183 277 232 353 262H0ZM1000 170 954 190 882 126 795 208 757 200 680 264H1000Z" fill="#417cf0" opacity=".08"/>
+    <path d="M0 170C108 167 152 240 370 262H0ZM1000 170C835 198 855 257 580 266H1000Z" fill="#387fee" opacity=".11"/>
+    <path d="M0 217Q125 183 329 266H0ZM1000 211Q866 209 747 268H1000Z" fill="#1d60d7" opacity=".09"/>
+    <g transform="translate(458.4 24) scale(1.3)" clip-path="url(#frame)">
+      <path d="M1 4h62v56H1z" fill="url(#sky)"/>
+      <circle cx="44.7" cy="19.7" r="6.4" fill="white"/>
+      <path d="M1 46 21 21q3-4 6 0l14 17 20-6v26H1Z" fill="url(#peak)"/>
+      <path d="M1 50 19 37c5-4 10-4 15-1l6 4 22-10v33H0Z" fill="#469BFF"/>
+      <path d="M0 49c14-7 24 3 39-9L62 24v39H0Z" fill="url(#lake)"/>
+      <path d="M3 47c21-6 28 8 58-9v24H3Z" fill="#142F91" opacity=".28"/>
+    </g>
+    <text x="500" y="164" fill="#102950" text-anchor="middle" font-family="Segoe UI,Inter,Arial,sans-serif" font-size="48" font-weight="700" letter-spacing="-1.5">WallpaperDesk</text>
+    <text x="500" y="207" fill="#2664c4" text-anchor="middle" font-family="Cascadia Mono,Consolas,monospace" font-size="17" font-weight="500" letter-spacing=".9">Windows x64 &#183; C23 &#183; Direct3D 11</text>
+  </g>
+</svg>
