@@ -1,4 +1,5 @@
 #include "core.h"
+#include <limits.h>
 
 static int ratio(int a, int b, int c)
 {
@@ -38,6 +39,57 @@ WdBlit wd_fit(int w, int h, int W, int H, WdFit fit)
     default: break;
     }
     return out;
+}
+
+// Desktop coordinates can be negative. A canvas is only a coordinate space,
+// never a request to allocate a bitmap the size of the whole virtual desktop.
+WdRect wd_canvas(const WdRect *panels,unsigned count)
+{
+    if (!panels || !count || count>WD_MAX_OUTPUTS) return (WdRect){};
+    int x=panels[0].x,y=panels[0].y;
+    int64_t right=x,bottom=y;
+    for (unsigned i=0;i<count;i++) {
+        WdRect p=panels[i];
+        if (!wd_valid_bitmap((unsigned)p.w,(unsigned)p.h)) return (WdRect){};
+        if (p.x<x) x=p.x;
+        if (p.y<y) y=p.y;
+        if ((int64_t)p.x+p.w>right) right=(int64_t)p.x+p.w;
+        if ((int64_t)p.y+p.h>bottom) bottom=(int64_t)p.y+p.h;
+    }
+    if (right>INT_MAX || bottom>INT_MAX || right-x>INT_MAX || bottom-y>INT_MAX)
+        return (WdRect){};
+    return (WdRect){x,y,(int)(right-x),(int)(bottom-y)};
+}
+
+// Project both edges, including any shared edge, with the same rounding rule.
+// At extreme magnification a complete panel can fall inside one source pixel.
+static bool section(int pos,int size,int *src,int *length,int *dst,int *span)
+{
+    int left=pos>*dst ? pos : *dst, right=pos+size;
+    if (right>*dst+*span) right=*dst+*span;
+    if (left>=right) return false;
+    int from=*length,to=*span;
+    int a=(int)(((int64_t)(left-*dst)*from+to/2)/to);
+    int b=(int)(((int64_t)(right-*dst)*from+to/2)/to);
+    if (a==*length) a--;
+    *src+=a;
+    *length=b>a ? b-a : 1;
+    *dst=left-pos;
+    *span=right-left;
+    return true;
+}
+
+WdBlit wd_viewport(int w,int h,WdFit fit,WdRect canvas,WdRect panel)
+{
+    int64_t x=(int64_t)panel.x-canvas.x,y=(int64_t)panel.y-canvas.y;
+    if (w<=0 || h<=0 || (unsigned)fit>=WD_FIT_COUNT ||
+        panel.w<=0 || panel.h<=0 || x<0 || y<0 ||
+        x+panel.w>canvas.w || y+panel.h>canvas.h) return (WdBlit){};
+    WdBlit b=wd_fit(w,h,canvas.w,canvas.h,fit);
+    WdRect *s=&b.source,*t=&b.target;
+    if (!section((int)x,panel.w,&s->x,&s->w,&t->x,&t->w) ||
+        !section((int)y,panel.h,&s->y,&s->h,&t->y,&t->h)) return (WdBlit){};
+    return b;
 }
 
 bool wd_covers(WdRect w, WdRect a)

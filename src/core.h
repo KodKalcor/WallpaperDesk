@@ -12,6 +12,7 @@ typedef enum { WD_PHOTO, WD_VIDEO } WdKind;
 typedef enum { WD_SOUND_OFF, WD_SOUND_OPENING, WD_SOUND_PLAYING, WD_SOUND_MISSING, WD_SOUND_ERROR } WdSound;
 typedef enum { WD_GPU_DISPLAY, WD_GPU_POWER, WD_GPU_SPEED } WdGpuMode;
 typedef enum { WD_COVER, WD_CONTAIN, WD_STRETCH, WD_CENTER, WD_FIT_COUNT } WdFit;
+typedef enum { WD_SINGLE, WD_DUPLICATE, WD_SPAN } WdLayout;
 typedef enum { WD_AUTO, WD_PAUSE, WD_UNLOAD } WdManual;
 typedef enum { WD_BALANCE, WD_ECO, WD_GAME, WD_CUSTOM } WdPreset;
 typedef enum { WD_RUN, WD_HOLD, WD_RELEASE } WdAction;
@@ -43,6 +44,8 @@ typedef struct {
 } WdDecision;
 
 WdBlit wd_fit(int w, int h, int W, int H, WdFit fit);
+WdRect wd_canvas(const WdRect *panels, unsigned count);
+WdBlit wd_viewport(int w, int h, WdFit fit, WdRect canvas, WdRect panel);
 bool wd_covers(WdRect window, WdRect area);
 WdDecision wd_decide(const WdFacts *f, uint64_t now_ms, uint64_t prior_deadline);
 WdSettings wd_defaults(void);

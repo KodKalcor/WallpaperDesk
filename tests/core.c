@@ -25,6 +25,36 @@ int main(void)
         }
     }
     WdRect left = {-1920,0,1920,1080}, right = {0,0,1920,1080};
+    WdRect panels[]={left,right,{1920,-420,1080,1920}};
+    WdRect canvas=wd_canvas(panels,2);
+    CHECK(canvas.x==-1920 && canvas.y==0 && canvas.w==3840 && canvas.h==1080);
+    WdBlit a1=wd_viewport(4096,2160,WD_COVER,canvas,left);
+    WdBlit b1=wd_viewport(4096,2160,WD_COVER,canvas,right);
+    CHECK(a1.source.w==2048 && a1.source.x==0 && a1.source.y==504);
+    CHECK(b1.source.x==2048 && b1.source.y==504 && b1.source.h==1152);
+    CHECK(a1.target.x==0 && b1.target.x==0 && b1.target.w==1920);
+    WdBlit small=wd_viewport(320,180,WD_CENTER,canvas,right);
+    CHECK(small.source.x==160 && small.source.w==160 && small.target.y==450);
+    WdRect world=wd_canvas(panels,3);
+    CHECK(world.x==-1920 && world.y==-420 && world.w==4920 && world.h==1920);
+    CHECK(!wd_viewport(320,180,WD_CENTER,world,panels[2]).target.w);
+    CHECK(!wd_viewport(320,180,WD_CONTAIN,canvas,panels[2]).target.w);
+    CHECK(!wd_canvas(nullptr,1).w && !wd_canvas(panels,0).w && !wd_canvas(panels,9).w);
+    WdRect overflow[]={{INT_MIN,0,1,1},{0,0,1,1},{INT_MAX,0,1,1}};
+    CHECK(!wd_canvas(overflow,2).w && !wd_canvas(overflow+2,1).w);
+    for (int w=1;w<=8192;w+=11) {
+        WdBlit l=wd_viewport(w,999,WD_STRETCH,canvas,left);
+        WdBlit r1=wd_viewport(w,999,WD_STRETCH,canvas,right);
+        CHECK(l.source.x==0 && r1.source.x+r1.source.w==w);
+        CHECK(l.source.w>0 && r1.source.w>0 && (w==1 || l.source.w==r1.source.x));
+        for (int f=0;f<WD_FIT_COUNT;f++) for (int k=0;k<3;k++) {
+            WdBlit part=wd_viewport(w,999,(WdFit)f,world,panels[k]);
+            WdRect s=part.source,t=part.target;
+            CHECK(s.x>=0 && s.y>=0 && s.x+s.w<=w && s.y+s.h<=999);
+            CHECK(t.x>=0 && t.y>=0 && t.x+t.w<=panels[k].w && t.y+t.h<=panels[k].h);
+            CHECK((s.w>0 && s.h>0)==(t.w>0 && t.h>0));
+        }
+    }
     CHECK(wd_covers(left,left) && !wd_covers(right,left));
     CHECK(wd_covers((WdRect){-1919,1,1918,1079},left));
     CHECK(!wd_covers((WdRect){0,0,960,1080},right));

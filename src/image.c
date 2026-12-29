@@ -112,7 +112,7 @@ static void matte(WdImage *image, WdRect target, COLORREF bg)
 }
 
 static HRESULT decode(IWICImagingFactory *f, IWICBitmapDecoder *decoder, WdSource *src,
-                      WdImage *image, int width, int height, WdFit fit, COLORREF bg, bool thumbnail)
+                      WdImage *image, WdRect canvas, WdRect panel, WdFit fit, COLORREF bg, bool thumbnail)
 {
     HRESULT hr;
     IWICBitmapFrameDecode *frame = nullptr;
@@ -145,12 +145,17 @@ static HRESULT decode(IWICImagingFactory *f, IWICBitmapDecoder *decoder, WdSourc
     }
     if (thumbnail) {
         WdRect size = wd_fit((int)w,(int)h,WD_THUMB_W,WD_THUMB_H,WD_CONTAIN).target;
-        width = size.w < (int)w ? size.w : (int)w;
-        height = size.h < (int)h ? size.h : (int)h;
+        panel=canvas=(WdRect){0,0,size.w<(int)w ? size.w : (int)w,size.h<(int)h ? size.h : (int)h};
         fit = WD_STRETCH;
     }
-    WdBlit blit = wd_fit((int)w,(int)h,width,height,fit);
+    int width=panel.w, height=panel.h;
+    WD_REQUIRE(wd_valid_bitmap((unsigned)width,(unsigned)height) && (unsigned)fit<WD_FIT_COUNT,E_INVALIDARG);
+    WdBlit blit=wd_viewport((int)w,(int)h,fit,canvas,panel);
     WdRect s = blit.source, t = blit.target;
+    if (!t.w) {
+        hr=wd_image_new(image,width,height,bg) ? S_OK : E_OUTOFMEMORY;
+        goto cleanup;
+    }
     if (s.w != (int)w || s.h != (int)h) {
         WICRect crop = {s.x,s.y,s.w,s.h};
         WD_TRY(IWICImagingFactory_CreateBitmapClipper(f,&clip));
@@ -166,7 +171,7 @@ static HRESULT decode(IWICImagingFactory *f, IWICBitmapDecoder *decoder, WdSourc
     WD_TRY(IWICFormatConverter_Initialize(convert,pixels,&GUID_WICPixelFormat32bppPBGRA,
                                          WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
     WD_REQUIRE(wd_image_new(image,width,height,bg),E_OUTOFMEMORY);
-    WD_TRY(IWICFormatConverter_CopyPixels(convert,nullptr,width*4,width*4*t.h,
+    WD_TRY(IWICFormatConverter_CopyPixels(convert,nullptr,width*4,4*((t.h-1)*width+t.w),
                                          (BYTE *)(image->pixels+t.y*width+t.x)));
     if (!jpeg) matte(image,t,bg);
 cleanup:
@@ -179,14 +184,15 @@ cleanup:
     return hr;
 }
 
-HRESULT wd_image_read(HANDLE file, WdSource *src, WdImage *image,
-                      int width, int height, WdFit fit, COLORREF bg, bool thumbnail)
+static HRESULT read_image(HANDLE file,WdSource *src,WdImage *image,WdRect canvas,WdRect panel,
+                          WdFit fit,COLORREF bg,bool thumbnail)
 {
     HRESULT hr;
     IWICImagingFactory *f = nullptr;
     IWICBitmapDecoder *decoder = nullptr;
     BYTE header[8];
     DWORD read;
+    WD_REQUIRE(SetFilePointer(file,0,nullptr,FILE_BEGIN) != INVALID_SET_FILE_POINTER,WD_E_FORMAT);
     WD_REQUIRE(ReadFile(file,header,sizeof(header),&read,nullptr) && read==sizeof(header) &&
         ((header[0]==0xff && header[1]==0xd8 && header[2]==0xff) ||
          !memcmp(header,"\211PNG\r\n\032\n",8)),WD_E_FORMAT);
@@ -194,11 +200,24 @@ HRESULT wd_image_read(HANDLE file, WdSource *src, WdImage *image,
     WD_TRY(factory(&f));
     WD_TRY(IWICImagingFactory_CreateDecoderFromFileHandle(f,(ULONG_PTR)file,&GUID_VendorMicrosoft,
                                                          WICDecodeMetadataCacheOnDemand,&decoder));
-    hr = decode(f,decoder,src,image,width,height,fit,bg,thumbnail);
+    hr = decode(f,decoder,src,image,canvas,panel,fit,bg,thumbnail);
 cleanup:
     WD_RELEASE_COM(decoder);
     WD_RELEASE_COM(f);
     return hr;
+}
+
+HRESULT wd_image_read(HANDLE file,WdSource *src,WdImage *image,
+                      int width,int height,WdFit fit,COLORREF bg,bool thumbnail)
+{
+    WdRect area={0,0,width,height};
+    return read_image(file,src,image,area,area,fit,bg,thumbnail);
+}
+
+HRESULT wd_image_panel(HANDLE file,WdSource *src,WdImage *image,
+                       WdRect canvas,WdRect panel,WdFit fit,COLORREF bg)
+{
+    return read_image(file,src,image,canvas,panel,fit,bg,false);
 }
 
 HRESULT wd_poster_read(const void *bytes, UINT size, WdImage *image)
@@ -213,7 +232,7 @@ HRESULT wd_poster_read(const void *bytes, UINT size, WdImage *image)
     WD_TRY(IWICStream_InitializeFromMemory(stream,(BYTE *)bytes,size));
     WD_TRY(IWICImagingFactory_CreateDecoderFromStream(f,(IStream *)stream,&GUID_VendorMicrosoft,
                                                      WICDecodeMetadataCacheOnDemand,&decoder));
-    hr = decode(f,decoder,nullptr,image,0,0,WD_STRETCH,0,true);
+    hr = decode(f,decoder,nullptr,image,(WdRect){},(WdRect){},WD_STRETCH,0,true);
 cleanup:
     WD_RELEASE_COM(decoder);
     WD_RELEASE_COM(stream);

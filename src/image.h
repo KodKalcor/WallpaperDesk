@@ -18,6 +18,8 @@ bool wd_image_new(WdImage *image, int w, int h, COLORREF background);
 void wd_image_paint(HDC dc, const WdImage *image, WdRect dst, WdRect src);
 HRESULT wd_image_read(HANDLE file, WdSource *src, WdImage *image,
                       int width, int height, WdFit fit, COLORREF bg, bool thumbnail);
+HRESULT wd_image_panel(HANDLE file, WdSource *src, WdImage *image,
+                       WdRect canvas, WdRect panel, WdFit fit, COLORREF bg);
 HRESULT wd_poster_read(const void *bytes, UINT size, WdImage *image);
 HRESULT wd_poster_write(const WdImage *image, WdPoster *poster);
 HRESULT wd_image_save(const WdImage *image, const WCHAR *path);
