@@ -392,7 +392,8 @@ HANDLE wd_video_event(WdVideo *v)
 HRESULT wd_video_request(WdVideo *v)
 {
     if (v->pending) return E_UNEXPECTED;
-    WD_RELEASE_COM(v->sample);
+    // The current surface may still be waiting for presentation. Only the
+    // callback owns the next surface until wd_video_take transfers it.
     HRESULT hr=IMFSourceReader_ReadSample(v->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM,
                                          0,nullptr,nullptr,nullptr,nullptr);
     v->pending=SUCCEEDED(hr);
@@ -404,6 +405,7 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
     if (!v->pending) return E_UNEXPECTED;
     v->pending=false;
     Callback *cb=v->callback;
+    WD_RELEASE_COM(v->sample);
     v->sample=cb->sample;
     cb->sample=nullptr;
     if (FAILED(cb->result)) return cb->result;

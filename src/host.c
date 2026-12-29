@@ -223,11 +223,17 @@ static void record_interval(Host *p)
 static HRESULT advance(Host *p)
 {
     HRESULT hr;
-    if (p->reading) {
+    if (!p->armed && p->reading) {
         p->reading=false;
         hr=wd_video_take(p->video,&p->pts);
         if (FAILED(hr)) return hr;
         if (hr==S_FALSE || !wd_frame_due(p->pts,p->fps,&p->deadline)) return read_frame(p);
+        // Decode at most one frame ahead. While the timer is armed, do not
+        // consume the read event or request another sample.
+        if ((p->ch->control&255)==WD_SHOW) {
+            hr=read_frame(p);
+            if (FAILED(hr)) return hr;
+        }
     }
     int64_t now=wd_clock(), wait=p->origin+p->pts-now;
     if (wait>0) {
@@ -245,7 +251,7 @@ static HRESULT advance(Host *p)
     if (p->ch->mode==WD_MODE_TEST) record_interval(p);
     count_frame(p,p->active);
     InterlockedExchange64(&p->ch->last_pts,p->pts);
-    return (p->ch->control&255)==WD_SHOW ? read_frame(p) : S_OK;
+    return S_OK;
 }
 #endif
 
@@ -277,7 +283,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
         HANDLE events[2]={p->control};
         DWORD n=1;
 #ifdef WD_VIDEO_HOST
-        if (current==WD_SHOW) events[n++]=p->reading ? wd_video_event(p->video) : p->timer;
+        if (current==WD_SHOW) events[n++]=p->armed ? p->timer : wd_video_event(p->video);
 #endif
         DWORD result=MsgWaitForMultipleObjectsEx(n,events,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         if (result==WAIT_FAILED) return E_FAIL;
@@ -326,7 +332,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
 #ifdef WD_VIDEO_HOST
         if (command==WD_FREEZE) {
             // A control write can race a completed read between wait and dispatch.
-            if (result==WAIT_OBJECT_0+1 && p->reading) SetEvent(wd_video_event(p->video));
+            if (result==WAIT_OBJECT_0+1 && !p->armed && p->reading) SetEvent(wd_video_event(p->video));
             if (current==WD_SHOW) {
                 p->paused_at=wd_clock();
                 if (p->armed) CancelWaitableTimer(p->timer);
@@ -343,8 +349,10 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
                 p->origin+=wd_clock()-p->paused_at;
                 if (ch->mode==WD_MODE_TEST) ((WdTimings *)(ch+1))->previous=wd_clock();
                 if (p->armed) hr=advance(p);
-                else if (!p->reading) hr=read_frame(p);
             } else if (result==WAIT_OBJECT_0+1) hr=advance(p);
+            // A pause/resume pair can coalesce into one control event.
+            if (SUCCEEDED(hr) && !p->reading && !p->armed && (ch->control&255)==WD_SHOW)
+                hr=read_frame(p);
             if (FAILED(hr)) return hr;
         }
         if ((current!=command || result==WAIT_OBJECT_0 || ch->volume) &&
