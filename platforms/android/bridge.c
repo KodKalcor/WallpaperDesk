@@ -1,0 +1,109 @@
+#include "plan.h"
+#include <jni.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ENTRY(name) Java_io_github_kodkalcor_wallpaperdesk_Native_##name
+#define DECK ((WdDeck *)(intptr_t)handle)
+#define UNUSED (void)env; (void)type
+
+JNIEXPORT jlong JNICALL ENTRY(allocate)(JNIEnv *env,jclass type)
+{
+    UNUSED;
+    WdDeck *deck=calloc(1,sizeof(*deck));
+    if (deck) wd_deck_reset(deck);
+    return (jlong)(intptr_t)deck;
+}
+
+JNIEXPORT void JNICALL ENTRY(dispose)(JNIEnv *env,jclass type,jlong handle)
+{
+    UNUSED;
+    free(DECK);
+}
+
+JNIEXPORT jboolean JNICALL ENTRY(add)(JNIEnv *env,jclass type,jlong handle,jint seconds,jint minute,jint fit)
+{
+    UNUSED;
+    return DECK && wd_deck_add(DECK,(unsigned)seconds,(unsigned)minute,(WdFit)fit);
+}
+
+JNIEXPORT jint JNICALL ENTRY(start)(JNIEnv *env,jclass type,jlong handle,jint mode,
+                                   jint seed,jint index,jint local)
+{
+    UNUSED;
+    return DECK ? wd_deck_start(DECK,(WdOrder)mode,(uint32_t)seed,index,(unsigned)local) : WD_NO_MEDIA;
+}
+
+JNIEXPORT void JNICALL ENTRY(ready)(JNIEnv *env,jclass type,jlong handle,jboolean video,
+                                    jlong duration,jlong now,jint local)
+{
+    UNUSED;
+    if (DECK) wd_deck_ready(DECK,video,duration>0 ? (uint64_t)duration : 0,(uint64_t)now,(unsigned)local);
+}
+
+JNIEXPORT jint JNICALL ENTRY(tick)(JNIEnv *env,jclass type,jlong handle,jlong now,jint local,jboolean active)
+{
+    UNUSED;
+    return DECK ? wd_deck_tick(DECK,(uint64_t)now,(unsigned)local,active) : WD_NO_MEDIA;
+}
+
+JNIEXPORT jint JNICALL ENTRY(delay)(JNIEnv *env,jclass type,jlong handle,jlong now)
+{
+    UNUSED;
+    return DECK ? wd_deck_wait(DECK,(uint64_t)now) : WD_STAY;
+}
+
+JNIEXPORT jint JNICALL ENTRY(move)(JNIEnv *env,jclass type,jlong handle,jint direction)
+{
+    UNUSED;
+    return DECK ? wd_deck_move(DECK,direction) : WD_NO_MEDIA;
+}
+
+JNIEXPORT jint JNICALL ENTRY(skip)(JNIEnv *env,jclass type,jlong handle)
+{
+    UNUSED;
+    return DECK ? wd_deck_skip(DECK) : WD_NO_MEDIA;
+}
+
+static bool line(JNIEnv *env,jobjectArray result,unsigned i,const char *prefix,const char *path)
+{
+    size_t base=strlen(prefix),len=strlen(path);
+    jbyteArray bytes=(*env)->NewByteArray(env,(jsize)(base+len));
+    if (!bytes) return false;
+    (*env)->SetByteArrayRegion(env,bytes,0,(jsize)base,(const jbyte *)prefix);
+    if (len) (*env)->SetByteArrayRegion(env,bytes,(jsize)base,(jsize)len,(const jbyte *)path);
+    (*env)->SetObjectArrayElement(env,result,(jsize)i,bytes);
+    (*env)->DeleteLocalRef(env,bytes);
+    return !(*env)->ExceptionCheck(env);
+}
+
+// Java uses UTF-16. Return validated UTF-8 bytes to preserve supplementary
+// characters in filenames without going through JNI's modified UTF-8.
+JNIEXPORT jobjectArray JNICALL ENTRY(parse)(JNIEnv *env,jclass type,jbyteArray source)
+{
+    (void)type;
+    if (!source) return nullptr;
+    jsize size=(*env)->GetArrayLength(env,source);
+    if (size<=0 || size>WD_PLAN_LIMIT) return nullptr;
+    char *data=malloc((size_t)size+1);
+    if (!data) return nullptr;
+    (*env)->GetByteArrayRegion(env,source,0,size,(jbyte *)data);
+    data[size]=0;
+    WdPlan plan={};
+    bool valid=!(*env)->ExceptionCheck(env) && !memchr(data,0,(size_t)size) && wd_plan_parse(&plan,data);
+    free(data);
+    if (!valid) return nullptr;
+    jclass array=(*env)->FindClass(env,"[B");
+    jobjectArray result=array ? (*env)->NewObjectArray(env,(jsize)plan.deck.count+1,array,nullptr) : nullptr;
+    char prefix[64];
+    snprintf(prefix,sizeof(prefix),"%d",plan.mode);
+    if (result && !line(env,result,0,prefix,"")) result=nullptr;
+    for (unsigned i=0;result && i<plan.deck.count;i++) {
+        const WdStep *step=&plan.deck.steps[i];
+        snprintf(prefix,sizeof(prefix),"%u\t%u\t%d\t",step->seconds,step->minute,step->fit);
+        if (!line(env,result,i+1,prefix,plan.paths[i])) result=nullptr;
+    }
+    wd_plan_release(&plan);
+    return result;
+}
