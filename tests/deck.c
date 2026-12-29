@@ -1,0 +1,50 @@
+#include "deck.h"
+#include <stdio.h>
+
+#define CHECK(test) do { if (!(test)) { fprintf(stderr, "%s:%d %s\n",__FILE__,__LINE__,#test); return 1; } } while (0)
+#ifdef _WIN32
+int wmain(void)
+#else
+int main(void)
+#endif
+{
+    WdDeck d;
+    wd_deck_reset(&d);
+    CHECK(wd_deck_start(&d,WD_LOOP,1,-1,0)==WD_NO_MEDIA);
+    CHECK(!wd_deck_add(&d,86401,0,WD_COVER));
+    CHECK(wd_deck_add(&d,3,420,WD_COVER));
+    CHECK(wd_deck_add(&d,0,900,WD_CONTAIN));
+    CHECK(wd_deck_add(&d,2,1140,WD_CENTER));
+    CHECK(wd_deck_start(&d,WD_ONCE,1,-1,0)==0);
+    CHECK(!wd_deck_add(&d,1,1,WD_COVER));
+    CHECK(wd_deck_wait(&d,100)==WD_STAY);
+    wd_deck_ready(&d,false,0,200,0);
+    CHECK(wd_deck_tick(&d,1700,0,false)==WD_STAY && wd_deck_wait(&d,2000)==WD_STAY);
+    CHECK(wd_deck_tick(&d,4600,0,true)==WD_STAY && wd_deck_wait(&d,4600)==1500);
+    CHECK(wd_deck_tick(&d,6100,0,true)==1 && wd_deck_wait(&d,6200)==WD_STAY);
+    wd_deck_ready(&d,true,2345,6700,0);
+    CHECK(wd_deck_wait(&d,6700)==2345 && wd_deck_tick(&d,9044,0,true)==WD_STAY);
+    CHECK(wd_deck_tick(&d,9045,0,true)==2);
+    wd_deck_ready(&d,false,0,9600,0);
+    CHECK(wd_deck_tick(&d,11600,0,true)==WD_STAY && wd_deck_wait(&d,11600)==WD_STAY);
+    CHECK(wd_deck_move(&d,-1)==1 && wd_deck_skip(&d)==0 && wd_deck_skip(&d)==WD_NO_MEDIA);
+    CHECK(wd_deck_start(&d,WD_DAILY,0,-1,0)==2);
+    wd_deck_ready(&d,false,0,0,0);
+    CHECK(wd_deck_wait(&d,0)==420*60000);
+    CHECK(wd_deck_tick(&d,1000,1000,false)==WD_STAY);
+    CHECK(wd_deck_tick(&d,2000,940*60000,true)==1);
+    wd_deck_ready(&d,true,1000,2001,940*60000);
+    CHECK(wd_deck_wait(&d,2001)==200*60000);
+    CHECK(wd_deck_move(&d,1)==2);
+    wd_deck_ready(&d,false,0,2020,940*60000);
+    CHECK(wd_deck_tick(&d,2021,941*60000,true)==WD_STAY);
+    CHECK(wd_deck_start(&d,WD_SHUFFLE,400,-1,0)>=0);
+    CHECK(wd_deck_skip(&d)>=0 && wd_deck_skip(&d)>=0 && wd_deck_skip(&d)==WD_NO_MEDIA);
+    CHECK(wd_deck_wait(&d,3333)==WD_STAY);
+    wd_deck_reset(&d);
+    CHECK(wd_deck_add(&d,0,0,WD_STRETCH) && wd_deck_start(&d,WD_LOOP,0,-1,0)==0);
+    wd_deck_ready(&d,false,0,0,0);
+    CHECK(wd_deck_wait(&d,0)==WD_STAY);
+    puts("deck OK");
+    return 0;
+}
