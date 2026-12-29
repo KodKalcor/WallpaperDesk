@@ -125,7 +125,7 @@ static HRESULT unpack(const Word *w,WdStatus *s)
     for (int i=0;i<s->count;i++) {
         WdScreen *a=&s->screen[i];
         const Word *r=w+HEADER+i*ROW;
-        if (r[2]>INT_MAX || r[3]>INT_MAX || r[5]>=WD_FIT_COUNT || r[8]>WD_STARTING ||
+        if (r[2]>INT_MAX || r[3]>INT_MAX || r[5]>=WD_FIT_COUNT || r[8]>WD_APPLICATION ||
             r[28]>WD_SPAN || r[29]>=(1u<<WD_MAX_OUTPUTS))
             return WD_E_REJECT;
         *a=(WdScreen){.bounds={(int)r[0],(int)r[1],(int)r[2],(int)r[3]},

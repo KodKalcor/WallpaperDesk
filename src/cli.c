@@ -55,7 +55,7 @@ static const char *policies[]={"display","power","speed"};
 static void status(const WdStatus *s)
 {
     const char *reasons[]={"running","system","offline","session","unloaded","game",
-                           "manual","power","covered","error","starting"};
+                           "manual","power","covered","error","starting","application"};
     const char *layouts[]={"single","duplicate","span"};
     const char *audio[]={"off","opening","playing","no_track","error"};
     const char *modes[]={"auto","pause","unload"};

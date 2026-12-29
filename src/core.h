@@ -18,8 +18,10 @@ typedef enum { WD_BALANCE, WD_ECO, WD_GAME, WD_CUSTOM } WdPreset;
 typedef enum { WD_RUN, WD_HOLD, WD_RELEASE } WdAction;
 typedef enum {
     WD_OK, WD_EMPTY, WD_OFFLINE, WD_SESSION, WD_FORCED, WD_GAME_ACTIVE,
-    WD_MANUAL, WD_POWER, WD_COVERED, WD_FAILURE, WD_STARTING
+    WD_MANUAL, WD_POWER, WD_COVERED, WD_FAILURE, WD_STARTING, WD_APPLICATION
 } WdReason;
+typedef enum { WD_RULE_DEFAULT, WD_RULE_CONTINUE, WD_RULE_PAUSE, WD_RULE_UNLOAD,
+               WD_RULE_MUTE, WD_RULE_COUNT } WdReaction;
 
 typedef struct { int x, y, w, h; } WdRect;
 typedef struct { WdRect source, target; } WdBlit;
@@ -36,6 +38,7 @@ typedef struct {
     WdManual manual;
     bool assigned, online, locked, covered, battery, saver, fullscreen;
     WdSettings prefs;
+    WdReaction rule;
 } WdFacts;
 typedef struct {
     WdAction action;

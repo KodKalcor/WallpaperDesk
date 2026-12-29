@@ -66,6 +66,34 @@ int main(void)
     CHECK(wd_covers(left,left) && !wd_covers(right,left));
     CHECK(wd_covers((WdRect){-1919,1,1918,1079},left));
     CHECK(!wd_covers((WdRect){0,0,960,1080},right));
+    WdFacts rule={.assigned=true,.online=true,.kind=WD_VIDEO,.prefs=wd_defaults(),
+                  .rule=WD_RULE_CONTINUE,.covered=true};
+    CHECK(wd_decide(&rule,99,5).action==WD_RUN && !wd_decide(&rule,99,5).deadline);
+    rule.manual=WD_PAUSE;
+    CHECK(wd_decide(&rule,99,0).reason==WD_MANUAL);
+    rule.locked=true;
+    CHECK(wd_decide(&rule,99,0).reason==WD_SESSION);
+    rule.locked=false;
+    rule.manual=WD_AUTO;
+    rule.battery=true;
+    CHECK(wd_decide(&rule,99,0).reason==WD_POWER);
+    rule.battery=false;
+    rule.prefs.preset=WD_GAME;
+    rule.fullscreen=true;
+    CHECK(wd_decide(&rule,99,0).reason==WD_GAME_ACTIVE);
+    rule.fullscreen=false;
+    rule.rule=WD_RULE_MUTE;
+    CHECK(wd_decide(&rule,99,0).reason==WD_COVERED);
+    rule.covered=false;
+    CHECK(wd_decide(&rule,99,0).action==WD_RUN);
+    rule.rule=WD_RULE_PAUSE;
+    CHECK(wd_decide(&rule,99,0).reason==WD_APPLICATION);
+    CHECK(wd_decide(&rule,99,0).deadline==30099 && wd_decide(&rule,30099,30099).action==WD_RELEASE);
+    rule.kind=WD_PHOTO;
+    CHECK(wd_decide(&rule,30099,30099).action==WD_HOLD && !wd_decide(&rule,30099,30099).deadline);
+    rule.rule=WD_RULE_UNLOAD;
+    CHECK(wd_decide(&rule,100,0).action==WD_RELEASE && wd_decide(&rule,100,0).reason==WD_APPLICATION);
+
     WdFacts f = {.assigned=true,.online=true,.kind=WD_VIDEO,.prefs=wd_defaults()};
     CHECK(wd_decide(&f,0,0).action == WD_RUN);
     f.covered=true;

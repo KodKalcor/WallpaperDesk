@@ -142,16 +142,19 @@ WdDecision wd_decide(const WdFacts *f, uint64_t now, uint64_t deadline)
     if (f->prefs.preset == WD_GAME && f->fullscreen)
         return (WdDecision){WD_RELEASE, WD_GAME_ACTIVE, 0};
     if (eco && f->battery) return (WdDecision){WD_RELEASE, WD_POWER, 0};
+    if (f->rule == WD_RULE_UNLOAD) return (WdDecision){WD_RELEASE, WD_APPLICATION, 0};
     bool power = f->saver || (f->battery && f->prefs.pause_battery);
-    bool hidden = f->covered && f->prefs.pause_covered;
-    if (f->kind == WD_VIDEO && (power || hidden)) {
+    bool hidden = f->covered && f->prefs.pause_covered && f->rule != WD_RULE_CONTINUE;
+    bool paused = f->rule == WD_RULE_PAUSE;
+    if (f->kind == WD_VIDEO && (power || hidden || paused)) {
         if (!deadline) deadline = now + WD_HOLD_MS;
-        WdReason r = power ? WD_POWER : WD_COVERED;
+        WdReason r = power ? WD_POWER : paused ? WD_APPLICATION : WD_COVERED;
         if ((eco && hidden) || now >= deadline)
             return (WdDecision){WD_RELEASE, r, deadline};
         return (WdDecision){WD_HOLD, f->manual == WD_PAUSE ? WD_MANUAL : r, deadline};
     }
     if (f->manual == WD_PAUSE) return (WdDecision){WD_HOLD, WD_MANUAL, 0};
+    if (paused) return (WdDecision){WD_HOLD, WD_APPLICATION, 0};
     return (WdDecision){WD_RUN, WD_OK, 0};
 }
 

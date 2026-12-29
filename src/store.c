@@ -80,6 +80,24 @@ static const char layouts[]=
     "CREATE INDEX profile_playlist ON profile_display(playlist);"
     "PRAGMA user_version=4;";
 
+static const char controls[]=
+    "CREATE TABLE app_rule("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT,rank INTEGER NOT NULL,"
+    "target TEXT NOT NULL CHECK(length(target) BETWEEN 1 AND 32767),"
+    "reaction INTEGER NOT NULL CHECK(reaction BETWEEN 0 AND 4),"
+    "profile INTEGER REFERENCES profile(id) ON DELETE RESTRICT,"
+    "enabled INTEGER NOT NULL CHECK(enabled IN(0,1))) STRICT;"
+    "CREATE INDEX rule_profile ON app_rule(profile);"
+    "CREATE TABLE shortcut("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT,mods INTEGER NOT NULL CHECK(mods BETWEEN 1 AND 7),"
+    "keycode INTEGER NOT NULL CHECK(keycode BETWEEN 1 AND 255),"
+    "command INTEGER NOT NULL CHECK(command BETWEEN 0 AND 11),"
+    "screen INTEGER NOT NULL CHECK(screen BETWEEN 0 AND 7),"
+    "profile INTEGER REFERENCES profile(id) ON DELETE RESTRICT,"
+    "UNIQUE(mods,keycode)) STRICT;"
+    "CREATE INDEX shortcut_profile ON shortcut(profile);"
+    "PRAGMA user_version=5;";
+
 static bool exec(WdStore *db,const char *sql)
 {
     return sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK;
@@ -105,7 +123,7 @@ static int schema_version(WdStore *db)
 
 static bool migrate(WdStore *db)
 {
-    const int latest=4;
+    const int latest=5;
     int version=schema_version(db);
     if (version==latest) return true;
     if (version<0 || version>latest || !exec(db,"BEGIN IMMEDIATE")) return false;
@@ -114,6 +132,7 @@ static bool migrate(WdStore *db)
     bool ok=version>=0 && version<=latest &&
         (version>=1 || exec(db,schema)) && (version>=2 || exec(db,playback)) &&
         (version>=3 || exec(db,playlists)) && (version>=4 || exec(db,layouts)) &&
+        (version>=5 || exec(db,controls)) &&
         schema_version(db)==latest && exec(db,"COMMIT");
     if (!ok) exec(db,"ROLLBACK");
     return ok;

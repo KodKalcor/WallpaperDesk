@@ -1,8 +1,69 @@
-#include "store.h"
+#include "bindings.h"
 #include <stdio.h>
 #include <stdlib.h>
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "%s:%d %s\n",__FILE__,__LINE__,#test); return 1; } } while (0)
+static int check_rules(WdStore *db,int64_t profile)
+{
+    WdBindings b={};
+    CHECK(wd_bindings(db,&b)==S_OK && !b.count && !b.key_count);
+    wd_bindings_free(&b);
+    int64_t first=0,second=0,exact=0,key=0;
+    WdRule rule={.reaction=WD_RULE_PAUSE,.enabled=true};
+    const WCHAR *invalid[]={L"",L"example*.exe",L"folder\\test.exe",L"C:process.exe",L"\\test.exe",
+        L"C:\\folder\\..\\test.exe",L"test\n.exe",L"https://site",L"C:\\",L"a.exe ",L"file.exe:part"};
+    for (unsigned i=0;i<WD_LEN(invalid);i++) {
+        rule.target=invalid[i];
+        CHECK(wd_rule_write(db,&rule,&first)==E_INVALIDARG);
+    }
+    rule.target=L"Игра.exe";
+    CHECK(wd_rule_write(db,&rule,&first)==S_OK && first>0);
+    rule.reaction=WD_RULE_CONTINUE;
+    CHECK(wd_rule_write(db,&rule,&second)==S_OK && second>first);
+    rule.target=L"C:\\Игры\\Игра.exe";
+    rule.reaction=WD_RULE_MUTE;
+    rule.profile=profile;
+    CHECK(wd_rule_write(db,&rule,&exact)==S_OK && exact>second);
+    CHECK(wd_profile_delete(db,profile)==WD_E_ACTIVE);
+    CHECK(wd_bindings(db,&b)==S_OK && b.count==3);
+    CHECK(!wd_rule_match(&b,nullptr) && !wd_rule_match(&b,L"D:\\Переигра.exe"));
+    const WdRule *match=wd_rule_match(&b,L"d:\\ИГРА.EXE");
+    CHECK(match && match->id==first);
+    match=wd_rule_match(&b,L"c:\\игры\\игра.EXE");
+    CHECK(match && match->id==exact && match->profile==profile);
+    wd_bindings_free(&b);
+    CHECK(wd_rule_move(db,first,-1)==WD_E_REJECT && wd_rule_move(db,second,-1)==S_OK);
+    rule.id=exact;
+    rule.enabled=false;
+    CHECK(wd_rule_write(db,&rule,&exact)==S_OK);
+    CHECK(wd_bindings(db,&b)==S_OK && b.count==3 && b.rules[0].id==second);
+    match=wd_rule_match(&b,L"C:\\Игры\\Игра.exe");
+    CHECK(match && match->id==second);
+    wd_bindings_free(&b);
+    CHECK(wd_binding_remove(db,exact,false)==S_OK && wd_binding_remove(db,exact,false)==WD_E_STALE);
+    CHECK(wd_binding_remove(db,second,false)==S_OK && wd_binding_remove(db,first,false)==S_OK);
+
+    WdShortcut hot={.action=WD_KEY_PROFILE,.profile=profile};
+    const WCHAR *bad[]={L"",L"A",L"Shift+A",L"Ctrl+F12",L"Alt+F4",L"Win+R",L"Ctrl++X",
+        L"Ctrl+Alt+",L"Ctrl+Ctrl+X",L"Ctrl+F25",L"Ctrl+F0",L"Ctrl+F01",L"Ctrl+AB"};
+    for (unsigned i=0;i<WD_LEN(bad);i++) CHECK(!wd_key_parse(bad[i],&hot));
+    CHECK(wd_key_parse(L"sHiFt+ctrl+Alt+f23",&hot));
+    WCHAR label[50];
+    CHECK(wd_key_format(&hot,label,WD_LEN(label)) && !wcscmp(label,L"Ctrl+Alt+Shift+F23"));
+    CHECK(wd_key_write(db,&hot,&key)==S_OK && key>0);
+    CHECK(wd_key_write(db,&hot,&key)==WD_E_DUPLICATE && wd_profile_delete(db,profile)==WD_E_ACTIVE);
+    hot.id=key;
+    hot.profile=0;
+    hot.action=WD_KEY_NEXT;
+    hot.screen=7;
+    CHECK(wd_key_parse(L"Alt+ctrl+n",&hot) && wd_key_write(db,&hot,&key)==S_OK);
+    CHECK(wd_bindings(db,&b)==S_OK && b.count==0 && b.key_count==1 && b.keys[0].id==key &&
+          b.keys[0].screen==7 && b.keys[0].key=='N' && b.keys[0].mods==(MOD_ALT|MOD_CONTROL));
+    wd_bindings_free(&b);
+    CHECK(wd_binding_remove(db,key,true)==S_OK && wd_binding_remove(db,key,true)==WD_E_STALE);
+    return 0;
+}
+
 int wmain(void)
 {
     wd_initialize();
@@ -107,6 +168,7 @@ int wmain(void)
     CHECK(wd_layout_read(db,moved,3,profile,loaded,&mask)==S_OK && mask==5);
     CHECK(!loaded[0].asset.id && loaded[2].asset.matte==0x3271 && loaded[2].group==group);
     CHECK(wd_layout_read(db,moved+1,1,profile,loaded,&mask)==WD_E_DISPLAY && mask==0);
+    CHECK(check_rules(db,profile)==0);
     CHECK(wd_profile_delete(db,profile)==S_OK && wd_profile_delete(db,profile)==WD_E_STALE);
     CHECK(wd_list_play(db,L"screen",(WdAssignment){1,WD_CONTAIN,0},active)==S_OK);
     CHECK(wd_list_playing(db,L"SCREEN").seed==UINT32_MAX);
