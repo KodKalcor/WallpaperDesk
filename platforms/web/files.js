@@ -12,7 +12,12 @@ function setTheme() {
   document.documentElement.dataset.theme = state.theme === 'auto' ? system : state.theme;
   byId('theme').value = state.theme;
 }
-deviceTheme.addEventListener?.('change', setTheme);
+deviceTheme.addEventListener?.('change', () => {
+  setTheme();
+  if (state.mode !== 4 || !engine) return;
+  engine.appearance(deviceTheme.matches);
+  tick();
+});
 
 let storage, saveTimer = 0, persisted = new Map(), writes = Promise.resolve(), storeBytes = false;
 const transactionDone = tx => new Promise((resolve, reject) => {

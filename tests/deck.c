@@ -58,7 +58,7 @@ int main(void)
     CHECK(wd_deck_tick(&d,5004,0,true)==0);
     d.dark=true; // Appearance changed while loading the light item.
     wd_deck_ready(&d,false,0,5005,0);
-    CHECK(wd_deck_tick(&d,5006,0,true)==1);
+    CHECK(wd_deck_wait(&d,5006)==0 && wd_deck_tick(&d,5006,0,true)==1);
     CHECK(wd_deck_start(&d,WD_PRESET_SIGNIN,0,-1,0)==0);
     wd_deck_ready(&d,false,0,0,0);
     CHECK(wd_deck_wait(&d,0)==3000);

@@ -25,15 +25,18 @@ API(add) int web_add(unsigned seconds,unsigned minute,int fit)
 
 API(valid) int web_valid(int mode)
 {
-    return wd_steps_valid(draft.steps,draft.count,(WdOrder)mode);
+    return wd_steps_valid(draft.steps,draft.count,wd_preset_order(mode));
 }
 
-API(start) int web_start(int mode,unsigned seed,int index,unsigned local)
+API(start) int web_start(int mode,unsigned seed,int index,unsigned local,int dark)
 {
-    int first=wd_deck_start(&draft,(WdOrder)mode,seed,index,local);
+    draft.dark=dark!=0;
+    int first=wd_deck_start(&draft,mode,seed,index,local);
     if (first>=0) playing=draft;
     return first;
 }
+
+API(appearance) void web_appearance(int dark) { playing.dark=dark!=0; }
 
 API(ready) void web_ready(int video,unsigned duration,double now,unsigned local)
 {
@@ -82,7 +85,7 @@ API(parse) unsigned web_parse(void)
     return incoming.deck.count;
 }
 
-API(mode) int web_mode(void) { return (int)incoming.mode; }
+API(mode) int web_mode(void) { return wd_plan_preset(&incoming); }
 API(path) const char *web_path(unsigned i)
 {
     return i<incoming.deck.count ? incoming.paths[i] : nullptr;

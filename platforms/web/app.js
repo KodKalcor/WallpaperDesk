@@ -53,8 +53,9 @@ function clearBoxes(container) {
   for (const box of container.querySelectorAll('.thumb')) lazy.unobserve(box);
   container.replaceChildren();
 }
-function rowText(s) {
-  const length = state.mode === 3 ? time(s.minute) :
+function rowText(s, i) {
+  const length = state.mode === 4 ? (['светлая тема', 'тёмная тема'][i] || 'вручную') :
+    state.mode === 3 ? time(s.minute) :
     (s.seconds ? s.seconds + ' с' : s.file.video ? 'до конца' : '60 с');
   return (s.file.video ? 'Видео' : 'Фото') + '  ·  ' + length;
 }
@@ -67,7 +68,7 @@ function renderQueue() {
     item.className = 'row';
     item.title = s.file.name;
     const label = span('name');
-    label.append(span('rowName', titleOf(s.file)), span('sub', rowText(s)));
+    label.append(span('rowName', titleOf(s.file)), span('sub', rowText(s, i)));
     item.append(preview(s.file), label, span('orderNumber', pad(i + 1)));
     item.onclick = () => { start(i); changed(); };
     list.append(item);
@@ -94,14 +95,16 @@ function controls() {
     else if (rect.bottom > box.bottom) rows.scrollTop += rect.bottom - box.bottom + 4;
   }
   prior = index;
-  for (const btn of byId('order').children) btn.setAttribute('aria-pressed', Number(btn.dataset.order) === state.mode);
+  for (const btn of byId('order').children) btn.setAttribute('aria-pressed', Number(btn.dataset.order) === (state.mode === 5 ? 0 : state.mode));
   byId('step').textContent = step ? (index + 1) + ' из ' + count : '';
-  byId('lengthGroup').hidden = state.mode === 3;
+  byId('lengthGroup').hidden = state.mode === 3 || state.mode === 4;
   byId('clockGroup').hidden = state.mode !== 3;
   byId('clock').value = time(step?.minute || 0);
   byId('duration').value = step?.seconds ?? 0;
   byId('fit').value = step?.fit ?? 0;
   byId('durationHint').textContent = state.mode === 3 ? 'Укажите разное местное время для каждого шага.' :
+    state.mode === 4 ? 'Первый шаг для светлой темы системы, второй для тёмной. Остальные можно выбрать вручную.' :
+    state.mode === 5 ? 'При входе в Windows меняется один шаг. Здесь действует цикл с указанной длительностью.' :
     'Значение 0 показывает фото на минуту, а видео — до конца ролика.';
   for (const id of ['fit','clock','duration','remove','clear','export']) byId(id).disabled = !step;
   byId('up').disabled = index <= 0;
@@ -287,7 +290,7 @@ async function init() {
   setTheme();
   sound();
   renderQueue();
-  start(state.mode === 3 ? -1 : state.index);
+  start(state.mode === 3 || state.mode === 4 ? -1 : state.index);
   document.querySelectorAll("main,header").forEach(el => { el.inert = false; });
 }
 init().catch(e => {

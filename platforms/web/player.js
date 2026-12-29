@@ -220,7 +220,7 @@ function start(index) {
   if (!state.steps.length) { show(-1); return; }
   if (!prepare(state.steps, state.mode)) { notify('Укажите для каждого шага своё время.'); return; }
   const seed = Math.floor(Math.random() * 4294967296);
-  let first = engine.start(state.mode, seed, index, local());
+  let first = engine.start(state.mode, seed, index, local(), deviceTheme.matches);
   // A manual selection in a daily list lasts until the next clock boundary.
   if (state.mode === 3 && index >= 0) {
     for (let n = 0; first >= 0 && first !== index && n < state.steps.length; n++) first = engine.move(1);

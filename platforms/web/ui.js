@@ -55,7 +55,7 @@ const span = (cls, text) => {
   if (text !== undefined) el.textContent = text;
   return el;
 };
-const orders = ['loop', 'shuffle', 'once', 'daily'];
+const orders = ['loop', 'shuffle', 'once', 'daily', 'loop', 'loop'];
 const scales = ['cover', 'contain', 'stretch', 'center'];
 const pad = num => String(num).padStart(2, '0');
 const time = minute => pad(Math.floor(minute / 60)) + ':' + pad(minute % 60);
@@ -120,6 +120,8 @@ function prepare(steps, mode) {
 function savePlan() {
   if (!prepare(state.steps, state.mode)) { notify('Добавьте файлы и проверьте время шагов.'); return; }
   const lines = ['WallpaperDesk/1\t' + orders[state.mode]];
+  if (state.mode === 4) lines.push('# WallpaperDesk:theme');
+  if (state.mode === 5) lines.push('# WallpaperDesk:signin');
   const unique = new Map();
   for (const s of state.steps) {
     const name = s.file.name;

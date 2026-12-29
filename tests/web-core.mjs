@@ -56,6 +56,24 @@ for (const name of ['Day', 'Tour']) {
   w.stop();
   assert.equal(w.wait(0), -1);
 }
+const themed = 'WallpaperDesk/1\tloop\n# WallpaperDesk:theme\n1\t00:00\tcover\ta\n1\t00:00\tcover\tb';
+assert.equal(read(themed), 2);
+assert.equal(w.mode(), 4);
+w.reset();
+w.add(1, 0, 0);
+w.add(1, 0, 0);
+assert.equal(w.valid(4), 1);
+assert.equal(w.valid(6), 0);
+assert.equal(w.start(4, 17, -1, 0, 1), 1);
+w.ready(0, 0, 1, 0);
+assert.equal(w.wait(1), -1);
+assert.equal(w.tick(10000000, 0, 1), -1);
+w.appearance(0);
+assert.equal(w.tick(10000001, 0, 0), -1);
+assert.equal(w.tick(10000002, 0, 1), 0);
+assert.equal(read(themed.replace(':theme', ':signin')), 2);
+assert.equal(w.mode(), 5);
+w.stop();
 assert.equal(w.buffer(4194305), 0);
 for (const suffix of ['a\0.png', '', 'https://test.invalid/x.jpg', 'x\ty', '\u0001.mp4'])
   assert.equal(read('WallpaperDesk/1\tloop\n4\t07:33\tcontain\t' + suffix), 0);
@@ -85,4 +103,4 @@ const used = w.memory.buffer.byteLength;
 for (let i = 0; i < 200; i++) assert.equal(read(big), 512);
 assert.equal(w.memory.buffer.byteLength, used);
 w.release();
-console.log('WebAssembly: timing, 4 orders, UTF-8, rollback, 512 steps, memory reuse OK');
+console.log('WebAssembly: timing, theme changes, session metadata, 4 orders, UTF-8, rollback, 512 steps, memory reuse OK');

@@ -120,7 +120,10 @@ int wd_deck_tick(WdDeck *d,uint64_t now,unsigned local_ms,bool active)
 
 int wd_deck_wait(const WdDeck *d,uint64_t now)
 {
-    if (!d->prepared || d->finished || !d->timer.running) return WD_STAY;
+    if (!d->prepared || d->finished) return WD_STAY;
+    // A theme event can arrive while a video is still preparing its first frame.
+    if (d->themed) return (int)d->dark==d->scheduled ? WD_STAY : 0;
+    if (!d->timer.running) return WD_STAY;
     uint64_t wait=wd_timer_left(&d->timer,now);
     return wait>WD_DAY ? WD_DAY : (int)wait;
 }
