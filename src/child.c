@@ -56,7 +56,7 @@ HRESULT wd_child_open(WdChild *c,HANDLE job,const WdSource *s,WdLaunch o)
     if (!job || !s || !wd_fps_valid(o.fps) || (unsigned)o.fit>=WD_FIT_COUNT) return E_INVALIDARG;
     *c=(WdChild){.started=GetTickCount64()};
     SECURITY_ATTRIBUTES sa={sizeof(sa),nullptr,TRUE};
-    DWORD size=sizeof(WdChannel)+(o.mode==WD_MODE_PROBE ? sizeof(WdPoster) : 0u);
+    DWORD size=wd_channel_size(o.mode);
     HANDLE mapping=CreateFileMappingW(INVALID_HANDLE_VALUE,&sa,PAGE_READWRITE,0,size,nullptr);
     if (!mapping) return E_OUTOFMEMORY;
     c->shared=MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,size);

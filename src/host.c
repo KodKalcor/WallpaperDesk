@@ -111,6 +111,22 @@ static HRESULT first_video(Host *p,HANDLE file)
     return wd_video_draw(p->video);
 }
 
+static void record_interval(Host *p)
+{
+    WdTimings *t=(WdTimings *)(p->ch+1);
+    int64_t now=wd_clock(), elapsed=now-t->previous, epoch=wd_video_epoch(p->video);
+    int64_t ms=(elapsed+9999)/10000;
+    size_t i=ms<=0 ? 0 : (size_t)(ms>250 ? 251 : ms);
+    t->intervals[i]++;
+    if (elapsed>t->longest) t->longest=elapsed;
+    if (t->epoch!=epoch) {
+        t->loops++;
+        if (elapsed>t->longest_loop) t->longest_loop=elapsed;
+        t->epoch=epoch;
+    }
+    t->previous=now;
+}
+
 static HRESULT advance(Host *p)
 {
     HRESULT hr;
@@ -131,6 +147,7 @@ static HRESULT advance(Host *p)
     p->armed=false;
     hr=wd_video_draw(p->video);
     if (FAILED(hr)) return hr;
+    if (p->ch->mode==WD_MODE_TEST) record_interval(p);
     InterlockedIncrement64(&p->ch->frames);
     InterlockedExchange64(&p->ch->last_pts,p->pts);
     return p->ch->control==WD_SHOW ? read_frame(p) : S_OK;
@@ -208,6 +225,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             }
             if (current!=WD_SHOW) {
                 p->origin+=wd_clock()-p->paused_at;
+                if (ch->mode==WD_MODE_TEST) ((WdTimings *)(ch+1))->previous=wd_clock();
                 if (p->armed) hr=advance(p);
                 else if (!p->reading) hr=read_frame(p);
             } else if (result==WAIT_OBJECT_0+1) hr=advance(p);
@@ -258,8 +276,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
     CloseHandle(map);
     MEMORY_BASIC_INFORMATION memory;
     if (!p.ch || !VirtualQuery(p.ch,&memory,sizeof(memory)) || memory.RegionSize<sizeof(WdChannel) ||
-        p.ch->version!=WD_CHANNEL_VERSION || (p.ch->mode==WD_MODE_PROBE &&
-        memory.RegionSize<sizeof(WdChannel)+sizeof(WdPoster))) return 3;
+        p.ch->version!=WD_CHANNEL_VERSION || memory.RegionSize<wd_channel_size(p.ch->mode)) return 3;
     HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     bool init=SUCCEEDED(hr);
     if (init) hr=play(&p,started);

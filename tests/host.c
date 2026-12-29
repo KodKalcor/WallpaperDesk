@@ -23,6 +23,30 @@ static uint64_t ticks(HANDLE process)
     return (((uint64_t)c.dwHighDateTime<<32)|c.dwLowDateTime)+(((uint64_t)d.dwHighDateTime<<32)|d.dwLowDateTime);
 }
 
+static unsigned percentile(const WdTimings *t,uint64_t count,unsigned percent)
+{
+    uint64_t rank=(count*percent+99)/100;
+    for (unsigned i=0;i<WD_LEN(t->intervals);i++) {
+        if (t->intervals[i]>=rank) return i;
+        rank-=t->intervals[i];
+    }
+    return 0;
+}
+
+static bool timings(const WdTimings *t,int64_t frames)
+{
+    uint64_t count=0, slow=0;
+    for (unsigned i=0;i<WD_LEN(t->intervals);i++) {
+        count+=t->intervals[i];
+        if (i>50) slow+=t->intervals[i];
+    }
+    printf("draw intervals %llu, p50 %u ms p95 %u ms p99 %u ms (251 = overflow), max %.2f ms, over 50 ms %llu\n",
+           (unsigned long long)count,percentile(t,count,50),percentile(t,count,95),percentile(t,count,99),
+           t->longest/1e4,(unsigned long long)slow);
+    printf("loops %u, longest loop interval %.2f ms\n",t->loops,t->longest_loop/1e4);
+    return frames>=1 && count==(uint64_t)(frames-1);
+}
+
 int wmain(int argc,WCHAR **argv)
 {
     wd_initialize();
@@ -54,6 +78,8 @@ int wmain(int argc,WCHAR **argv)
     wd_child_control(&c,WD_SHOW,fps);
     CHECK(expect(&c,WD_PLAYING));
     printf("worker first %.1f ms parent ready %.1f ms\n",sh->first_us/1e3,(wd_clock()-start)/1e4);
+    printf("host-pid %lu\n",GetProcessId(c.process));
+    fflush(stdout);
     if (index) CHECK(GetForegroundWindow()==front);
     uint64_t before=ticks(c.process);
     int64_t run=wd_clock();
@@ -72,6 +98,7 @@ int wmain(int argc,WCHAR **argv)
            (wd_clock()-pause)/1e4,frames,requests,sh->last_pts/1e7,cpu,mem.PrivateUsage/1048576.);
     CHECK(s->kind==WD_PHOTO ? frames==1 && !requests : frames>=ms*0.001*10);
     CHECK(s->kind!=WD_VIDEO || frames<(int64_t)ms*fps/1000+5);
+    if (s->kind==WD_VIDEO && !index) CHECK(timings((const WdTimings *)(sh+1),frames));
     Sleep(200);
     before=ticks(c.process);
     Sleep(500);

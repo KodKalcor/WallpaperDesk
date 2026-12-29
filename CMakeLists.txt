@@ -124,6 +124,10 @@ if(NOT WIN32)
 endif()
 enable_language(RC)
 configure_file(res/version.h.in generated/version.h @ONLY)
+set_property(SOURCE res/app.rc APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/res/app.manifest"
+    "${CMAKE_CURRENT_SOURCE_DIR}/res/app.ico"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h")
 target_include_directories(wd_options INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(wd_options INTERFACE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX COBJMACROS
