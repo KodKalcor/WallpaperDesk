@@ -12,7 +12,13 @@ static int usage(int error)
           "  wdctl start | open | safe | status | quit\n"
           "  wdctl add FILE [FILE ...] | list | favorite ID on|off | remove ID\n"
           "  wdctl apply SCREEN ID [cover|contain|stretch|center] [RRGGBB]\n"
-          "  wdctl clear SCREEN | cancel SCREEN | next SCREEN\n"
+          "  wdctl clear SCREEN | cancel SCREEN | next SCREEN | previous SCREEN\n"
+          "  wdctl playlist list | create NAME [loop|shuffle|once|daily] | show ID\n"
+          "  wdctl playlist rename ID NAME | mode ID MODE | delete ID\n"
+          "  wdctl playlist add ID ASSET [SECONDS [FIT [HH:MM]]]\n"
+          "  wdctl playlist edit ID POSITION SECONDS [FIT [HH:MM]]\n"
+          "  wdctl playlist move ID FROM TO | remove ID POSITION\n"
+          "  wdctl playlist play SCREEN ID | stop SCREEN\n"
           "  wdctl pause | auto | unload\n"
           "  wdctl gpu [WIDTH HEIGHT] | config gpu display|power|speed\n"
           "  wdctl config fps 15|24|30|60\n"
@@ -60,9 +66,11 @@ static void status(const WdStatus *s)
         printf("{\"number\":%d,\"primary\":%d,\"width\":%d,\"height\":%d,\"available\":%d,"
             "\"asset\":%lld,\"pending\":%lld,\"reason\":\"%s\",\"error\":\"0x%08lX\","
             "\"covered\":%d,\"pid\":%lu,\"frames\":%lld,\"requests\":%lld,\"first_us\":%lld,"
-            "\"vendor\":%u,\"device\":%u}",
+            "\"vendor\":%u,\"device\":%u,\"playlist\":%lld,\"queued_list\":%lld,"
+            "\"position\":%u,\"steps\":%u,\"remaining_ms\":%llu,\"ended\":%d}",
             i+1,a->primary,a->bounds.w,a->bounds.h,a->available,a->asset.id,a->pending,
-            reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us,a->vendor,a->device);
+            reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us,a->vendor,a->device,
+            a->playlist,a->queued_list,a->position,a->steps,a->remaining,a->ended);
     }
     puts("]}");
 }
@@ -165,11 +173,156 @@ static int catalog(int argc,WCHAR **args)
     return rc;
 }
 
+static const WCHAR *orders[]={L"loop",L"shuffle",L"once",L"daily"};
+static const WCHAR *fits[]={L"cover",L"contain",L"stretch",L"center"};
+
+static void print_info(const WdListInfo *info)
+{
+    printf("\"id\":%lld,\"name\":",info->id);
+    string(info->name);
+    printf(",\"revision\":%lld,\"mode\":",info->revision);
+    string(orders[info->mode]);
+    printf(",\"count\":%u",info->count);
+}
+
+static bool minute_of(const WCHAR *text,unsigned *minute)
+{
+    if (wcslen(text)!=5 || text[2]!=L':' || wcsspn(text,L"0123456789")!=2 ||
+        wcsspn(text+3,L"0123456789")!=2) return false;
+    unsigned h=wcstoul(text,nullptr,10),m=wcstoul(text+3,nullptr,10);
+    if (h>23 || m>59) return false;
+    *minute=h*60+m;
+    return true;
+}
+
+static int playlist(WdStore *db,int argc,WCHAR **args)
+{
+    const WCHAR *op=args[2];
+    WdPlaylist list={};
+    WdListInfo *info=&list.info;
+    if (argc==3 && !wcscmp(op,L"list")) {
+        WdLists all={};
+        HRESULT hr=wd_lists(db,&all);
+        if (FAILED(hr)) return error_code(hr);
+        putchar('[');
+        for (unsigned i=0;i<all.count;i++) {
+            if (i) putchar(',');
+            putchar('{'); print_info(&all.items[i]); putchar('}');
+        }
+        puts("]");
+        wd_lists_free(&all);
+        return 0;
+    }
+    if (argc<4) return usage(2);
+    bool create=!wcscmp(op,L"create");
+    if (create) {
+        if (argc>5 || !wd_copy(info->name,WD_SET_NAME,args[3])) return usage(2);
+        if (argc==5) {
+            int m=index_of(args[4],orders,WD_ORDER_COUNT);
+            if (m<0) return usage(2);
+            info->mode=(WdOrder)m;
+        }
+    } else {
+        int64_t id=number(args[3]);
+        if (id<=0) return usage(2);
+        HRESULT hr=wd_list_load(db,id,&list);
+        if (FAILED(hr)) return error_code(hr);
+        if (argc==4 && !wcscmp(op,L"show")) {
+            putchar('{'); print_info(info); printf(",\"steps\":[");
+            for (unsigned i=0;i<info->count;i++) {
+                WdStep *v=&list.steps[i];
+                if (i) putchar(',');
+                printf("{\"position\":%u,\"asset\":%lld,\"seconds\":%u,\"at\":\"%02u:%02u\",\"fit\":",
+                       i+1,v->asset,v->seconds,v->minute/60,v->minute%60);
+                string(fits[v->fit]);
+                putchar('}');
+            }
+            puts("]}");
+            return 0;
+        }
+        if (argc==4 && !wcscmp(op,L"delete")) {
+            hr=wd_list_delete(db,id,info->revision);
+            if (SUCCEEDED(hr)) wd_call((WdCommand){.op=WD_REFRESH},nullptr);
+            return error_code(hr);
+        }
+        if (argc<5) return usage(2);
+        int64_t n=number(args[4]);
+        if (!wcscmp(op,L"rename") && argc==5) {
+            if (!wd_copy(info->name,WD_SET_NAME,args[4])) return usage(2);
+        } else if (!wcscmp(op,L"mode") && argc==5) {
+            int m=index_of(args[4],orders,WD_ORDER_COUNT);
+            if (m<0) return usage(2);
+            info->mode=(WdOrder)m;
+        } else if ((!wcscmp(op,L"add") || !wcscmp(op,L"edit")) && argc<=8 && n>0) {
+            WdStep *v;
+            if (!wcscmp(op,L"add")) {
+                if (info->count>=WD_STEPS) return error_code(WD_E_LIST);
+                v=&list.steps[info->count];
+                v->asset=n;
+                v->minute=(info->count*60)%1440;
+                info->count++;
+            } else {
+                if (n>info->count || argc<6) return usage(2);
+                v=&list.steps[n-1];
+            }
+            if (argc>=6) {
+                int64_t seconds=!wcscmp(args[5],L"0") ? 0 : number(args[5]);
+                if (seconds<0 || seconds>86400) return usage(2);
+                v->seconds=(unsigned)seconds;
+            }
+            if (argc>=7) {
+                int fit=index_of(args[6],fits,WD_FIT_COUNT);
+                if (fit<0) return usage(2);
+                v->fit=(WdFit)fit;
+            }
+            if (argc==8 && !minute_of(args[7],&v->minute)) return usage(2);
+        } else if (!wcscmp(op,L"remove") && argc==5 && n>0 && n<=info->count) {
+            memmove(&list.steps[n-1],&list.steps[n],(info->count-n)*sizeof(WdStep));
+            info->count--;
+        } else if (!wcscmp(op,L"move") && argc==6 && n>0 && n<=info->count) {
+            int64_t dest=number(args[5]);
+            if (dest<=0 || dest>info->count) return usage(2);
+            WdStep v=list.steps[n-1];
+            if (dest>n) memmove(&list.steps[n-1],&list.steps[n],(dest-n)*sizeof(v));
+            if (dest<n) memmove(&list.steps[dest],&list.steps[dest-1],(n-dest)*sizeof(v));
+            list.steps[dest-1]=v;
+        } else return usage(2);
+    }
+    HRESULT hr=wd_list_save(db,&list);
+    if (FAILED(hr)) return error_code(hr);
+    putchar('{'); print_info(info); puts("}");
+    wd_call((WdCommand){.op=WD_REFRESH},nullptr);
+    return 0;
+}
+
+static int playlist_command(int argc,WCHAR **args)
+{
+    if (argc<3) return usage(2);
+    bool play=!wcscmp(args[2],L"play");
+    if (play || !wcscmp(args[2],L"stop")) {
+        if (argc!=(play ? 5 : 4)) return usage(2);
+        int64_t screen=number(args[3]),id=play ? number(args[4]) : 0;
+        if (screen<1 || screen>WD_MAX_OUTPUTS || id<0) return usage(2);
+        WdStatus response;
+        WdCommand c={.op=play ? WD_PLAY_LIST : WD_STOP_LIST,.index=(int)screen-1,.asset={.id=id}};
+        HRESULT hr=wd_call(c,&response);
+        if (FAILED(hr)) return error_code(hr);
+        status(&response);
+        return 0;
+    }
+    WdStore *db=wd_store_open();
+    if (!db) return error_code(WD_E_STORE);
+    int rc=playlist(db,argc,args);
+    wd_store_close(db);
+    return rc;
+}
+
 static int run(int argc,WCHAR **args)
 {
     if (argc<2 || !wcscmp(args[1],L"help") || !wcscmp(args[1],L"--help")) return usage(0);
     const WCHAR *op=args[1];
     if (!wcscmp(op,L"gpu")) return adapters(argc,args);
+    if (!wcscmp(op,L"playlist")) return playlist_command(argc,args);
     if (argc==2 && !wcscmp(op,L"--remove-startup"))
         return wd_autostart_enabled() && !wd_autostart(false);
     if (!wcscmp(op,L"add") || !wcscmp(op,L"list") || !wcscmp(op,L"remove") || !wcscmp(op,L"favorite"))
@@ -228,11 +381,11 @@ static int run(int argc,WCHAR **args)
         if (argc==3 && !wcscmp(op,L"clear")) c.op=WD_CLEAR;
         else if (argc==3 && !wcscmp(op,L"cancel")) c.op=WD_CANCEL;
         else if (argc==3 && !wcscmp(op,L"next")) c.op=WD_NEXT;
+        else if (argc==3 && !wcscmp(op,L"previous")) c.op=WD_PREVIOUS;
         else if (argc>=4 && argc<=6 && !wcscmp(op,L"apply")) {
             c.op=WD_SET;
             c.asset.id=number(args[3]);
             if (argc>=5) {
-                const WCHAR *fits[]={L"cover",L"contain",L"stretch",L"center"};
                 int fit=index_of(args[4],fits,WD_LEN(fits));
                 if (fit<0) return usage(2);
                 c.asset.fit=(WdFit)fit;

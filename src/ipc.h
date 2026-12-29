@@ -7,7 +7,7 @@
 
 typedef enum {
     WD_STATUS, WD_OPEN, WD_SET, WD_CLEAR, WD_GLOBAL, WD_PREFS, WD_NEXT,
-    WD_REFRESH, WD_QUIT, WD_SAFE, WD_CANCEL, WD_CLEAR_ALL
+    WD_REFRESH, WD_QUIT, WD_SAFE, WD_CANCEL, WD_PLAY_LIST, WD_STOP_LIST, WD_PREVIOUS, WD_CLEAR_ALL
 } WdOperation;
 
 typedef struct {
@@ -28,6 +28,10 @@ typedef struct {
     HRESULT error;
     DWORD pid;
     unsigned vendor, device;
+    int64_t playlist, queued_list;
+    unsigned position, steps;
+    uint64_t remaining;
+    bool ended;
     int64_t frames, requests, first_us;
     bool covered, primary, available;
 } WdScreen;

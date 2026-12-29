@@ -3,7 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-enum { VERSION=0x57440102, HEADER=16, FIELDS=20, LABEL_WORDS=32,
+enum { VERSION=0x57440103, HEADER=16, FIELDS=26, LABEL_WORDS=32,
        ROW=FIELDS+LABEL_WORDS, REPLY=HEADER+ROW*WD_MAX_OUTPUTS, TIMEOUT=2000 };
 typedef uint64_t Word;
 typedef enum { CONNECT, READ_REQUEST, WRITE_REPLY, ACK, RESET } Phase;
@@ -24,7 +24,7 @@ bool wd_command_valid(const WdCommand *c)
         (unsigned)c->manual>WD_UNLOAD || (unsigned)c->asset.fit>=WD_FIT_COUNT ||
         c->asset.matte>0xffffff || (unsigned)c->prefs.preset>WD_CUSTOM ||
         (unsigned)c->prefs.gpu>WD_GPU_SPEED) return false;
-    if (c->op==WD_SET && c->asset.id<=0) return false;
+    if ((c->op==WD_SET || c->op==WD_PLAY_LIST) && c->asset.id<=0) return false;
     if (c->op==WD_PREFS && !wd_fps_valid(c->prefs.fps)) return false;
     return true;
 }
@@ -87,6 +87,12 @@ static void encode(Word *w,const WdStatus *s)
         row[16]=a->available;
         row[17]=a->vendor;
         row[18]=a->device;
+        row[19]=a->playlist;
+        row[20]=a->queued_list;
+        row[21]=a->position;
+        row[22]=a->steps;
+        row[23]=a->remaining;
+        row[24]=a->ended;
         static_assert(sizeof(a->label)==LABEL_WORDS*sizeof(Word));
         memcpy(row+FIELDS,a->label,sizeof(a->label));
     }
@@ -109,7 +115,8 @@ static HRESULT unpack(const Word *w,WdStatus *s)
             .asset={(int64_t)r[4],(WdFit)r[5],(COLORREF)r[6]},.pending=(int64_t)r[7],
             .reason=(WdReason)r[8],.error=(HRESULT)r[9],.pid=(DWORD)r[10],.frames=r[11],
             .requests=r[12],.first_us=r[13],.covered=r[14]!=0,.primary=r[15]!=0,.available=r[16]!=0,
-            .vendor=(unsigned)r[17],.device=(unsigned)r[18]};
+            .vendor=(unsigned)r[17],.device=(unsigned)r[18],.playlist=r[19],.queued_list=r[20],
+            .position=(unsigned)r[21],.steps=(unsigned)r[22],.remaining=r[23],.ended=r[24]!=0};
         memcpy(a->label,r+FIELDS,sizeof(a->label));
         a->label[WD_LEN(a->label)-1]=0;
     }

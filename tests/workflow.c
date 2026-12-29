@@ -130,6 +130,38 @@ int wmain(int argc,WCHAR **argv)
     CHECK(wd_join(temp,WD_PATH,dir,L"тест 2.png") && DeleteFileW(temp));
     CHECK(apply(2) && wait_for(3,WD_OK,4000));
     CHECK(snapshot.screen[0].error==WD_E_MOVED && snapshot.screen[0].pid==previous);
+    WdPlaylist list={.info={.name=L"Показ",.mode=WD_ONCE,.count=3},
+                     .steps={{1,1,0,WD_COVER},{2,2,480,WD_CONTAIN},{3,1,900,WD_CENTER}}};
+    CHECK(wd_list_save(db,&list)==S_OK);
+    WdCommand play={.op=WD_PLAY_LIST,.asset={.id=list.info.id}};
+    CHECK(request(play) && wait_for(1,WD_OK,4000));
+    CHECK(snapshot.screen[0].playlist==list.info.id && snapshot.screen[0].position==1);
+    CHECK(mode(WD_PAUSE) && wait_for(1,WD_MANUAL,1000));
+    uint64_t remaining=snapshot.screen[0].remaining;
+    Sleep(1150);
+    CHECK(request((WdCommand){}) && snapshot.screen[0].remaining==remaining && !snapshot.screen[0].pending);
+    CHECK(mode(WD_AUTO) && wait_for(3,WD_OK,5500));
+    CHECK(snapshot.screen[0].position==3 && snapshot.screen[0].asset.fit==WD_CENTER);
+    Sleep(1200);
+    CHECK(request((WdCommand){}) && snapshot.screen[0].ended && snapshot.screen[0].asset.id==3);
+    CHECK(request((WdCommand){.op=WD_PREVIOUS}) && wait_for(1,WD_OK,5000));
+    CHECK(snapshot.screen[0].position==1);
+    stop(&controller);
+    CHECK(start(&controller) && wait_for(1,WD_OK,5000));
+    CHECK(snapshot.screen[0].playlist==list.info.id);
+    CHECK(request((WdCommand){.op=WD_NEXT}) && wait_for(3,WD_OK,5000));
+    CHECK(request((WdCommand){.op=WD_STOP_LIST}) && !snapshot.screen[0].playlist &&
+          snapshot.screen[0].asset.id==3 && snapshot.screen[0].pid);
+    CHECK(wd_list_delete(db,list.info.id,list.info.revision)==S_OK);
+    WdPlaylist bad={.info={.name=L"Недоступно",.count=2},
+                    .steps={{2,2,0,WD_COVER},{2,2,300,WD_COVER}}};
+    CHECK(wd_list_save(db,&bad)==S_OK);
+    play.asset.id=bad.info.id;
+    previous=snapshot.screen[0].pid;
+    CHECK(request(play) && wait_for(3,WD_OK,4000));
+    CHECK(snapshot.screen[0].error==WD_E_MOVED && snapshot.screen[0].pid==previous &&
+          snapshot.screen[0].playlist==0);
+    CHECK(wd_list_delete(db,bad.info.id,bad.info.revision)==S_OK);
     CHECK(mode(WD_UNLOAD) && wait_for(3,WD_FORCED,1000) && snapshot.screen[0].pid==0);
     CHECK(apply(1) && snapshot.screen[0].pending==1);
     stop(&controller);

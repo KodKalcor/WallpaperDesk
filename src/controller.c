@@ -11,6 +11,16 @@ enum { TRAY_MESSAGE=WM_APP+1, REFRESH=WM_APP+2, ID_TRAY=1, TIMER_WINDOWS=2,
        MENU_OPEN=1, MENU_NEXT, MENU_HOLD, MENU_AUTO, MENU_UNLOAD, MENU_EXIT };
 
 typedef struct {
+    WdPlaylist list;
+    WdSequence sequence;
+    WdTimer timer;
+    int daily, direction;
+    unsigned tried;
+    bool ended, preserve;
+} Show;
+
+typedef struct {
+    Show *active, *queued;
     WdAssignment saved, wanted;
     WdKind kind, next_kind;
     WdChild player, stage;
@@ -103,6 +113,8 @@ static HRESULT library(void)
 static void clear_stage(Slot *s)
 {
     wd_child_close(&s->stage,false);
+    free(s->queued);
+    s->queued=nullptr;
     s->pending=false;
     s->wanted=(WdAssignment){};
 }
@@ -111,11 +123,21 @@ static void reset_slot(Slot *s)
 {
     clear_stage(s);
     wd_child_close(&s->player,false);
+    free(s->active);
     *s=(Slot){};
 }
 
+static HRESULT begin_list(int i,WdPlayback playing);
+static HRESULT move_list(int i,int direction);
+static void playlist_tick(int i,uint64_t now);
+static void reject_step(Slot *s,HRESULT hr);
+
 static void failure(Slot *s,HRESULT hr,bool changing)
 {
+    if (changing && s->queued) {
+        reject_step(s,hr);
+        return;
+    }
     clear_stage(s);
     s->error=FAILED(hr) ? hr : WD_E_CRASH;
     if (changing) return; // A rejected replacement cannot invalidate the previous assignment.
@@ -135,6 +157,11 @@ static void restore(int index)
         if (source && SUCCEEDED(wd_store_get(app.db,s->saved.id,source))) s->kind=source->kind;
         else { s->broken=true; s->error=WD_E_MOVED; }
         free(source);
+        WdPlayback playing=wd_list_playing(app.db,app.displays[index].key);
+        if (playing.id) {
+            HRESULT hr=begin_list(index,playing);
+            if (FAILED(hr)) s->error=hr;
+        }
     }
 }
 
@@ -213,6 +240,7 @@ static void reconcile(int i,uint64_t now)
 
     bool needed=s->pending || (s->saved.id && !s->player.process && !s->broken);
     if (!needed || goal.action!=WD_RUN || s->retry_at>now) {
+        if (s->pending && goal.action!=WD_RUN) s->retry_at=0;
         wd_child_close(&s->stage,false);
         if (s->pending) s->decision.reason=goal.reason;
         return;
@@ -232,8 +260,17 @@ static void reconcile(int i,uint64_t now)
         return;
     }
     if (s->pending) {
-        hr=wd_store_assign(app.db,app.displays[i].key,s->wanted);
+        Show *next=s->queued;
+        if (next) {
+            WdListInfo *info=&next->list.info;
+            int pos=wd_current(&next->sequence);
+            WdPlayback play={info->id,info->revision,pos,next->sequence.seed};
+            hr=wd_list_play(app.db,app.displays[i].key,s->wanted,play);
+        } else hr=wd_store_assign(app.db,app.displays[i].key,s->wanted);
         if (FAILED(hr)) { failure(s,hr,true); return; }
+        free(s->active);
+        s->active=next;
+        s->queued=nullptr;
         s->saved=s->wanted;
         s->kind=s->next_kind;
         s->pending=false;
@@ -242,6 +279,13 @@ static void reconcile(int i,uint64_t now)
     wd_child_close(&s->player,false);
     s->player=s->stage;
     s->stage=(WdChild){};
+    if (s->active && s->active->preserve) s->active->preserve=false;
+    else if (s->active && !s->active->timer.left && !s->active->timer.running) {
+        Show *show=s->active;
+        const WdStep *step=&show->list.steps[wd_current(&show->sequence)];
+        uint64_t media=(uint64_t)s->player.shared->source.duration/WD_MS_100NS;
+        wd_timer_set(&show->timer,wd_step_ms(step->seconds,s->kind==WD_VIDEO,media));
+    }
     s->decision=goal;
     s->broken=false;
     s->error=S_OK;
@@ -253,7 +297,11 @@ static void refresh(void)
         wd_visibility(app.displays,app.count,app.covered,&app.fullscreen);
     app.rescan=false;
     uint64_t now=GetTickCount64();
-    for (int i=0;i<app.count;i++) reconcile(i,now);
+    for (int i=0;i<app.count;i++) {
+        playlist_tick(i,now);
+        reconcile(i,now);
+        if (!app.slots[i].pending) playlist_tick(i,now);
+    }
     app.refresh=false;
     notify();
 }
@@ -283,6 +331,133 @@ static HRESULT assign(int i,WdAssignment a)
     return hr;
 }
 
+static unsigned local_ms(void)
+{
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    return ((t.wHour*60u+t.wMinute)*60+t.wSecond)*1000+t.wMilliseconds;
+}
+
+static HRESULT queue_step(int i,Show *show)
+{
+    int pos=wd_current(&show->sequence);
+    if (pos<0) { free(show); return WD_E_LIST; }
+    const WdStep *step=&show->list.steps[pos];
+    HRESULT hr=assign(i,(WdAssignment){.id=step->asset,.fit=step->fit});
+    if (FAILED(hr)) { free(show); return hr; }
+    app.slots[i].queued=show;
+    return S_OK;
+}
+
+static HRESULT begin_list(int i,WdPlayback playing)
+{
+    Show *show=calloc(1,sizeof(*show));
+    if (!show) return E_OUTOFMEMORY;
+    HRESULT hr=wd_list_load(app.db,playing.id,&show->list);
+    WdListInfo *info=&show->list.info;
+    if (FAILED(hr) || !info->count) { free(show); return FAILED(hr) ? hr : WD_E_LIST; }
+    int start=-1;
+    show->direction=1;
+    if (info->mode==WD_DAILY) {
+        unsigned wait;
+        start=show->daily=wd_schedule(show->list.steps,info->count,local_ms(),&wait);
+    } else if (playing.revision==info->revision) start=playing.position;
+    else if (playing.revision) {
+        int64_t asset=app.slots[i].saved.id;
+        for (unsigned j=0;j<info->count;j++) if (show->list.steps[j].asset==asset) {
+            start=(int)j;
+            break;
+        }
+    }
+    uint32_t seed=playing.revision ? playing.seed : (uint32_t)wd_clock();
+    if (!wd_sequence(&show->sequence,info->count,info->mode,seed,start)) {
+        free(show);
+        return WD_E_LIST;
+    }
+    return queue_step(i,show);
+}
+
+static HRESULT move_list(int i,int direction)
+{
+    Slot *s=&app.slots[i];
+    Show *show=malloc(sizeof(*show));
+    if (!show) return E_OUTOFMEMORY;
+    *show=*s->active;
+    show->tried=0;
+    if (direction) {
+        if (!wd_advance(&show->sequence,direction)) { free(show); return WD_E_REJECT; }
+        show->direction=direction;
+        show->ended=false;
+        show->timer=(WdTimer){};
+    } else {
+        wd_timer_due(&show->timer,GetTickCount64(),false);
+        show->preserve=true;
+    }
+    return queue_step(i,show);
+}
+
+// The old assignment remains visible while we skip bad files. Bound the total
+// number of attempts even if a playlist consists entirely of unavailable media.
+static void reject_step(Slot *s,HRESULT hr)
+{
+    Show *show=s->queued;
+    s->queued=nullptr;
+    clear_stage(s);
+    s->error=hr;
+    if (!show->preserve && hr!=WD_E_STALE && hr!=WD_E_STORE && hr!=E_OUTOFMEMORY &&
+        ++show->tried<show->list.info.count && wd_advance(&show->sequence,show->direction)) {
+        int i=(int)(s-app.slots);
+        HRESULT next=queue_step(i,show);
+        if (SUCCEEDED(next)) {
+            s->retry_at=GetTickCount64()+50;
+            return;
+        }
+        s->error=next;
+    } else free(show);
+    if (s->active && !wd_timer_left(&s->active->timer,GetTickCount64()))
+        s->active->ended=true;
+}
+
+static void playlist_tick(int i,uint64_t now)
+{
+    Slot *s=&app.slots[i];
+    Show *show=s->active;
+    if (!show || show->ended) return;
+    if (show->list.info.count==1) {
+        wd_timer_set(&show->timer,0);
+        show->ended=true;
+        return;
+    }
+    bool running=!s->pending && s->player.process && s->player.shared->state==WD_PLAYING &&
+                 decide(i,WD_VIDEO,true,now,0).action==WD_RUN;
+    if (!running) {
+        wd_timer_due(&show->timer,now,false);
+        return;
+    }
+    HRESULT hr=S_OK;
+    if (show->list.info.mode==WD_DAILY) {
+        unsigned wait;
+        int target=wd_schedule(show->list.steps,show->list.info.count,local_ms(),&wait);
+        if (target<0) { show->ended=true; s->error=WD_E_LIST; return; }
+        show->timer=(WdTimer){.running=true,.deadline=now+wait};
+        if (show->daily!=target) {
+            show->daily=target;
+            hr=begin_list(i,(WdPlayback){.id=show->list.info.id});
+        }
+    } else if (wd_timer_due(&show->timer,now,true)) {
+        if (show->sequence.mode==WD_ONCE && show->sequence.cursor+1==show->sequence.count) {
+            show->ended=true;
+            wd_timer_set(&show->timer,0);
+            return;
+        }
+        hr=move_list(i,1);
+    }
+    if (FAILED(hr)) {
+        s->error=hr;
+        show->ended=true;
+    }
+}
+
 static void status(WdStatus *r,HRESULT result)
 {
     *r=(WdStatus){.result=result,.manual=app.manual,.prefs=app.prefs,.pid=GetCurrentProcessId(),
@@ -295,6 +470,14 @@ static void status(WdStatus *r,HRESULT result)
         *a=(WdScreen){.bounds=app.displays[i].bounds,.asset=s->saved,
             .pending=s->pending ? s->wanted.id : 0,.reason=s->decision.reason,.error=s->error,
             .covered=app.covered[i],.primary=app.displays[i].primary,.available=app.displays[i].key[0]!=0};
+        if (s->active) {
+            a->playlist=s->active->list.info.id;
+            a->position=1u+(unsigned)wd_current(&s->active->sequence);
+            a->steps=s->active->list.info.count;
+            a->remaining=wd_timer_left(&s->active->timer,GetTickCount64());
+            a->ended=s->active->ended;
+        }
+        if (s->queued) a->queued_list=s->queued->list.info.id;
         if (!a->available) a->reason=WD_OFFLINE;
         else if (!c->process && FAILED(s->error) && !s->pending &&
                  s->decision.action==WD_RUN) a->reason=WD_FAILURE;
@@ -313,7 +496,8 @@ static void status(WdStatus *r,HRESULT result)
 static HRESULT execute(const WdCommand *c)
 {
     int i=c->index;
-    if (c->op==WD_SET || c->op==WD_CLEAR || c->op==WD_NEXT || c->op==WD_CANCEL) {
+    if (c->op==WD_SET || c->op==WD_CLEAR || c->op==WD_NEXT || c->op==WD_CANCEL ||
+        c->op==WD_PLAY_LIST || c->op==WD_STOP_LIST || c->op==WD_PREVIOUS) {
         if (i>=app.count || (c->topology && c->topology!=app.topology)) return WD_E_DISPLAY;
     }
     switch (c->op) {
@@ -352,13 +536,29 @@ static HRESULT execute(const WdCommand *c)
                 Slot *slot=&app.slots[j];
                 if (slot->pending && slot->next_kind==WD_VIDEO) wd_child_close(&slot->stage,false);
                 if (!slot->pending && slot->saved.id && slot->kind==WD_VIDEO)
-                    assign(j,slot->saved);
+                    (slot->active ? move_list(j,0) : assign(j,slot->saved));
             }
         } else if (change) wd_autostart(app.prefs.autostart);
         app.rescan=true;
         return hr;
     }
+    case WD_PLAY_LIST: return begin_list(i,(WdPlayback){.id=c->asset.id});
+    case WD_STOP_LIST: {
+        Slot *s=&app.slots[i];
+        if (!s->active && !s->queued) return WD_E_REJECT;
+        HRESULT hr=wd_store_assign(app.db,app.displays[i].key,s->saved);
+        if (SUCCEEDED(hr)) {
+            clear_stage(s);
+            free(s->active);
+            s->active=nullptr;
+            s->error=S_OK;
+        }
+        return hr;
+    }
+    case WD_PREVIOUS:
     case WD_NEXT: {
+        if (app.slots[i].active) return move_list(i,c->op==WD_NEXT ? 1 : -1);
+        if (c->op==WD_PREVIOUS) return WD_E_REJECT;
         WdAssignment a=app.slots[i].saved;
         a.id=wd_store_next(app.db,a.id,false);
         return a.id ? assign(i,a) : WD_E_MOVED;
@@ -366,8 +566,22 @@ static HRESULT execute(const WdCommand *c)
     case WD_REFRESH: {
         HWND w=library_window();
         if (w) PostMessageW(w,WD_NOTIFY,2,0);
-        for (int j=0;j<app.count;j++)
-            if (c->asset.id && app.slots[j].saved.id==c->asset.id) restore(j);
+        for (int j=0;j<app.count;j++) {
+            Slot *s=&app.slots[j];
+            if (c->asset.id && s->saved.id==c->asset.id) restore(j);
+            else if (s->queued || (s->active && !s->pending)) {
+                Show *show=s->queued ? s->queued : s->active;
+                WdListInfo *info=&show->list.info;
+                WdPlayback p={info->id,info->revision,wd_current(&show->sequence),show->sequence.seed};
+                WdPlaylist check;
+                HRESULT hr=wd_list_load(app.db,p.id,&check);
+                if (FAILED(hr)) { clear_stage(s); s->error=hr; }
+                else if (check.info.revision!=p.revision) {
+                    hr=begin_list(j,p);
+                    if (FAILED(hr)) s->error=hr;
+                }
+            }
+        }
         app.rescan=true;
         return S_OK;
     }
@@ -441,7 +655,7 @@ static void CALLBACK window_event(HWINEVENTHOOK hook,DWORD event,HWND w,LONG obj
     bool active=false;
     for (int i=0;i<app.count;i++) {
         Slot *s=&app.slots[i];
-        if ((s->saved.id && (s->kind==WD_VIDEO || app.prefs.preset==WD_GAME)) || s->pending) active=true;
+        if ((s->saved.id && (s->active || s->kind==WD_VIDEO || app.prefs.preset==WD_GAME)) || s->pending) active=true;
     }
     if (!active) return;
     app.hook_pending=true;
@@ -517,6 +731,9 @@ static LRESULT CALLBACK controller_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp
         if (wp==WTS_CONSOLE_CONNECT || wp==WTS_REMOTE_CONNECT) app.disconnected=false;
         app.refresh=app.rescan=true;
         return 0;
+    case WM_TIMECHANGE:
+        app.refresh=true;
+        return 0;
     case WM_DISPLAYCHANGE:
     case WM_DPICHANGED:
     case WM_SETTINGCHANGE:
@@ -556,7 +773,10 @@ static void loop(void)
                 events[n++]=s->stage.status;
                 sooner(&deadline,s->stage.started+WD_READY_MS+1);
             }
-            if (s->retry_at && s->decision.action==WD_RUN && !s->broken) sooner(&deadline,s->retry_at);
+            if (s->active && s->active->timer.running && !s->pending && !s->active->ended)
+                sooner(&deadline,s->active->timer.deadline);
+            if (s->retry_at && (s->pending || (s->decision.action==WD_RUN && !s->broken)))
+                sooner(&deadline,s->retry_at);
         }
         uint64_t now=GetTickCount64();
         DWORD timeout=deadline ? (deadline>now ? (DWORD)(deadline-now) : 0u) : INFINITE;
