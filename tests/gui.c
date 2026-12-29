@@ -142,7 +142,16 @@ int wmain(void)
     CHECK(status(&snapshot,0,30,WD_AUTO) && snapshot.pid==GetProcessId(controller));
     int64_t start=wd_clock();
     CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_OPEN},nullptr)));
-    for (int i=0;i<200 && !window;i++) {
+    double accepted=(wd_clock()-start)/1e4;
+    // A second launch, pause and resume must all be handled while the first
+    // window is starting. The job must contain a single library afterwards.
+    CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_OPEN},nullptr)));
+    CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_GLOBAL,.manual=WD_PAUSE},&snapshot)));
+    CHECK(snapshot.manual==WD_PAUSE);
+    CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_GLOBAL,.manual=WD_AUTO},&snapshot)));
+    CHECK(snapshot.manual==WD_AUTO);
+    uint64_t title_deadline=GetTickCount64()+6000;
+    while (!window && GetTickCount64()<title_deadline) {
         HWND w=nullptr;
         while ((w=FindWindowExW(nullptr,w,WD_LIBRARY,nullptr))) {
             DWORD pid;
@@ -159,7 +168,10 @@ int wmain(void)
         if (!window) Sleep(10);
     }
     CHECK(window && ui && wait_button(L"Тихий океан"));
-    printf("open to title %.1f ms\n",(wd_clock()-start)/1e4);
+    printf("open accepted %.1f ms, open to title %.1f ms\n",accepted,(wd_clock()-start)/1e4);
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION members={};
+    CHECK(QueryInformationJobObject(job,JobObjectBasicAccountingInformation,&members,sizeof(members),nullptr));
+    CHECK(members.ActiveProcesses==2);
     CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_OPEN},nullptr)));
     CHECK(invoke(L"Настройки") && invoke(L"24"));
     CHECK(status(&snapshot,0,24,WD_AUTO));
@@ -273,8 +285,7 @@ int wmain(void)
         Sleep(10);
     }
     CHECK(saved.info.trigger==WD_ON_THEME);
-    Sleep(60);
-    CHECK(invoke(L"При входе"));
+    CHECK(invoke(L"При входе") && invoke(L"По кругу") && invoke(L"По теме") && invoke(L"При входе"));
     for (int i=0;i<200;i++) {
         CHECK(wd_list_load(db,saved.info.id,&saved)==S_OK);
         if (saved.info.trigger==WD_ON_SIGNIN) break;

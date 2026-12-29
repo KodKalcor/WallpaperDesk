@@ -635,7 +635,7 @@ static void playlist_view(Library *ui,int bottom)
     button(ui,UI_LIST_ADD,BOX(right-add,82,add,41),small ? 0 : PLUS,L"Добавить шаг",true);
     int left=compact ? width : width-340;
     const int chips[]={88,118,116,117,100,88};
-    int pos=x,mode=ui_list_mode(info);
+    int pos=x,mode=ui->requested_mode && ui->mode_list==info->id ? ui->requested_mode-UI_LIST_MODE : ui_list_mode(info);
     bool events_menu=left<660;
     for (int i=0;i<(events_menu ? WD_DAILY : (int)WD_LEN(chips));i++) {
         chip(ui,UI_LIST_MODE+i,pos,141,chips[i],0,ui_order_name(i),i==mode);

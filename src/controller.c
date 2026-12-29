@@ -56,18 +56,58 @@ static void notify(void)
     if (w) PostMessageW(w,WD_NOTIFY,0,0);
 }
 
+static void reveal_library(void)
+{
+    AllowSetForegroundWindow(GetProcessId(app.library));
+    HWND w=library_window();
+    if (w) PostMessageW(w,WD_NOTIFY,1,0);
+}
+
+static DWORD WINAPI launch_library(void *unused)
+{
+    (void)unused;
+    // CreateProcess can block during a cold launch. Only the worker touches
+    // library_result until it exits. The controller keeps its job alive.
+    wd_spawn(L"DeskLibrary.exe",L"--library",app.job,nullptr,0,&app.library_result);
+    return 0;
+}
+
+static void collect_library(bool closing)
+{
+    if (!app.library_start) return;
+    WaitForSingleObject(app.library_start,INFINITE);
+    CloseHandle(app.library_start);
+    app.library_start=nullptr;
+    app.library=app.library_result;
+    app.library_result=nullptr;
+    if (closing) return;
+    if (app.library) reveal_library();
+    else if (!app.headless) {
+        NOTIFYICONDATAW notice={.cbSize=sizeof(notice),.hWnd=app.window,.uID=ID_TRAY,
+                                 .uFlags=NIF_INFO,.dwInfoFlags=NIIF_ERROR};
+        wd_copy(notice.szInfoTitle,WD_LEN(notice.szInfoTitle),WD_ID);
+        wd_copy(notice.szInfo,WD_LEN(notice.szInfo),
+                L"Не удалось открыть библиотеку. Проверьте, что все файлы приложения распакованы вместе.");
+        Shell_NotifyIconW(NIM_MODIFY,&notice);
+    }
+}
+
 static HRESULT library(void)
 {
+    if (app.library_start) return S_OK;
     if (app.library && WaitForSingleObject(app.library,0)==WAIT_OBJECT_0) {
         CloseHandle(app.library);
         app.library=nullptr;
     }
-    if (!app.library && !wd_spawn(L"DeskLibrary.exe",L"--library",app.job,nullptr,0,&app.library))
+    if (app.library) {
+        reveal_library();
+        return S_OK;
+    }
+    WCHAR path[WD_PATH];
+    if (!wd_sibling(path,L"DeskLibrary.exe") || GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES)
         return WD_E_CRASH;
-    AllowSetForegroundWindow(GetProcessId(app.library));
-    HWND w=library_window();
-    if (w) PostMessageW(w,WD_NOTIFY,1,0);
-    return S_OK;
+    app.library_start=CreateThread(nullptr,0,launch_library,nullptr,0,nullptr);
+    return app.library_start ? S_OK : WD_E_CRASH;
 }
 
 void wd_clear_stage(Slot *s)
@@ -809,7 +849,9 @@ static void loop(void)
         if (app.refresh) continue;
         HANDLE events[2+6*WD_MAX_OUTPUTS]={wd_server_event(app.server)};
         DWORD n=1;
-        if (app.library) events[n++]=app.library;
+        // A start operation and a running library are mutually exclusive.
+        HANDLE library_event=app.library_start ? app.library_start : app.library;
+        if (library_event) events[n++]=library_event;
         uint64_t deadline=wd_server_timeout(app.server);
         for (int i=0;i<app.count;i++) {
             if (app.change) {
@@ -851,9 +893,12 @@ static void loop(void)
             if (wd_server_timeout(app.server) && GetTickCount64()>=wd_server_timeout(app.server))
                 wd_server_pump(app.server);
             app.refresh=true;
-        } else if (app.library && result==WAIT_OBJECT_0+1) {
-            CloseHandle(app.library);
-            app.library=nullptr;
+        } else if (library_event && result==WAIT_OBJECT_0+1) {
+            if (app.library_start) collect_library(false);
+            else {
+                CloseHandle(app.library);
+                app.library=nullptr;
+            }
         } else app.refresh=true;
     }
 }
@@ -890,6 +935,7 @@ static int start(HINSTANCE instance,bool silent,bool safe)
     wd_controls_close();
     tray(NIM_DELETE);
     wd_server_close(app.server);
+    collect_library(true);
     HWND ui=library_window();
     if (ui) PostMessageW(ui,WM_CLOSE,0,0);
     wd_layout_cancel(S_OK);

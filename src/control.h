@@ -52,7 +52,7 @@ typedef struct {
 
 typedef struct {
     HWND window;
-    HANDLE job, library;
+    HANDLE job, library, library_start, library_result;
     WdServer *server;
     WdStore *db;
     WdSettings prefs;
@@ -72,7 +72,7 @@ typedef struct {
     int count, total;
     unsigned topology;
     bool headless, safe, locked, disconnected, sleeping, display_off, battery, saver;
-    bool ending, refresh, rescan, hook_pending, reveal_library;
+    bool ending, refresh, rescan, hook_pending;
     UINT taskbar;
     HPOWERNOTIFY power[3];
     HWINEVENTHOOK hooks[6];

@@ -265,14 +265,41 @@ static unsigned suggested_time(const WdPlaylist *list)
     return m;
 }
 
+static void select_mode(Library *ui,int id)
+{
+    if (!ui->list.info.id) return;
+    if (ui->list_busy) {
+        // Keep only the last choice. It must be applied to the revision
+        // returned by the worker, never to the previous copy of the list.
+        ui->mode_list=ui->list.info.id;
+        ui->requested_mode=id;
+        return;
+    }
+    int mode=id-UI_LIST_MODE;
+    if (mode==ui_list_mode(&ui->list.info)) return;
+    WdPlaylist list=ui->list;
+    list.info.mode=mode<WD_ORDER_COUNT ? (WdOrder)mode : WD_LOOP;
+    list.info.trigger=mode<WD_ORDER_COUNT ? WD_TIMED : (WdTrigger)(mode-WD_ORDER_COUNT+1);
+    submit(ui,JOB_LIST_SAVE,list.info.id,&list,false);
+    if (ui->list_busy) {
+        ui->mode_list=list.info.id;
+        ui->requested_mode=id;
+    }
+}
+
 void ui_lists_received(Library *ui,Task *job)
 {
+    int mode=ui->requested_mode;
+    int64_t target=ui->mode_list;
+    ui->requested_mode=0;
+    ui->mode_list=0;
     ui->list_busy=false;
     if (job->type==JOB_LIST_EXPORT) {
         const WCHAR *text=job->result==HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) ?
             L"Такой файл уже есть. Выберите другое имя." :
             FAILED(job->result) ? wd_error(job->result) : L"Плейлист сохранён в файл";
         ui_toast(ui,text,FAILED(job->result));
+        if (mode && ui->list.info.id==target) select_mode(ui,mode);
         return;
     }
     if (FAILED(job->result)) {
@@ -293,6 +320,7 @@ void ui_lists_received(Library *ui,Task *job)
     if (changed) ui->list_scroll=ui->step=0;
     if (ui->step>=(int)ui->list.info.count) ui->step=ui->list.info.count ? (int)ui->list.info.count-1 : 0;
     if (job->type==JOB_LIST_SAVE) ui->list_reveal=true;
+    if (mode && ui->list.info.id==target) select_mode(ui,mode);
     if (ui->add_media && ui->playlists) {
         if (job->enabled) ui_lists_action(ui,UI_LIST_CHOOSE);
         else ui_lists_action(ui,ui->list.info.id ? UI_LIST_ADD : UI_LIST_NEW);
@@ -315,8 +343,8 @@ void ui_lists_action(Library *ui,int id)
     if (id==UI_LIST_PLAY && ui->list.info.count) { ui_command(ui,WD_PLAY_LIST); return; }
     if (id==UI_LIST_STOP) { ui_command(ui,WD_STOP_LIST); return; }
     if (id==UI_LIST_PREV) { ui_command(ui,WD_PREVIOUS); return; }
-    if (ui->list_busy) return;
     if (id==UI_LIST_IMPORT || id==UI_LIST_EXPORT) {
+        if (ui->list_busy) return;
         transfer(ui,id==UI_LIST_IMPORT);
         return;
     }
@@ -341,17 +369,17 @@ void ui_lists_action(Library *ui,int id)
         DestroyMenu(options);
         if (!id) return;
     }
+    if (id>=UI_LIST_MODE && id<UI_LIST_MODE+WD_ORDER_COUNT+WD_TRIGGER_COUNT-1) {
+        select_mode(ui,id);
+        return;
+    }
+    if (ui->list_busy) return;
     if (id>=UI_STEP && id<UI_STEP+(int)info->count) {
         ui->step=id-UI_STEP;
         ui->list_reveal=true;
         return;
     }
-    if (id>=UI_LIST_MODE && id<UI_LIST_MODE+WD_ORDER_COUNT+WD_TRIGGER_COUNT-1 && info->id) {
-        int mode=id-UI_LIST_MODE;
-        if (mode==ui_list_mode(info)) return;
-        info->mode=mode<WD_ORDER_COUNT ? (WdOrder)mode : WD_LOOP;
-        info->trigger=mode<WD_ORDER_COUNT ? WD_TIMED : (WdTrigger)(mode-WD_ORDER_COUNT+1);
-    } else switch (id) {
+    switch (id) {
     case UI_LIST_CHOOSE: {
         int n=choose_list(ui);
         if (n<0) ui->add_media=0;

@@ -109,8 +109,8 @@ typedef struct {
     bool layouts, layout_busy, layout_current;
     WdLists lists;
     WdPlaylist list;
-    int64_t add_media;
-    int list_scroll,list_max,step;
+    int64_t add_media, mode_list;
+    int list_scroll,list_max,step,requested_mode;
     bool playlists, list_busy, list_reveal;
     Worker worker;
     Batch *batch;
