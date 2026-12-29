@@ -1,0 +1,56 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="WallpaperDesk" Manufacturer="KodKalcor" Version="$(var.Version)"
+           Scope="perUser" UpgradeCode="0AF9B430-DC40-41D6-981A-4E27B605D723"
+           InstallerVersion="500" Language="1049" Codepage="1251" Compressed="yes">
+    <SummaryInformation Description="WallpaperDesk $(var.Version) (Windows x64)" Manufacturer="KodKalcor" Codepage="1251"/>
+    <MajorUpgrade DowngradeErrorMessage="Уже установлена более новая версия WallpaperDesk." Schedule="afterInstallInitialize"/>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium"/>
+    <Icon Id="AppIcon" SourceFile="res\app.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="AppIcon"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/KodKalcor/WallpaperDesk"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="Programs" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="WallpaperDesk">
+          <Component Id="Program" Guid="13EDA98A-E107-4986-8173-BA16388018A7">
+            <RegistryValue Root="HKCU" Key="Software\KodKalcor\WallpaperDesk" Name="InstallDir"
+                           Value="[INSTALLFOLDER]" Type="string" KeyPath="yes"/>
+            <File Id="ProgramExe" Source="$(var.Stage)\WallpaperDesk.exe"/>
+            <File Id="LibraryExe" Source="$(var.Stage)\DeskLibrary.exe"/>
+            <File Id="PhotoExe" Source="$(var.Stage)\DeskPhoto.exe"/>
+            <File Id="VideoExe" Source="$(var.Stage)\DeskVideo.exe"/>
+            <File Id="CommandExe" Source="$(var.Stage)\wdctl.exe"/>
+            <File Id="License" Source="$(var.Stage)\LICENSE"/>
+            <File Id="Help" Source="$(var.Stage)\START.txt"/>
+            <Shortcut Id="Launch" Directory="ProgramMenuFolder" Name="WallpaperDesk"
+                      Target="[#ProgramExe]" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon"/>
+            <RemoveFolder Id="RemoveInstalled" On="uninstall"/>
+          </Component>
+          <Directory Id="EXAMPLES" Name="examples">
+            <Component Id="Wallpapers" Guid="1C994B08-C8AA-41C8-A48F-42B9AC1A5A9B">
+              <RegistryValue Root="HKCU" Key="Software\KodKalcor\WallpaperDesk" Name="Examples"
+                             Value="1" Type="integer" KeyPath="yes"/>
+              <File Id="Lake" Source="$(var.Stage)\examples\Горное озеро.png"/>
+              <File Id="Wind" Source="$(var.Stage)\examples\Морской ветер.png"/>
+              <File Id="Maple" Source="$(var.Stage)\examples\Клёны под дождём.png"/>
+              <File Id="Dunes" Source="$(var.Stage)\examples\Закат в пустыне.mp4"/>
+              <File Id="Silk" Source="$(var.Stage)\examples\Шёлковые нити.mp4"/>
+              <File Id="North" Source="$(var.Stage)\examples\Северное сияние.mp4"/>
+              <RemoveFolder Id="RemoveExamples" On="uninstall"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Title="WallpaperDesk" Level="1">
+      <ComponentRef Id="Program"/>
+      <ComponentRef Id="Wallpapers"/>
+    </Feature>
+    <CustomAction Id="RemoveStartup" FileRef="CommandExe" ExeCommand="--remove-startup"
+                  Execute="deferred" Impersonate="yes" Return="ignore"/>
+    <InstallExecuteSequence>
+      <Custom Action="RemoveStartup" Before="RemoveFiles"
+              Condition="Installed AND REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE"/>
+    </InstallExecuteSequence>
+  </Package>
+</Wix>
