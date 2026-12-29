@@ -24,3 +24,5 @@
 *.p12
 *.dpapi
 compile_commands.json
+__pycache__/
+*.pyc
