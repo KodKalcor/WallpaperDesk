@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk+" version="3.24"/>
+  <object class="GtkAdjustment" id="duration">
+    <property name="value">0</property><property name="lower">0</property><property name="upper">86400</property><property name="step-increment">1</property><property name="page-increment">10</property>
+  </object>
+  <object class="GtkAdjustment" id="level">
+    <property name="value">0</property><property name="lower">0</property><property name="upper">100</property><property name="step-increment">1</property><property name="page-increment">10</property>
+  </object>
+  <object class="GtkWindow" id="window">
+    <property name="title">WallpaperDesk</property><property name="default-width">930</property><property name="default-height">660</property><property name="window-position">center</property><property name="icon-name">wallpaperdesk</property>
+    <child>
+      <object class="GtkBox">
+        <property name="orientation">vertical</property><property name="spacing">0</property>
+        <child>
+          <object class="GtkBox">
+            <property name="orientation">horizontal</property><property name="spacing">10</property><property name="margin-start">20</property><property name="margin-end">20</property><property name="margin-top">14</property><property name="margin-bottom">14</property>
+            <style><class name="heading"/></style>
+            <child>
+              <object class="GtkLabel">
+                <property name="label">WallpaperDesk</property><property name="xalign">0</property><property name="hexpand">1</property>
+                <style><class name="brand"/></style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="open">
+                <property name="label">Открыть…</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="save">
+                <property name="label">Сохранить…</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkSeparator">
+            <property name="orientation">horizontal</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkBox">
+            <property name="orientation">vertical</property><property name="spacing">14</property><property name="margin-start">20</property><property name="margin-end">20</property><property name="margin-top">17</property><property name="margin-bottom">12</property>
+            <child>
+              <object class="GtkBox">
+                <property name="orientation">horizontal</property><property name="spacing">18</property><property name="vexpand">1</property>
+                <child>
+                  <object class="GtkBox">
+                    <property name="orientation">vertical</property><property name="spacing">12</property><property name="hexpand">1</property>
+                    <child>
+                      <object class="GtkBox">
+                        <property name="orientation">horizontal</property><property name="spacing">8</property>
+                        <child>
+                          <object class="GtkLabel">
+                            <property name="label">Шаги плейлиста</property><property name="xalign">0</property><property name="hexpand">1</property>
+                            <style><class name="title"/></style>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkComboBoxText" id="order">
+                            <property name="active">0</property>
+                            <items><item>По кругу</item><item>Перемешать</item><item>Один проход</item><item>По времени</item></items>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkScrolledWindow" id="scroll">
+                        <property name="hscrollbar-policy">never</property><property name="min-content-width">350</property><property name="min-content-height">173</property><property name="vexpand">1</property><property name="hexpand">1</property>
+                        <style><class name="library"/></style>
+                        <child>
+                          <object class="GtkListBox" id="playlist">
+                            <property name="selection-mode">single</property><property name="activate-on-single-click">0</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkBox">
+                        <property name="orientation">horizontal</property><property name="spacing">8</property>
+                        <child>
+                          <object class="GtkButton" id="add">
+                            <property name="label">+  Добавить файлы</property><property name="hexpand">1</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkButton" id="up">
+                            <property name="label">↑</property><property name="tooltip-text">Выше</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkButton" id="down">
+                            <property name="label">↓</property><property name="tooltip-text">Ниже</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkButton" id="remove">
+                            <property name="label">Удалить</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkSeparator">
+                    <property name="orientation">vertical</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkBox">
+                    <property name="orientation">vertical</property><property name="spacing">9</property><property name="width-request">270</property>
+                    <child>
+                      <object class="GtkImage" id="preview">
+                        <property name="height-request">165</property><property name="width-request">352</property>
+                        <style><class name="photo"/></style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkLabel" id="item">
+                        <property name="label">Выберите файлы</property><property name="xalign">0</property><property name="max-width-chars">28</property><property name="ellipsize">middle</property>
+                        <style><class name="title"/></style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkComboBoxText" id="fit">
+                        <property name="active">0</property><property name="hexpand">1</property>
+                        <items><item>Заполнить</item><item>Вписать</item><item>Растянуть</item><item>По центру</item></items>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkBox">
+                        <property name="orientation">horizontal</property><property name="spacing">10</property>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">vertical</property><property name="spacing">4</property><property name="hexpand">1</property>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">Секунды</property><property name="xalign">0</property>
+                                <style><class name="hint"/></style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkSpinButton" id="seconds">
+                                <property name="adjustment">duration</property><property name="numeric">1</property><property name="width-chars">6</property><property name="hexpand">1</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">vertical</property><property name="spacing">4</property>
+                            <child>
+                              <object class="GtkLabel">
+                                <property name="label">Время</property><property name="xalign">0</property>
+                                <style><class name="hint"/></style>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkEntry" id="clock">
+                                <property name="text">00:00</property><property name="max-length">5</property><property name="width-chars">7</property><property name="max-width-chars">7</property>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label">0 с — до конца видео или 1 мин. для фото</property><property name="xalign">0</property>
+                        <style><class name="hint"/></style>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="GtkSeparator">
+                <property name="orientation">horizontal</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkBox">
+                <property name="orientation">horizontal</property><property name="spacing">14</property>
+                <child>
+                  <object class="GtkBox">
+                    <property name="orientation">vertical</property><property name="spacing">4</property>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label">Рабочий стол</property><property name="xalign">0</property>
+                        <style><class name="hint"/></style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkComboBoxText" id="backend">
+                        <property name="active">0</property><property name="hexpand">1</property>
+                        <items><item>Автоматически</item><item>X11</item><item>Wayland</item><item>GNOME · фото</item><item>KDE · фото</item><item>Окно просмотра</item></items>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkBox">
+                    <property name="orientation">vertical</property><property name="spacing">4</property>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label">Экран</property><property name="xalign">0</property>
+                        <style><class name="hint"/></style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkEntry" id="screen">
+                        <property name="width-chars">11</property><property name="max-width-chars">20</property><property name="placeholder-text">Все</property><property name="tooltip-text">В X11 — номер, в Wayland — имя выхода</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkBox">
+                    <property name="orientation">vertical</property><property name="spacing">4</property>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label">Декодирование</property><property name="xalign">0</property>
+                        <style><class name="hint"/></style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkComboBoxText" id="decoder">
+                        <property name="active">0</property>
+                        <items><item>Авто</item><item>VA-API</item><item>NVDEC</item><item>VDPAU</item><item>Vulkan</item><item>Программное</item></items>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkBox">
+                    <property name="orientation">vertical</property><property name="spacing">4</property><property name="hexpand">1</property>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label">Громкость · 0 — без звука</property><property name="xalign">0</property>
+                        <style><class name="hint"/></style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkScale" id="volume">
+                        <property name="adjustment">level</property><property name="orientation">horizontal</property><property name="digits">0</property><property name="value-pos">right</property><property name="hexpand">1</property><property name="width-request">165</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="GtkBox">
+                <property name="orientation">horizontal</property><property name="spacing">8</property>
+                <child>
+                  <object class="GtkLabel" id="status">
+                    <property name="label">Готово</property><property name="xalign">0</property><property name="ellipsize">end</property><property name="hexpand">1</property><property name="max-width-chars">54</property>
+                    <style><class name="hint"/></style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkButton" id="previous">
+                    <property name="label">←</property><property name="tooltip-text">Предыдущий шаг</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkButton" id="pause">
+                    <property name="label">Пауза</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkButton" id="next">
+                    <property name="label">→</property><property name="tooltip-text">Следующий шаг</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkButton" id="stop">
+                    <property name="label">Стоп</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkButton" id="apply">
+                    <property name="label">Запустить</property>
+                    <style><class name="suggested-action"/></style>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel">
+                <property name="label">Разработчик — KodKalcor   ·   Издатель — VARNETH INTERACTIVE</property><property name="xalign">0.5</property>
+                <style><class name="credit"/></style>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>

@@ -1,0 +1,593 @@
+#include "gui.h"
+#include "x11.h"
+#include <gtk/gtk.h>
+#include <glib-unix.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <locale.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
+static const unsigned char interface[]={
+#embed "control.ui"
+};
+static const unsigned char theme[]={
+#embed "control.css"
+};
+
+// GTK is loaded only by the optional control window. The player runs before
+// any GTK initialization in its own process and can be used without GTK.
+#define GTK_API(F) F(gtk_init_check) F(gtk_main) F(gtk_main_quit) F(gtk_builder_new_from_string) \
+    F(gtk_builder_get_object) F(gtk_widget_show_all) F(gtk_widget_destroy) F(gtk_widget_set_sensitive) \
+    F(gtk_widget_set_tooltip_text) F(gtk_button_set_label) F(gtk_entry_set_text) F(gtk_entry_get_text) \
+    F(gtk_combo_box_set_active) F(gtk_combo_box_get_active) F(gtk_spin_button_set_value) \
+    F(gtk_spin_button_get_value_as_int) F(gtk_range_set_value) F(gtk_range_get_value) \
+    F(gtk_label_new) F(gtk_label_set_text) F(gtk_label_set_xalign) F(gtk_label_set_ellipsize) \
+    F(gtk_label_set_max_width_chars) F(gtk_list_box_insert) F(gtk_list_box_get_row_at_index) \
+    F(gtk_list_box_select_row) F(gtk_list_box_row_get_index) F(gtk_list_box_set_placeholder) \
+    F(gtk_bin_get_child) F(gtk_css_provider_new) F(gtk_css_provider_load_from_data) \
+    F(gtk_style_context_add_provider_for_screen) F(gdk_screen_get_default) F(gtk_image_clear) \
+    F(gtk_image_set_from_pixbuf) F(gtk_image_set_from_icon_name) F(gdk_pixbuf_new) \
+    F(gdk_pixbuf_get_rowstride) F(gdk_pixbuf_get_pixels) F(gtk_file_chooser_dialog_new) \
+    F(gtk_file_chooser_set_select_multiple) F(gtk_file_chooser_get_filenames) F(gtk_file_chooser_get_filename) \
+    F(gtk_file_chooser_set_current_name) F(gtk_file_chooser_set_do_overwrite_confirmation) \
+    F(gtk_file_filter_new) F(gtk_file_filter_set_name) F(gtk_file_filter_add_pattern) \
+    F(gtk_file_chooser_add_filter) F(gtk_dialog_run) F(g_object_unref) F(g_free) F(g_slist_free) \
+    F(g_signal_connect_data) F(g_child_watch_add) F(g_unix_fd_add) F(g_source_remove) F(g_get_user_runtime_dir)
+#define FIELD(name) typeof(&name) name;
+static struct { GTK_API(FIELD) } ui;
+
+static bool load(void)
+{
+    void *lib=dlopen("libgtk-3.so.0",RTLD_NOW|RTLD_LOCAL);
+    if (!lib) lib=dlopen("libgtk-3.so",RTLD_NOW|RTLD_LOCAL);
+    if (!lib) return false;
+#define LOAD(name) do { \
+    void *fn=dlsym(lib,#name); \
+    static_assert(sizeof(fn)==sizeof(ui.name)); \
+    if (!fn) return false; \
+    memcpy(&ui.name,&fn,sizeof(fn)); \
+} while (0);
+    GTK_API(LOAD)
+    return true;
+}
+
+typedef struct {
+    GtkBuilder *builder;
+    WdOptions *o;
+    const char *executable;
+    int selected,control;
+    pid_t pid;
+    guint fd_source;
+    bool updating,paused,stopping,quitting,restart,ready;
+    char *session;
+} Panel;
+
+#define GET(id) ui.gtk_builder_get_object(p->builder,id)
+#define WIDGET(id) ((GtkWidget *)GET(id))
+#define ENTRY(id) ((GtkEntry *)GET(id))
+#define BUTTON(id) ((GtkButton *)GET(id))
+#define COMBO(id) ((GtkComboBox *)GET(id))
+#define LIST ((GtkListBox *)GET("playlist"))
+#define SPIN ((GtkSpinButton *)GET("seconds"))
+#define VOLUME ((GtkRange *)GET("volume"))
+#define CONNECT(id,event,fn) ui.g_signal_connect_data(GET(id),event,G_CALLBACK(fn),p,nullptr,0)
+
+static const char *base(const char *file)
+{
+    const char *pos=file ? strrchr(file,'/') : nullptr;
+    return pos ? pos+1 : file ? file : "Недоступный файл";
+}
+
+static void status(Panel *p,const char *text)
+{
+    ui.gtk_label_set_text((GtkLabel *)GET("status"),text);
+    ui.gtk_widget_set_tooltip_text(WIDGET("status"),text);
+}
+
+static bool selected(Panel *p)
+{
+    return p->selected>=0 && (unsigned)p->selected<p->o->plan.deck.count;
+}
+
+static void controls(Panel *p)
+{
+    WdPlan *plan=&p->o->plan;
+    bool edit=selected(p),playing=p->pid>0 && !p->stopping;
+    ui.gtk_widget_set_sensitive(WIDGET("remove"),edit);
+    ui.gtk_widget_set_sensitive(WIDGET("up"),edit && p->selected>0);
+    ui.gtk_widget_set_sensitive(WIDGET("down"),edit && p->selected+1<(int)plan->deck.count);
+    ui.gtk_widget_set_sensitive(WIDGET("fit"),edit);
+    ui.gtk_widget_set_sensitive(WIDGET("seconds"),edit && plan->mode!=WD_DAILY);
+    ui.gtk_widget_set_sensitive(WIDGET("clock"),edit);
+    ui.gtk_widget_set_sensitive(WIDGET("apply"),plan->deck.count && !p->stopping);
+    ui.gtk_widget_set_sensitive(WIDGET("save"),plan->deck.count>0);
+    ui.gtk_widget_set_sensitive(WIDGET("previous"),playing && p->ready);
+    ui.gtk_widget_set_sensitive(WIDGET("pause"),playing && p->ready);
+    ui.gtk_widget_set_sensitive(WIDGET("next"),playing && p->ready);
+    ui.gtk_widget_set_sensitive(WIDGET("stop"),playing);
+    ui.gtk_button_set_label(BUTTON("apply"),p->pid>0 ? "Применить" : "Запустить");
+    ui.gtk_button_set_label(BUTTON("pause"),p->paused ? "Продолжить" : "Пауза");
+}
+
+static void preview(Panel *p)
+{
+    GtkImage *panel=(GtkImage *)GET("preview");
+    ui.gtk_image_clear(panel);
+    if (!selected(p)) return;
+    WdPlan *plan=&p->o->plan;
+    const char *path=plan->paths[p->selected];
+    if (!path) return;
+    if (p->o->video[p->selected]) {
+        ui.gtk_image_set_from_icon_name(panel,"media-playback-start-symbolic",GTK_ICON_SIZE_DIALOG);
+        return;
+    }
+    enum { W=352,H=165 };
+    uint32_t *pixels=calloc(W*H,sizeof(uint32_t));
+    if (pixels && wd_photo_pixels(path,plan->deck.steps[p->selected].fit,W,H,pixels)) {
+        GdkPixbuf *photo=ui.gdk_pixbuf_new(GDK_COLORSPACE_RGB,FALSE,8,W,H);
+        if (photo) {
+            unsigned char *data=ui.gdk_pixbuf_get_pixels(photo);
+            int stride=ui.gdk_pixbuf_get_rowstride(photo);
+            for (int y=0;y<H;y++) for (int x=0;x<W;x++) {
+                uint32_t rgb=pixels[y*W+x];
+                unsigned char *rgb8=data+y*stride+x*3;
+                rgb8[0]=(unsigned char)(rgb>>16);
+                rgb8[1]=(unsigned char)(rgb>>8);
+                rgb8[2]=(unsigned char)rgb;
+            }
+            ui.gtk_image_set_from_pixbuf(panel,photo);
+            ui.g_object_unref(photo);
+        }
+    }
+    free(pixels);
+}
+
+static void show_item(Panel *p,int index)
+{
+    p->updating=true;
+    p->selected=index;
+    WdPlan *plan=&p->o->plan;
+    bool valid=selected(p);
+    WdStep step=valid ? plan->deck.steps[index] : (WdStep){};
+    ui.gtk_label_set_text((GtkLabel *)GET("item"),valid ? base(plan->paths[index]) : "Выберите файлы");
+    ui.gtk_combo_box_set_active(COMBO("fit"),step.fit);
+    ui.gtk_spin_button_set_value(SPIN,step.seconds);
+    char time[24];
+    snprintf(time,sizeof(time),"%02u:%02u",step.minute/60,step.minute%60);
+    ui.gtk_entry_set_text(ENTRY("clock"),time);
+    controls(p);
+    preview(p);
+    p->updating=false;
+}
+
+static void selected_item(GtkListBox *box,GtkListBoxRow *row,Panel *p)
+{
+    (void)box;
+    if (!p->updating) show_item(p,row ? ui.gtk_list_box_row_get_index(row) : -1);
+}
+
+static void row_text(Panel *p,int index,GtkLabel *label)
+{
+    WdPlan *plan=&p->o->plan;
+    WdStep step=plan->deck.steps[index];
+    char detail[64],text[1600];
+    if (plan->mode==WD_DAILY) snprintf(detail,sizeof(detail),"%02u:%02u",step.minute/60,step.minute%60);
+    else if (step.seconds) snprintf(detail,sizeof(detail),"%u с",step.seconds);
+    else snprintf(detail,sizeof(detail),"%s",p->o->video[index] ? "До конца" : "60 с");
+    snprintf(text,sizeof(text),"%02d     %s    ·    %s",index+1,detail,base(plan->paths[index]));
+    ui.gtk_label_set_text(label,text);
+}
+
+static void redraw(Panel *p,int select)
+{
+    p->updating=true;
+    GtkListBoxRow *row;
+    while ((row=ui.gtk_list_box_get_row_at_index(LIST,0))) ui.gtk_widget_destroy((GtkWidget *)row);
+    WdPlan *plan=&p->o->plan;
+    for (unsigned i=0;i<plan->deck.count;i++) {
+        GtkWidget *label=ui.gtk_label_new(nullptr);
+        ui.gtk_label_set_xalign((GtkLabel *)label,0);
+        ui.gtk_label_set_max_width_chars((GtkLabel *)label,41);
+        ui.gtk_label_set_ellipsize((GtkLabel *)label,PANGO_ELLIPSIZE_MIDDLE);
+        row_text(p,(int)i,(GtkLabel *)label);
+        ui.gtk_list_box_insert(LIST,label,-1);
+        ui.gtk_widget_set_tooltip_text(label,plan->paths[i]);
+    }
+    int n=(int)plan->deck.count;
+    if (select<0) select=0;
+    if (select>=n) select=n-1;
+    ui.gtk_combo_box_set_active(COMBO("order"),plan->mode);
+    ui.gtk_widget_show_all(WIDGET("playlist"));
+    if (n) ui.gtk_list_box_select_row(LIST,ui.gtk_list_box_get_row_at_index(LIST,select));
+    show_item(p,select);
+}
+
+static bool update(Panel *p)
+{
+    if (!selected(p)) return true;
+    WdStep *step=&p->o->plan.deck.steps[p->selected];
+    int minute=wd_plan_time(ui.gtk_entry_get_text(ENTRY("clock")));
+    if (minute<0) { status(p,"Введите время в формате ЧЧ:ММ"); return false; }
+    step->minute=(unsigned)minute;
+    step->seconds=(unsigned)ui.gtk_spin_button_get_value_as_int(SPIN);
+    step->fit=(WdFit)ui.gtk_combo_box_get_active(COMBO("fit"));
+    return true;
+}
+
+static void changed(GtkWidget *widget,Panel *p)
+{
+    if (p->updating) return;
+    if (widget==WIDGET("order")) {
+        p->o->plan.mode=(WdOrder)ui.gtk_combo_box_get_active(COMBO("order"));
+        redraw(p,p->selected);
+    } else if (selected(p) && update(p)) {
+        GtkListBoxRow *row=ui.gtk_list_box_get_row_at_index(LIST,p->selected);
+        if (row) row_text(p,p->selected,(GtkLabel *)ui.gtk_bin_get_child((GtkBin *)row));
+        if (widget==WIDGET("fit")) preview(p);
+    }
+}
+
+static void move(Panel *p,int delta)
+{
+    WdPlan *plan=&p->o->plan;
+    int i=p->selected,j=i+delta;
+    if (!selected(p) || j<0 || j>=(int)plan->deck.count) return;
+    if (delta) {
+        char *path=plan->paths[i];
+        WdStep step=plan->deck.steps[i];
+        bool video=p->o->video[i];
+        plan->paths[i]=plan->paths[j];
+        plan->paths[j]=path;
+        plan->deck.steps[i]=plan->deck.steps[j];
+        plan->deck.steps[j]=step;
+        p->o->video[i]=p->o->video[j];
+        p->o->video[j]=video;
+    } else {
+        free(plan->paths[i]);
+        size_t rest=--plan->deck.count-(unsigned)i;
+        memmove(plan->paths+i,plan->paths+i+1,rest*sizeof(*plan->paths));
+        memmove(plan->deck.steps+i,plan->deck.steps+i+1,rest*sizeof(WdStep));
+        memmove(p->o->video+i,p->o->video+i+1,rest*sizeof(bool));
+        plan->paths[plan->deck.count]=nullptr;
+    }
+    for (unsigned k=0;k<plan->deck.count;k++) plan->deck.steps[k].asset=k+1;
+    redraw(p,j);
+}
+
+static bool valid(Panel *p)
+{
+    WdPlan *plan=&p->o->plan;
+    if (!update(p)) return false;
+    if (!wd_steps_valid(plan->deck.steps,plan->deck.count,plan->mode)) {
+        status(p,"В расписании каждому шагу нужно своё время");
+        return false;
+    }
+    for (unsigned i=0;i<plan->deck.count;i++) if (!plan->paths[i]) {
+        status(p,"Замените недоступный файл в списке");
+        return false;
+    }
+    return true;
+}
+
+static void save(Panel *p,const char *path)
+{
+    size_t size=strlen(path)+15;
+    char *temp=malloc(size);
+    char *folder=strdup(path);
+    bool ok=false;
+    if (temp && folder) {
+        char *slash=strrchr(folder,'/');
+        if (slash) *slash=0;
+        snprintf(temp,size,"%s.XXXXXX",path);
+        int fd=mkstemp(temp);
+        if (fd>=0) {
+            ok=wd_plan_write(&p->o->plan,fd,folder) && !rename(temp,path);
+            if (!ok) unlink(temp);
+        }
+    }
+    free(temp);
+    free(folder);
+    status(p,ok ? "Плейлист сохранён" : "Не удалось записать файл");
+}
+
+static void add(Panel *p,GSList *files)
+{
+    WdPlan *plan=&p->o->plan;
+    unsigned first=plan->deck.count,skipped=0;
+    for (GSList *it=files;it;it=it->next) {
+        const char *path=it->data;
+        WdOptions single;
+        wd_options_init(&single);
+        unsigned minute=plan->deck.count ? (plan->deck.steps[plan->deck.count-1].minute+60)%1440 : 360;
+        bool used[1440]={};
+        for (unsigned i=0;i<plan->deck.count;i++) used[plan->deck.steps[i].minute]=true;
+        while (used[minute]) minute=(minute+1)%1440;
+        if (wd_plan_add(&single.plan,path,0,0,WD_COVER) && !wd_options_resolve(&single,nullptr) &&
+            wd_plan_add(plan,single.plan.paths[0],0,minute,WD_COVER))
+            p->o->video[plan->deck.count-1]=single.video[0];
+        else skipped++;
+        wd_plan_release(&single.plan);
+    }
+    redraw(p,(int)first);
+    status(p,skipped ? "Часть файлов пропущена. Проверьте формат и лимит 512 шагов." : "Файлы добавлены");
+}
+
+static void file_dialog(Panel *p,bool media,bool writing)
+{
+    if (writing && !valid(p)) return;
+    GtkWidget *dialog=ui.gtk_file_chooser_dialog_new(
+        media ? "Добавить фото и видео" : writing ? "Сохранить плейлист" : "Открыть плейлист",
+        (GtkWindow *)GET("window"),writing ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN,
+        "Отмена",GTK_RESPONSE_CANCEL,writing ? "Сохранить" : "Открыть",GTK_RESPONSE_ACCEPT,(void *)0);
+    GtkFileChooser *chooser=(GtkFileChooser *)dialog;
+    if (media) ui.gtk_file_chooser_set_select_multiple(chooser,TRUE);
+    else {
+        GtkFileFilter *filter=ui.gtk_file_filter_new();
+        ui.gtk_file_filter_set_name(filter,"WallpaperDesk (*.wdlist)");
+        ui.gtk_file_filter_add_pattern(filter,"*.wdlist");
+        ui.gtk_file_chooser_add_filter(chooser,filter);
+    }
+    if (writing) {
+        ui.gtk_file_chooser_set_current_name(chooser,"Плейлист.wdlist");
+        ui.gtk_file_chooser_set_do_overwrite_confirmation(chooser,TRUE);
+    }
+    if (ui.gtk_dialog_run((GtkDialog *)dialog)==GTK_RESPONSE_ACCEPT) {
+        if (media) {
+            GSList *files=ui.gtk_file_chooser_get_filenames(chooser);
+            add(p,files);
+            for (GSList *it=files;it;it=it->next) ui.g_free(it->data);
+            ui.g_slist_free(files);
+        } else {
+            char *path=ui.gtk_file_chooser_get_filename(chooser);
+            if (!path) status(p,"Выберите локальный файл");
+            else if (writing) {
+                size_t len=strlen(path);
+                if (len>=7 && !strcasecmp(path+len-7,".wdlist")) save(p,path);
+                else status(p,"Сохраните файл с расширением .wdlist");
+            }
+            else {
+                WdOptions incoming;
+                wd_options_init(&incoming);
+                incoming.check=true;
+                if (!wd_options_resolve(&incoming,path)) {
+                    wd_plan_release(&p->o->plan);
+                    p->o->plan=incoming.plan;
+                    memcpy(p->o->video,incoming.video,sizeof(p->o->video));
+                    redraw(p,0);
+                    status(p,"Плейлист открыт");
+                } else {
+                    wd_plan_release(&incoming.plan);
+                    status(p,"Проверьте пути и формат плейлиста");
+                }
+            }
+            ui.g_free(path);
+        }
+    }
+    ui.gtk_widget_destroy(dialog);
+}
+
+static const char *const decoders[]={"auto-safe","vaapi","nvdec","vdpau","vulkan","no"};
+
+static gboolean notice(int fd,GIOCondition condition,gpointer data)
+{
+    (void)condition;
+    Panel *p=data;
+    WdEvent ev;
+    while (recv(fd,&ev,sizeof(ev),MSG_DONTWAIT)==sizeof(ev)) {
+        char text[256];
+        switch (ev.code) {
+        case WD_READY_STEP:
+            p->ready=true;
+            snprintf(text,sizeof(text),"Показ идёт  ·  Шаг %u",ev.position);
+            status(p,text);
+            break;
+        case WD_BAD_STEP:
+            snprintf(text,sizeof(text),"Шаг %u не открылся",ev.position);
+            status(p,text);
+            break;
+        case WD_HELD: p->paused=true; status(p,"На паузе"); break;
+        case WD_RESUME: p->paused=false; status(p,"Показ продолжается"); break;
+        default: status(p,"Проверьте файлы, рабочий стол и зависимости"); break;
+        }
+    }
+    controls(p);
+    return G_SOURCE_CONTINUE;
+}
+
+static void stop(Panel *p)
+{
+    if (p->pid<=0 || p->stopping) return;
+    p->stopping=true;
+    kill(p->pid,SIGTERM);
+    controls(p);
+}
+
+static void release_session(Panel *p)
+{
+    if (p->session) { unlink(p->session); free(p->session); p->session=nullptr; }
+    if (p->fd_source) ui.g_source_remove(p->fd_source);
+    p->fd_source=0;
+    if (p->control>=0) close(p->control);
+    p->control=-1;
+}
+
+static void start(Panel *p);
+
+static void finished(GPid pid,int result,gpointer data)
+{
+    Panel *p=data;
+    if (p->pid!=pid) return;
+    bool stopped=p->stopping;
+    p->pid=0;
+    p->paused=p->stopping=p->ready=false;
+    release_session(p);
+    if (p->quitting) { ui.gtk_main_quit(); return; }
+    controls(p);
+    if (p->restart) { p->restart=false; start(p); return; }
+    if (stopped) status(p,"Показ остановлен");
+    else if (!WIFEXITED(result) || WEXITSTATUS(result))
+        status(p,"Проверьте файлы, рабочий стол и зависимости");
+    else status(p,"Готово");
+}
+
+static void start(Panel *p)
+{
+    if (!valid(p)) return;
+    WdBackend backend=(WdBackend)ui.gtk_combo_box_get_active(COMBO("backend"));
+    const char *screen=ui.gtk_entry_get_text(ENTRY("screen"));
+    bool wayland=backend==WD_WAYLAND || (backend==WD_DESKTOP && getenv("WAYLAND_DISPLAY"));
+    bool x=backend==WD_X11 || (backend==WD_DESKTOP && !wayland);
+    if (x && *screen && wd_decimal(screen,64)<1) {
+        status(p,"Укажите номер экрана X11 или оставьте поле пустым");
+        return;
+    }
+    if (backend==WD_GNOME || backend==WD_KDE)
+        for (unsigned i=0;i<p->o->plan.deck.count;i++) if (p->o->video[i]) {
+            status(p,"Здесь доступны только фотографии. Для видео выберите окно просмотра.");
+            return;
+        }
+    if (p->pid>0) { p->restart=true; stop(p); return; }
+    const char *dir=ui.g_get_user_runtime_dir();
+    if (!dir || dir[0]!='/') { status(p,"Недоступна папка сеанса"); return; }
+    char *session=malloc(strlen(dir)+40);
+    if (!session) return;
+    sprintf(session,"%s/wallpaperdesk-XXXXXX",dir);
+    int fd=mkstemp(session);
+    if (fd<0) { free(session); status(p,"Не удалось создать файл сеанса"); return; }
+    p->session=session;
+    if (!wd_plan_write(&p->o->plan,fd,nullptr)) goto error;
+    int pair[2];
+    if (socketpair(AF_UNIX,SOCK_DGRAM,0,pair)) goto error;
+    p->control=pair[0];
+    fcntl(pair[0],F_SETFD,FD_CLOEXEC);
+    fcntl(pair[1],F_SETFD,FD_CLOEXEC);
+    char volume[12];
+    snprintf(volume,sizeof(volume),"%d",(int)ui.gtk_range_get_value(VOLUME));
+    const char *args[24];
+    int n=0;
+    args[n++]=p->executable;
+    args[n++]="--panel-child";
+    args[n++]="--backend";
+    args[n++]=wd_backend_name(backend);
+    args[n++]="--volume";
+    args[n++]=volume;
+    args[n++]="--hwdec";
+    args[n++]=decoders[ui.gtk_combo_box_get_active(COMBO("decoder"))];
+    if (p->o->software) args[n++]="--software";
+    if (p->o->verbose) args[n++]="--verbose";
+    if (!p->o->auto_pause) args[n++]="--no-auto-pause";
+    if ((x || wayland) && *screen) {
+        args[n++]=wayland ? "--output" : "--screen";
+        args[n++]=screen;
+    }
+    args[n++]="--playlist";
+    args[n++]=session;
+    args[n]=nullptr;
+    posix_spawn_file_actions_t actions;
+    int e=posix_spawn_file_actions_init(&actions);
+    if (!e) {
+        e=posix_spawn_file_actions_adddup2(&actions,pair[1],3);
+        if (!e) e=posix_spawnp(&p->pid,p->executable,&actions,nullptr,(char *const *)args,environ);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    close(pair[1]);
+    if (e) { p->pid=0; goto error; }
+    p->fd_source=ui.g_unix_fd_add(p->control,G_IO_IN,notice,p);
+    ui.g_child_watch_add(p->pid,finished,p);
+    controls(p);
+    status(p,"Запуск показа…");
+    return;
+error:
+    release_session(p);
+    status(p,"Не удалось запустить проигрыватель");
+}
+
+static void volume(GtkRange *range,Panel *p)
+{
+    unsigned char n=(unsigned char)ui.gtk_range_get_value(range);
+    if (p->control>=0) {
+        ssize_t ignored=send(p->control,&n,1,MSG_DONTWAIT);
+        (void)ignored;
+    }
+}
+
+static void clicked(GtkWidget *widget,Panel *p)
+{
+    if (widget==WIDGET("add")) file_dialog(p,true,false);
+    else if (widget==WIDGET("save")) file_dialog(p,false,true);
+    else if (widget==WIDGET("open")) file_dialog(p,false,false);
+    else if (widget==WIDGET("up")) move(p,-1);
+    else if (widget==WIDGET("down")) move(p,1);
+    else if (widget==WIDGET("remove")) move(p,0);
+    else if (widget==WIDGET("apply")) start(p);
+    else if (p->pid>0) {
+        if (widget==WIDGET("stop")) stop(p);
+        if (widget==WIDGET("next")) kill(p->pid,SIGUSR1);
+        if (widget==WIDGET("previous")) kill(p->pid,SIGUSR2);
+        if (widget==WIDGET("pause")) kill(p->pid,SIGHUP);
+    }
+}
+
+static gboolean closing(GtkWidget *widget,GdkEvent *event,Panel *p)
+{
+    (void)widget; (void)event;
+    p->quitting=true;
+    if (p->pid>0) stop(p);
+    else ui.gtk_main_quit();
+    return TRUE;
+}
+
+int wd_gui(const char *executable,WdOptions *initial)
+{
+    if (!load() || !ui.gtk_init_check(nullptr,nullptr)) {
+        fputs("The editor needs GTK 3.24 and a graphical session. For CLI options use --help.\n",stderr);
+        return 1;
+    }
+    setlocale(LC_NUMERIC,"C");
+    Panel panel={.o=initial,.executable=executable,.control=-1,.selected=-1},*p=&panel;
+    p->builder=ui.gtk_builder_new_from_string((const char *)interface,sizeof(interface));
+    if (!p->builder) return 1;
+    GtkCssProvider *css=ui.gtk_css_provider_new();
+    ui.gtk_css_provider_load_from_data(css,(const char *)theme,sizeof(theme),nullptr);
+    ui.gtk_style_context_add_provider_for_screen(ui.gdk_screen_get_default(),(GtkStyleProvider *)css,
+                                                  GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    ui.g_object_unref(css);
+    GtkWidget *empty=ui.gtk_label_new("Добавьте фото и видео или откройте плейлист");
+    ui.gtk_list_box_set_placeholder(LIST,empty);
+    ui.gtk_widget_show_all(empty);
+    ui.gtk_combo_box_set_active(COMBO("backend"),initial->backend);
+    for (size_t i=0;i<sizeof(decoders)/sizeof(*decoders);i++)
+        if (!strcmp(decoders[i],initial->hwdec)) ui.gtk_combo_box_set_active(COMBO("decoder"),(int)i);
+    ui.gtk_range_set_value(VOLUME,initial->volume);
+    if (initial->screen) {
+        char number[16];
+        snprintf(number,sizeof(number),"%d",initial->screen);
+        ui.gtk_entry_set_text(ENTRY("screen"),number);
+    } else if (strcmp(initial->output,"*")) ui.gtk_entry_set_text(ENTRY("screen"),initial->output);
+    const char *buttons[]={"add","save","open","up","down","remove","apply","previous","pause","next","stop"};
+    for (size_t i=0;i<sizeof(buttons)/sizeof(*buttons);i++) CONNECT(buttons[i],"clicked",clicked);
+    CONNECT("window","delete-event",closing);
+    CONNECT("playlist","row-selected",selected_item);
+    CONNECT("order","changed",changed);
+    CONNECT("fit","changed",changed);
+    CONNECT("seconds","value-changed",changed);
+    CONNECT("clock","changed",changed);
+    CONNECT("volume","value-changed",volume);
+    redraw(p,0);
+    ui.gtk_widget_show_all(WIDGET("window"));
+    ui.gtk_main();
+    p->updating=true;
+    ui.gtk_widget_destroy(WIDGET("window"));
+    ui.g_object_unref(p->builder);
+    return 0;
+}

@@ -1,0 +1,13 @@
+.heading { background: transparent; }
+.brand { font-size: 19px; font-weight: 700; color: #387bf6; }
+.title { font-size: 15px; font-weight: 600; }
+.hint { color: alpha(@theme_fg_color, 0.84); font-size: 12px; }
+.credit { font-size: 11px; color: alpha(@theme_fg_color, 0.72); }
+.photo { background: #101929; border-radius: 9px; }
+.library { border: 1px solid alpha(@theme_fg_color, 0.18); border-radius: 8px; }
+.library row { padding: 11px 9px; }
+.library row:selected { background: #235cd9; color: white; }
+button { padding: 7px 12px; border-radius: 7px; }
+button.suggested-action { background: #2563eb; color: white; border-color: #2563eb; }
+button.suggested-action:hover { background: #174fce; }
+button.suggested-action:disabled { background: alpha(#2563eb, 0.32); border-color: transparent; }

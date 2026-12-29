@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=WallpaperDesk
+GenericName=Wallpaper and playlist editor
+GenericName[ru]=Редактор обоев и плейлистов
+Comment=Photo and video wallpapers by KodKalcor, published by VARNETH INTERACTIVE
+Comment[ru]=Фото и видео на рабочем столе. Разработчик KodKalcor, издатель VARNETH INTERACTIVE
+Exec=wallpaperdesk --gui
+Icon=wallpaperdesk
+Terminal=false
+StartupNotify=false
+Categories=Graphics;Utility;
+Keywords=wallpaper;desktop;playlist;video;
+Keywords[ru]=обои;рабочий стол;плейлист;видео;
