@@ -37,6 +37,8 @@
               <File Id="Dunes" Source="$(var.Stage)\examples\Закат в пустыне.mp4"/>
               <File Id="Silk" Source="$(var.Stage)\examples\Шёлковые нити.mp4"/>
               <File Id="North" Source="$(var.Stage)\examples\Северное сияние.mp4"/>
+              <File Id="DayPlan" Source="$(var.Stage)\examples\Day.wdlist"/>
+              <File Id="TourPlan" Source="$(var.Stage)\examples\Tour.wdlist"/>
               <RemoveFolder Id="RemoveExamples" On="uninstall"/>
             </Component>
           </Directory>

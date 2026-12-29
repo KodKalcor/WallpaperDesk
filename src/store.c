@@ -149,7 +149,9 @@ HRESULT wd_store_add(WdStore *db,WdSource *s,const WdPoster *p,int64_t replace)
 {
     if (!p || !p->size || p->size>WD_POSTER_BYTES || !s->path[0] || !s->stamp.bytes ||
         !wd_valid_bitmap((unsigned)s->width,(unsigned)s->height)) return E_INVALIDARG;
-    if (!exec(db,"BEGIN IMMEDIATE")) return WD_E_STORE;
+    // A playlist import owns the outer transaction for all assets and steps.
+    bool own=sqlite3_get_autocommit(db)!=0;
+    if (own && !exec(db,"BEGIN IMMEDIATE")) return WD_E_STORE;
     HRESULT hr=WD_E_STORE;
     sqlite3_stmt *q=prepare(db,replace ?
         "UPDATE catalog SET path=?,identity=?,size=?,modified=?,kind=?,width=?,height=?,duration=?,fps=? WHERE id=?" :
@@ -180,13 +182,13 @@ HRESULT wd_store_add(WdStore *db,WdSource *s,const WdPoster *p,int64_t replace)
     if (!q) goto done;
     sqlite3_bind_int64(q,1,id);
     sqlite3_bind_blob(q,2,p->bytes,(int)p->size,SQLITE_STATIC);
-    if (step(q)==SQLITE_DONE && exec(db,"COMMIT")) {
+    if (step(q)==SQLITE_DONE && (!own || exec(db,"COMMIT"))) {
         s->id=id;
         hr=S_OK;
     }
 done:
     sqlite3_finalize(q);
-    if (FAILED(hr)) exec(db,"ROLLBACK");
+    if (own && FAILED(hr)) exec(db,"ROLLBACK");
     return hr;
 }
 

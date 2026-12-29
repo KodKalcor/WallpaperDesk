@@ -1,6 +1,7 @@
 #include "ipc.h"
 #include "gpu.h"
 #include "child.h"
+#include "transfer.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -14,6 +15,7 @@ static int usage(int error)
           "  wdctl apply SCREEN ID [cover|contain|stretch|center] [RRGGBB]\n"
           "  wdctl clear SCREEN | cancel SCREEN | next SCREEN | previous SCREEN\n"
           "  wdctl playlist list | create NAME [loop|shuffle|once|daily] | show ID\n"
+          "  wdctl playlist import NAME FILE.wdlist | export ID FILE.wdlist\n"
           "  wdctl playlist rename ID NAME | mode ID MODE | delete ID\n"
           "  wdctl playlist add ID ASSET [SECONDS [FIT [HH:MM]]]\n"
           "  wdctl playlist edit ID POSITION SECONDS [FIT [HH:MM]]\n"
@@ -221,6 +223,13 @@ static int playlist(WdStore *db,int argc,WCHAR **args)
         return 0;
     }
     if (argc<4) return usage(2);
+    if (argc==5 && !wcscmp(op,L"import")) {
+        HRESULT hr=wd_list_import(db,args[4],args[3],&list,nullptr);
+        if (FAILED(hr)) return error_code(hr);
+        putchar('{'); print_info(info); puts("}");
+        wd_call((WdCommand){.op=WD_REFRESH},nullptr);
+        return 0;
+    }
     bool create=!wcscmp(op,L"create");
     if (create) {
         if (argc>5 || !wd_copy(info->name,WD_SET_NAME,args[3])) return usage(2);
@@ -234,6 +243,8 @@ static int playlist(WdStore *db,int argc,WCHAR **args)
         if (id<=0) return usage(2);
         HRESULT hr=wd_list_load(db,id,&list);
         if (FAILED(hr)) return error_code(hr);
+        if (argc==5 && !wcscmp(op,L"export"))
+            return error_code(wd_list_export(db,args[4],&list));
         if (argc==4 && !wcscmp(op,L"show")) {
             putchar('{'); print_info(info); printf(",\"steps\":[");
             for (unsigned i=0;i<info->count;i++) {

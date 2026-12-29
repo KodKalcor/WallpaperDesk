@@ -159,9 +159,11 @@ HRESULT wd_list_save(WdStore *db,WdPlaylist *list)
         if (!iswspace(*p)) content=true;
     }
     if (!content) return WD_E_LIST_NAME;
-    if (!execute(db,"BEGIN IMMEDIATE")) return WD_E_STORE;
+    bool own=sqlite3_get_autocommit(db)!=0;
+    if (own && !execute(db,"BEGIN IMMEDIATE")) return WD_E_STORE;
     int64_t id=0;
-    HRESULT hr=finish(db,write_list(db,list,&id));
+    HRESULT hr=write_list(db,list,&id);
+    if (own) hr=finish(db,hr);
     if (SUCCEEDED(hr)) {
         v->revision=v->id ? v->revision+1 : 1;
         v->id=id;

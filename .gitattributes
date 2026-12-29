@@ -8,3 +8,10 @@
 *.jpg binary
 *.ico binary
 *.mp4 binary
+*.wdlist text eol=lf
+*.sh text eol=lf
+*.java text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.desktop text eol=lf

@@ -1,5 +1,6 @@
 #include "library.h"
 #include <shlwapi.h>
+#include <commdlg.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -64,6 +65,49 @@ static INT_PTR CALLBACK name_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         return TRUE;
     }
     return FALSE;
+}
+
+static void transfer(Library *ui,bool importing)
+{
+    if (!importing && !ui->list.info.count) return;
+    Task *job=calloc(1,sizeof(*job));
+    if (!job || !(job->plan_file=calloc(WD_PATH,sizeof(WCHAR))) ||
+        !(job->list=calloc(1,sizeof(*job->list)))) {
+        wd_dispose(job);
+        ui_toast(ui,wd_error(E_OUTOFMEMORY),true);
+        return;
+    }
+    OPENFILENAMEW dialog={
+        .lStructSize=sizeof(dialog),.hwndOwner=ui->window,
+        .lpstrFilter=L"Плейлисты WallpaperDesk (*.wdlist)\0*.wdlist\0",
+        .lpstrFile=job->plan_file,.nMaxFile=WD_PATH,.lpstrDefExt=L"wdlist",
+        .lpstrTitle=importing ? L"Импорт плейлиста" : L"Экспорт в новый файл",
+        .Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_HIDEREADONLY|OFN_DONTADDTORECENT
+    };
+    if (importing) {
+        dialog.Flags|=OFN_FILEMUSTEXIST;
+        if (!GetOpenFileNameW(&dialog)) goto cancel;
+        Editor editor={.ui=ui};
+        wcsncpy(editor.name,wd_basename(job->plan_file),WD_SET_NAME-1);
+        WCHAR *dot=wcsrchr(editor.name,L'.');
+        if (dot && dot!=editor.name) *dot=0;
+        if (DialogBoxParamW(nullptr,MAKEINTRESOURCEW(240),ui->window,name_proc,(LPARAM)&editor)!=IDOK)
+            goto cancel;
+        wd_copy(job->list->info.name,WD_SET_NAME,editor.name);
+        job->type=JOB_LIST_IMPORT;
+    } else {
+        *job->list=ui->list;
+        job->type=JOB_LIST_EXPORT;
+        wd_copy(job->plan_file,WD_PATH,ui->list.info.name);
+        for (WCHAR *p=job->plan_file;*p;p++) if (wcschr(L":*?\"<>|/\\",*p)) *p=L'_';
+        wcscat(job->plan_file,L".wdlist");
+        if (!GetSaveFileNameW(&dialog)) goto cancel;
+    }
+    ui->list_busy=wd_submit(&ui->worker,job);
+    if (importing) ui_toast(ui,L"Проверяем файлы плейлиста…",false);
+    return;
+cancel:
+    wd_dispose(job);
 }
 
 static void filter(HWND w,Editor *e)
@@ -188,6 +232,13 @@ static unsigned suggested_time(const WdPlaylist *list)
 void ui_lists_received(Library *ui,Task *job)
 {
     ui->list_busy=false;
+    if (job->type==JOB_LIST_EXPORT) {
+        const WCHAR *text=job->result==HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) ?
+            L"Такой файл уже есть. Выберите другое имя." :
+            FAILED(job->result) ? wd_error(job->result) : L"Плейлист сохранён в файл";
+        ui_toast(ui,text,FAILED(job->result));
+        return;
+    }
     if (FAILED(job->result)) {
         ui_toast(ui,wd_error(job->result),true);
         ui->add_media=0;
@@ -199,6 +250,10 @@ void ui_lists_received(Library *ui,Task *job)
     ui->lists=job->lists;
     job->lists=(WdLists){};
     ui->list=*job->list;
+    if (job->type==JOB_LIST_IMPORT) {
+        ui_catalog(ui,ui->selected);
+        ui_toast(ui,L"Плейлист и его файлы добавлены в библиотеку",false);
+    }
     if (changed) ui->list_scroll=ui->step=0;
     if (ui->step>=(int)ui->list.info.count) ui->step=ui->list.info.count ? (int)ui->list.info.count-1 : 0;
     if (job->type==JOB_LIST_SAVE) ui->list_reveal=true;
@@ -225,6 +280,10 @@ void ui_lists_action(Library *ui,int id)
     if (id==UI_LIST_STOP) { ui_command(ui,WD_STOP_LIST); return; }
     if (id==UI_LIST_PREV) { ui_command(ui,WD_PREVIOUS); return; }
     if (ui->list_busy) return;
+    if (id==UI_LIST_IMPORT || id==UI_LIST_EXPORT) {
+        transfer(ui,id==UI_LIST_IMPORT);
+        return;
+    }
     WdPlaylist list=ui->list;
     WdListInfo *info=&list.info;
     int pos=ui->step;

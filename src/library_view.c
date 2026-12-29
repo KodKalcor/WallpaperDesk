@@ -603,17 +603,20 @@ static void playlist_view(Library *ui,int bottom)
         if (!ui->list_busy) {
             wd_text(c,BOX(x,y+42,width,25),L"Соберите показ из фото и видео или задайте время смены фона.",
                     14,WD_NORMAL,WD_MIDDLE,p.muted);
-            button(ui,UI_LIST_NEW,BOX(ui->width/2-100,y+88,200,43),PLUS,L"Создать плейлист",true);
+            button(ui,UI_LIST_NEW,BOX(ui->width/2-193,y+88,200,43),PLUS,L"Создать плейлист",true);
+            button(ui,UI_LIST_IMPORT,BOX(ui->width/2+17,y+88,176,43),0xe8e5,L"Импорт файла",false);
         }
         return;
     }
     int add=small ? 136 : 163;
     int create=small ? 37 : 175;
-    int drop=width-add-create-116;
+    int drop=width-add-create-192;
     if (drop>348) drop=348;
     dropdown(ui,UI_LIST_CHOOSE,BOX(x,82,drop,41),small ? 0 : 0xe8fd,info->name);
     icon(ui,UI_LIST_RENAME,BOX(x+drop+6,84,36,37),0xe70f,15,L"Переименовать плейлист",false);
     icon(ui,UI_LIST_DELETE,BOX(x+drop+44,84,36,37),0xe74d,15,L"Удалить плейлист",false);
+    icon(ui,UI_LIST_IMPORT,BOX(x+drop+82,84,36,37),0xe8e5,16,L"Импорт плейлиста",false);
+    if (info->count) icon(ui,UI_LIST_EXPORT,BOX(x+drop+120,84,36,37),0xe8de,16,L"Экспорт плейлиста",false);
     if (small) icon(ui,UI_LIST_NEW,BOX(right-add-create-10,84,36,37),PLUS,16,L"Новый плейлист",false);
     else button(ui,UI_LIST_NEW,BOX(right-add-create-12,82,create,41),PLUS,L"Новый плейлист",false);
     button(ui,UI_LIST_ADD,BOX(right-add,82,add,41),small ? 0 : PLUS,L"Добавить шаг",true);

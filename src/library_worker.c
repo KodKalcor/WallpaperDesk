@@ -1,4 +1,5 @@
 #include "library.h"
+#include "transfer.h"
 #include <stdlib.h>
 #include <shlwapi.h>
 
@@ -14,6 +15,7 @@ void wd_dispose(Task *t)
     wd_catalog_free(&t->catalog);
     wd_lists_free(&t->lists);
     free(t->list);
+    free(t->plan_file);
     free(t);
 }
 
@@ -75,12 +77,18 @@ static bool check_paths(Worker *w,Task *job)
     return again;
 }
 
-static HRESULT edit_list(WdStore *db,Task *job)
+static HRESULT edit_list(WdStore *db,Task *job,HANDLE cancel)
 {
     WdPlaylist *list=job->list;
     HRESULT hr=S_OK;
     int64_t id=job->id;
-    if (job->type==JOB_LIST_SAVE) {
+    if (job->type==JOB_LIST_EXPORT) return wd_list_export(db,job->plan_file,list);
+    if (job->type==JOB_LIST_IMPORT) {
+        WCHAR name[WD_SET_NAME];
+        wd_copy(name,WD_SET_NAME,list->info.name);
+        hr=wd_list_import(db,job->plan_file,name,list,cancel);
+        if (SUCCEEDED(hr)) id=list->info.id;
+    } else if (job->type==JOB_LIST_SAVE) {
         hr=wd_list_save(db,list);
         if (SUCCEEDED(hr)) id=list->info.id;
     } else if (job->type==JOB_LIST_DELETE) {
@@ -116,7 +124,7 @@ static DWORD WINAPI worker_thread(void *data)
         if (job->type==JOB_STATUS || job->type==JOB_COMMAND) {
             job->result=wd_call(job->command,&job->status);
         } else if (!db) job->result=WD_E_STORE;
-        else if (job->type>=JOB_LIST_OPEN) job->result=edit_list(db,job);
+        else if (job->type>=JOB_LIST_OPEN) job->result=edit_list(db,job,w->cancel);
         else if (job->type==JOB_CATALOG) {
             job->result=wd_store_catalog(db,&job->catalog);
         } else if (job->type==JOB_MISSING) {
