@@ -1,0 +1,12 @@
+#pragma once
+#include "options.h"
+
+// The main loop is the only owner of the X connection.
+int wd_x_open(int screen);
+void wd_x_close(void);
+bool wd_x_events(bool *covered,bool *resized);
+unsigned long wd_x_layer(void);
+void wd_x_raise(unsigned long layer);
+void wd_x_drop(unsigned long layer);
+bool wd_x_photo(unsigned long layer,const char *path,WdFit mode);
+bool wd_photo_pixels(const char *path,WdFit mode,int width,int height,uint32_t *pixels);

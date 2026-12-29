@@ -1,0 +1,246 @@
+#include "options.h"
+#include "gui.h"
+#include <sys/socket.h>
+#include "player.h"
+#include "x11.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static volatile sig_atomic_t notify=-1,ending;
+
+static void signal_wakeup(int id)
+{
+    int saved=errno;
+    if (id==SIGINT || id==SIGTERM) ending=1;
+    unsigned char byte=(unsigned char)id;
+    if (notify>=0) {
+        ssize_t ignored=write(notify,&byte,1);
+        (void)ignored;
+    }
+    errno=saved;
+}
+
+static bool setup(int channel[2])
+{
+    if (pipe(channel)) return false;
+    for (int i=0;i<2;i++)
+        if (fcntl(channel[i],F_SETFD,FD_CLOEXEC)<0 || fcntl(channel[i],F_SETFL,O_NONBLOCK)<0)
+            return false;
+    notify=channel[1];
+    struct sigaction action={.sa_handler=signal_wakeup,.sa_flags=SA_NOCLDSTOP};
+    sigemptyset(&action.sa_mask);
+    const int events[]={SIGTERM,SIGINT,SIGHUP,SIGUSR1,SIGUSR2,SIGCHLD};
+    for (size_t i=0;i<sizeof(events)/sizeof(*events);i++)
+        if (sigaction(events[i],&action,nullptr)) return false;
+    return signal(SIGPIPE,SIG_IGN)!=SIG_ERR;
+}
+
+static bool choose(WdOptions *o)
+{
+    if (o->backend==WD_DESKTOP) {
+        const char *session=getenv("XDG_SESSION_TYPE"),*desktop=getenv("XDG_CURRENT_DESKTOP");
+        bool wayland=(session && !strcmp(session,"wayland")) || (!session && getenv("WAYLAND_DISPLAY"));
+        if (wayland && desktop && (strstr(desktop,"GNOME") || strstr(desktop,"KDE"))) {
+            fputs("Choose --backend gnome or kde for system photos (persistent), "
+                  "or --backend preview for a video window.\n",stderr);
+            return false;
+        }
+        o->backend=wayland ? WD_WAYLAND : WD_X11;
+    }
+    if (o->backend!=WD_WAYLAND && strcmp(o->output,"*")) {
+        fputs("--output requires Wayland.\n",stderr);
+        return false;
+    }
+    if (o->backend!=WD_X11 && o->screen) {
+        fputs("--screen requires X11. Use --output for Wayland.\n",stderr);
+        return false;
+    }
+    if (o->backend==WD_GNOME || o->backend==WD_KDE) {
+        for (unsigned i=0;i<o->plan.deck.count;i++) if (o->video[i]) {
+            fputs("This backend accepts photo playlists only.\n",stderr);
+            return false;
+        }
+    }
+    return true;
+}
+
+static int delay_ms(const WdDeck *deck,const WdPlayer *next,uint64_t now)
+{
+    if (next->index>=0) {
+        if (next->deadline<=now || next->ready || next->failed) return 0;
+        return (int)(next->deadline-now);
+    }
+    int delay=wd_deck_wait(deck,now);
+    // Daily schedules should notice DST and manual clock changes.
+    if (deck->sequence.mode==WD_DAILY && delay>60000) delay=60000;
+    return delay;
+}
+
+static void reap(WdPlayer *current,WdPlayer *next)
+{
+    int status;
+    pid_t pid;
+    while ((pid=waitpid(-1,&status,WNOHANG))>0) {
+        wd_player_reaped(current,pid,status);
+        wd_player_reaped(next,pid,status);
+    }
+}
+
+static void report(const WdOptions *o,unsigned code,int index)
+{
+    if (o->control>=0) {
+        WdEvent event={(uint16_t)code,(uint16_t)(index+1)};
+        ssize_t ignored=send(o->control,&event,sizeof(event),0);
+        (void)ignored;
+    }
+}
+
+static void volume(WdOptions *o,WdPlayer *p)
+{
+    if (o->control<0) return;
+    int previous=o->volume;
+    unsigned char n;
+    while (recv(o->control,&n,1,0)==1) if (n<=100) o->volume=n;
+    if (p->index>=0 && o->video[p->index]) wd_player_volume(p,previous,o->volume);
+}
+
+static int display(WdOptions *o,int channel,int x)
+{
+    WdPlayer current=WD_IDLE_PLAYER,next=WD_IDLE_PLAYER;
+    WdDeck *deck=&o->plan.deck;
+    bool covered=false,manual=false,previous=false;
+    int requested=wd_deck_start(deck,o->plan.mode,wd_seed(),-1,wd_local_ms());
+    int rc=0;
+    while (!ending) {
+        bool resized=false;
+        if (x>=0 && !wd_x_events(&covered,&resized)) break;
+        unsigned char signals[64];
+        ssize_t n=read(channel,signals,sizeof(signals));
+        for (ssize_t i=0;i<n;i++) {
+            int sig=signals[i];
+            if (sig==SIGHUP) manual=!manual;
+            if (sig==SIGUSR1 || sig==SIGUSR2) {
+                int index=wd_deck_move(deck,sig==SIGUSR1 ? 1 : -1);
+                if (index>=0) requested=index;
+            }
+        }
+        if (ending) break;
+        reap(&current,&next);
+        volume(o,&current);
+        uint64_t now=wd_now_ms();
+        wd_player_update(&current,o,now);
+        wd_player_update(&next,o,now);
+        if (current.closed && o->backend==WD_PREVIEW) break;
+        if (current.failed || current.closed) {
+            fprintf(stderr,"Step %d: media player stopped.\n",current.index+1);
+            report(o,WD_BAD_STEP,current.index);
+            wd_player_close(&current);
+            if (next.index<0 && requested==WD_STAY) requested=wd_deck_skip(deck);
+        }
+        if (resized && requested==WD_STAY) requested=wd_current(&deck->sequence);
+        if (requested>=0) wd_player_close(&next);
+        if (next.failed || next.closed) {
+            fprintf(stderr,"Step %d: failed to load.\n",next.index+1);
+            report(o,WD_BAD_STEP,next.index);
+            wd_player_close(&next);
+            requested=wd_deck_skip(deck);
+        }
+        bool paused=manual || (o->auto_pause && (covered || wd_layer_hidden(current.wayland,now)));
+        if (next.ready) {
+            wd_player_pause(&current,true);
+            wd_player_activate(&next,o);
+            wd_player_close(&current);
+            current=next;
+            next=WD_IDLE_PLAYER;
+            now=wd_now_ms();
+            wd_deck_ready(deck,o->video[current.index],current.duration,now,wd_local_ms());
+            report(o,WD_READY_STEP,current.index);
+            if (o->verbose) fprintf(stderr,"ready step=%d type=%s duration_ms=%llu pid=%ld\n",
+                    current.index+1,o->video[current.index] ? "video" : "photo",
+                    (unsigned long long)current.duration,(long)current.pid);
+            if (o->backend==WD_GNOME || o->backend==WD_KDE)
+                if (deck->count==1) break;
+        }
+        wd_player_pause(&current,paused);
+        bool held=paused || current.stopped;
+        if (held!=previous && o->verbose) fprintf(stderr,"%s\n",held ? "paused" : "resumed");
+        if (held!=previous) report(o,held ? WD_HELD : WD_RESUME,current.index);
+        previous=held;
+        if (requested==WD_STAY && next.index<0)
+            requested=wd_deck_tick(deck,now,wd_local_ms(),!held);
+        if (requested==WD_NO_MEDIA) {
+            fputs("No further playable steps.\n",stderr);
+            if (current.index<0) { rc=1; break; }
+            requested=WD_STAY;
+        }
+        if (requested>=0) {
+            if (o->verbose) fprintf(stderr,"preparing step=%d\n",requested+1);
+            if (!wd_player_open(&next,o,requested)) next.failed=true;
+            requested=WD_STAY;
+            continue;
+        }
+        struct pollfd work[]={{channel,POLLIN,0},{x,POLLIN,0},
+                              {current.socket,POLLIN,0},{next.socket,POLLIN,0},
+                              {wd_layer_fd(current.wayland),POLLIN,0},{o->control,POLLIN,0},
+                              {wd_layer_movie_fd(current.wayland),POLLIN,0},
+                              {wd_layer_fd(next.wayland),POLLIN,0},{wd_layer_movie_fd(next.wayland),POLLIN,0}};
+        int count=poll(work,sizeof(work)/sizeof(*work),delay_ms(deck,&next,wd_now_ms()));
+        if (count<0 && errno!=EINTR) { perror("poll"); rc=1; break; }
+        if (count>0 && (work[1].revents&(POLLERR|POLLHUP|POLLNVAL))) { rc=1; break; }
+    }
+    wd_player_close(&next);
+    wd_player_close(&current);
+    return rc;
+}
+
+static int play(WdOptions *o)
+{
+    if (!choose(o)) return 2;
+    int channel[2],x=-1;
+    if (!setup(channel)) { perror("signal channel"); return 1; }
+    if (o->verbose) fprintf(stderr,"WallpaperDesk %s pid=%ld backend=%s hwdec=%s volume=%d\n",
+            WD_VERSION,(long)getpid(),wd_backend_name(o->backend),o->hwdec,o->volume);
+    int rc=1;
+    if (o->backend!=WD_X11 || (x=wd_x_open(o->screen))>=0)
+        rc=display(o,channel[0],x);
+    wd_x_close();
+    notify=-1;
+    close(channel[0]);
+    close(channel[1]);
+    return rc;
+}
+
+int main(int argc,char **argv)
+{
+    WdOptions options;
+    bool child=argc>1 && !strcmp(argv[1],"--panel-child");
+    int rc;
+#ifdef WD_GTK
+    if (argc==1 || !strcmp(argv[1],"--gui")) {
+        wd_options_init(&options);
+        rc=argc>2 ? wd_options_parse(&options,argc-1,argv+1) : 0;
+        if (!rc && !options.check) rc=wd_gui(argv[0],&options);
+        wd_plan_release(&options.plan);
+        return rc;
+    }
+#endif
+    rc=wd_options_parse(&options,argc-child,argv+child);
+    if (child && !rc) {
+        int type;
+        socklen_t len=sizeof(type);
+        if (getsockopt(3,SOL_SOCKET,SO_TYPE,&type,&len) || type!=SOCK_DGRAM ||
+            fcntl(3,F_SETFD,FD_CLOEXEC)<0 || fcntl(3,F_SETFL,O_NONBLOCK)<0) rc=2;
+        else options.control=3;
+    }
+    if (!rc && !options.check) rc=play(&options);
+    if (rc) report(&options,WD_BAD_SESSION,-1);
+    wd_plan_release(&options.plan);
+    return rc;
+}

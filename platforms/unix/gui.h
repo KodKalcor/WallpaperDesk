@@ -1,0 +1,9 @@
+#pragma once
+#include "options.h"
+
+#ifdef WD_GTK
+int wd_gui(const char *executable,WdOptions *initial);
+#endif
+
+enum { WD_READY_STEP,WD_HELD,WD_RESUME,WD_BAD_STEP,WD_BAD_SESSION };
+typedef struct { uint16_t code,position; } WdEvent;

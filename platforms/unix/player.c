@@ -1,0 +1,304 @@
+#include "player.h"
+#include "x11.h"
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+extern char **environ;
+
+// Pass an argument vector directly. Paths never enter a command interpreter.
+// A private inherited socket is the only control channel to a video player.
+static pid_t launch(char *const args[],int channel)
+{
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions)) return -1;
+    pid_t pid=-1;
+    int e=posix_spawn_file_actions_addopen(&actions,STDIN_FILENO,"/dev/null",O_RDONLY,0);
+    if (!e && channel>=0) e=posix_spawn_file_actions_adddup2(&actions,channel,3);
+    if (!e) e=posix_spawnp(&pid,args[0],&actions,nullptr,args,environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (e) {
+        fprintf(stderr,"%s: %s\n",args[0],strerror(e));
+        return -1;
+    }
+    return pid;
+}
+
+static bool run(char *const args[])
+{
+    pid_t pid=launch(args,-1);
+    if (pid<0) return false;
+    int status;
+    pid_t result;
+    do result=waitpid(pid,&status,0); while (result<0 && errno==EINTR);
+    return result==pid && WIFEXITED(status) && WEXITSTATUS(status)==0;
+}
+
+static bool setting(char *key,char *value)
+{
+    char *args[]={"gsettings","set","org.gnome.desktop.background",key,value,nullptr};
+    return run(args);
+}
+
+bool wd_set_photo(WdBackend backend,const char *path,WdFit mode)
+{
+    if (backend==WD_KDE) {
+        static char *const modes[]={"preserveAspectCrop","preserveAspectFit","stretch","pad"};
+        char *args[]={"plasma-apply-wallpaperimage","--fill-mode",modes[mode],(char *)path,nullptr};
+        return run(args);
+    }
+    if (backend!=WD_GNOME) return false;
+    static char *const modes[]={"zoom","scaled","stretched","centered"};
+    char *uri=malloc(strlen(path)*3+8);
+    if (!uri) return false;
+    strcpy(uri,"file://");
+    char *tail=uri+7;
+    for (const unsigned char *p=(const unsigned char *)path;*p;p++) {
+        if (isalnum(*p) || strchr("/_.~-",*p)) *tail++=(char)*p;
+        else { snprintf(tail,4,"%%%02X",*p); tail+=3; }
+    }
+    *tail=0;
+    bool ok=setting("picture-uri",uri);
+    if (ok) {
+        setting("picture-uri-dark",uri);
+        ok=setting("picture-options",modes[mode]);
+    }
+    free(uri);
+    return ok;
+}
+
+static bool command(WdPlayer *p,const char *text)
+{
+    if (p->socket<0) return false;
+    size_t n=strlen(text);
+    ssize_t sent;
+    do sent=send(p->socket,text,n,0); while (sent<0 && errno==EINTR);
+    if (sent<0 || (size_t)sent!=n) {
+        p->failed=true;
+        return false;
+    }
+    return true;
+}
+
+static bool video(WdPlayer *p,const WdOptions *o,const char *path,WdFit fit)
+{
+    int pair[2];
+    if (socketpair(AF_UNIX,SOCK_STREAM,0,pair)) return false;
+    p->socket=pair[0];
+    if (fcntl(pair[0],F_SETFD,FD_CLOEXEC)<0 || fcntl(pair[1],F_SETFD,FD_CLOEXEC)<0 ||
+        fcntl(pair[0],F_SETFL,O_NONBLOCK)<0) {
+        close(pair[1]);
+        return false;
+    }
+    static char *const scale[]={"--panscan=1","--keepaspect=yes","--keepaspect=no","--video-unscaled=yes"};
+    char hwdec[60],wid[60];
+    snprintf(hwdec,sizeof(hwdec),"--hwdec=%s",o->hwdec);
+    snprintf(wid,sizeof(wid),"--wid=%lu",p->layer);
+    char *args[40];
+    int n=0;
+    args[n++]="mpv";
+    args[n++]="--config=no";
+    args[n++]="--term-status-msg=";
+    args[n++]="--load-scripts=no";
+    args[n++]="--ytdl=no";
+    args[n++]="--access-references=no";
+    args[n++]="--sub-auto=no";
+    args[n++]="--audio-file-auto=no";
+    args[n++]="--input-default-bindings=no";
+    args[n++]="--input-vo-keyboard=no";
+    args[n++]="--input-terminal=no";
+    args[n++]="--osc=no";
+    args[n++]="--osd-level=0";
+    args[n++]="--audio-display=no";
+    args[n++]="--loop-file=inf";
+    args[n++]="--image-display-duration=inf";
+    args[n++]="--input-ipc-client=fd://3";
+    args[n++]="--cache=no";
+    args[n++]="--demuxer-max-bytes=8MiB";
+    args[n++]="--demuxer-max-back-bytes=1MiB";
+    args[n++]="--vd-lavc-threads=2";
+    args[n++]=o->volume && o->video[p->index] ? "--volume=0" : "--audio=no";
+    args[n++]=hwdec;
+    args[n++]=scale[fit];
+    args[n++]=o->verbose ? "--msg-level=all=warn" : "--msg-level=all=error";
+    args[n++]="--title=WallpaperDesk";
+    if (p->layer) args[n++]=wid;
+    if (o->software) args[n++]="--vo=x11";
+    args[n++]="--";
+    args[n++]=(char *)path;
+    args[n]=nullptr;
+    p->pid=launch(args,pair[1]);
+    close(pair[1]);
+    if (p->pid<=0) return false;
+    p->deadline=wd_now_ms()+20000;
+    return command(p,"{\"command\":[\"observe_property\",1,\"pause\"]}\n");
+}
+
+bool wd_player_open(WdPlayer *p,const WdOptions *o,int index)
+{
+    *p=WD_IDLE_PLAYER;
+    p->index=index;
+    const char *path=o->plan.paths[index];
+    if (!path) return false;
+    WdFit fit=o->plan.deck.steps[index].fit;
+    if (o->backend==WD_GNOME || o->backend==WD_KDE) {
+        if (o->video[index] || !wd_set_photo(o->backend,path,fit)) return false;
+        p->ready=true;
+        return true;
+    }
+    if (o->backend==WD_X11) {
+        p->layer=wd_x_layer();
+        if (!p->layer) return false;
+        if (!o->video[index] && wd_x_photo(p->layer,path,fit)) {
+            p->ready=true;
+            return true;
+        }
+    }
+    if (o->backend==WD_WAYLAND) {
+        p->wayland=o->video[index] ? wd_layer_video(o,index) : wd_layer_photo(o->output,path,fit);
+        p->ready=p->wayland && !o->video[index];
+        p->deadline=wd_now_ms()+20000;
+        if (!p->wayland) fputs("Check Wayland layer shell support, output and media libraries.\n",stderr);
+        return p->wayland!=nullptr;
+    }
+    return video(p,o,path,fit);
+}
+
+// Only numeric replies and fixed event/property names are consumed.
+static const char *field(const char *text,const char *key)
+{
+    const char *p=strstr(text,key);
+    if (!p) return "";
+    p+=strlen(key);
+    p+=strspn(p," \t");
+    if (*p!=':') return "";
+    ++p;
+    return p+strspn(p," \t");
+}
+
+static void event(WdPlayer *p)
+{
+    const char *type=field(p->line,"\"event\"");
+    if (!strncmp(type,"\"file-loaded\"",13))
+        command(p,"{\"command\":[\"get_property\",\"duration\"],\"request_id\":7}\n");
+    if (!strncmp(type,"\"playback-restart\"",18)) p->frame=true;
+    if (!strncmp(type,"\"shutdown\"",10)) p->failed=true;
+    if (!strncmp(type,"\"end-file\"",10)) {
+        const char *reason=field(p->line,"\"reason\"");
+        if (!strncmp(reason,"\"error\"",7)) p->failed=true;
+    }
+    const char *data=field(p->line,"\"data\"");
+    if (!strncmp(type,"\"property-change\"",17) &&
+        !strncmp(field(p->line,"\"name\""),"\"pause\"",7))
+        p->stopped=!strncmp(data,"true",4);
+    if (strtoul(field(p->line,"\"request_id\""),nullptr,10)==7) {
+        double seconds=strtod(data,nullptr);
+        if (seconds>0 && seconds<=86400) p->duration=(uint64_t)(1000.0*seconds+0.5);
+        p->metadata=true;
+    }
+    p->ready=p->frame && p->metadata;
+}
+
+void wd_player_update(WdPlayer *p,const WdOptions *o,uint64_t now)
+{
+    if (p->index<0 || p->failed) return;
+    if (p->wayland && !wd_layer_update(p->wayland,&p->ready,&p->duration)) p->failed=true;
+    if (p->socket>=0) {
+        char bytes[4096];
+        for (;;) {
+            ssize_t n=recv(p->socket,bytes,sizeof(bytes),0);
+            if (n<0 && errno==EINTR) continue;
+            if (n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) break;
+            if (n<=0) {
+                if (o->backend==WD_PREVIEW && p->ready) p->closed=true;
+                else p->failed=true;
+                break;
+            }
+            for (ssize_t i=0;i<n;i++) {
+                if (bytes[i]=='\n') {
+                    p->line[p->used]=0;
+                    if (!p->discard) event(p);
+                    p->used=0;
+                    p->discard=false;
+                } else if (p->used+1<sizeof(p->line)) p->line[p->used++]=bytes[i];
+                else p->discard=true;
+            }
+        }
+    }
+    if (!p->ready && now>=p->deadline) p->failed=true;
+}
+
+void wd_player_activate(WdPlayer *p,const WdOptions *o)
+{
+    if (p->layer) wd_x_raise(p->layer);
+    if (p->wayland && o->volume) wd_layer_volume(p->wayland,o->volume);
+    if (o->volume && o->video[p->index] && p->socket>=0) {
+        char data[100];
+        snprintf(data,sizeof(data),"{\"command\":[\"set_property\",\"volume\",%d]}\n",o->volume);
+        command(p,data);
+    }
+}
+
+void wd_player_pause(WdPlayer *p,bool pause)
+{
+    if (p->index<0 || p->paused==pause) return;
+    p->paused=pause;
+    if (p->wayland) wd_layer_pause(p->wayland,pause);
+    if (p->socket<0) return;
+    command(p,pause ? "{\"command\":[\"set_property\",\"pause\",true]}\n"
+                   : "{\"command\":[\"set_property\",\"pause\",false]}\n");
+}
+
+void wd_player_reaped(WdPlayer *p,pid_t pid,int status)
+{
+    if (p->pid!=pid || pid<=0) return;
+    p->pid=0;
+    if (WIFEXITED(status) && !WEXITSTATUS(status) && p->ready) p->closed=true;
+    else p->failed=true;
+}
+
+void wd_player_close(WdPlayer *p)
+{
+    if (p->pid>0) {
+        kill(p->pid,SIGTERM);
+        // Keep X resources until the media process has released the drawable.
+        for (int i=0;;i++) {
+            int rc=waitpid(p->pid,nullptr,WNOHANG);
+            if (rc>0 || (rc<0 && errno==ECHILD)) break;
+            if (i>=60) {
+                kill(p->pid,SIGKILL);
+                while (waitpid(p->pid,nullptr,0)<0 && errno==EINTR) {}
+                break;
+            }
+            nanosleep(&(struct timespec){.tv_nsec=5000000L},nullptr);
+        }
+    }
+    if (p->socket>=0) close(p->socket);
+    wd_layer_close(p->wayland);
+    if (p->layer) wd_x_drop(p->layer);
+    *p=WD_IDLE_PLAYER;
+}
+
+void wd_player_volume(WdPlayer *p,int previous,int volume)
+{
+    if (!p->ready || previous==volume) return;
+    if (p->wayland) wd_layer_volume(p->wayland,volume);
+    if (p->socket<0) return;
+    if (!volume) {
+        command(p,"{\"command\":[\"set_property\",\"aid\",\"no\"]}\n");
+        return;
+    }
+    char data[100];
+    snprintf(data,sizeof(data),"{\"command\":[\"set_property\",\"volume\",%d]}\n",volume);
+    command(p,data);
+    if (!previous) command(p,"{\"command\":[\"set_property\",\"aid\",\"auto\"]}\n");
+}

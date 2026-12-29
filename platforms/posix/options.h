@@ -1,0 +1,21 @@
+#pragma once
+#include "plan.h"
+
+typedef enum { WD_DESKTOP, WD_X11, WD_WAYLAND, WD_GNOME, WD_KDE, WD_PREVIEW, WD_MAC } WdBackend;
+typedef struct {
+    WdPlan plan;
+    WdBackend backend;
+    const char *hwdec,*output;
+    int screen,volume,control;
+    bool check,verbose,auto_pause,software;
+    bool video[WD_STEPS];
+} WdOptions;
+
+void wd_options_init(WdOptions *options);
+int wd_options_parse(WdOptions *options,int argc,char **argv);
+int wd_options_resolve(WdOptions *options,const char *playlist);
+uint64_t wd_now_ms(void);
+unsigned wd_local_ms(void);
+uint32_t wd_seed(void);
+const char *wd_backend_name(WdBackend backend);
+bool wd_plan_write(const WdPlan *plan,int fd,const char *folder);

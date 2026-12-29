@@ -1,0 +1,329 @@
+#include "x11.h"
+#include <X11/Xlib.h>
+#include <X11/Xatom.h>
+#include <X11/extensions/shape.h>
+#include <X11/extensions/Xinerama.h>
+#include <Imlib2.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+// Keep the Wayland and headless paths independent of installed X11 libraries.
+// Types come from the system headers, including the native XID width.
+#define X_API(F) F(XOpenDisplay) F(XCloseDisplay) F(XPending) F(XNextEvent) F(XFree) \
+    F(XInternAtom) F(XChangeProperty) F(XStoreName) F(XSetWMHints) F(XSelectInput) \
+    F(XLowerWindow) F(XMapWindow) F(XRaiseWindow) F(XCreateSimpleWindow) F(XDestroyWindow) \
+    F(XChangeWindowAttributes) F(XMoveResizeWindow) F(XSync) F(XCreatePixmap) F(XFreePixmap) F(XSetWindowBackgroundPixmap) \
+    F(XClearWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) F(XGetGeometry)
+#define SHAPE_API(F) F(XShapeQueryExtension) F(XShapeCombineRectangles)
+#define SCREEN_API(F) F(XineramaQueryScreens) F(XineramaIsActive)
+#define IMAGE_API(F) F(imlib_load_image_without_cache) \
+    F(imlib_context_set_image) F(imlib_context_set_anti_alias) F(imlib_context_set_blend) \
+    F(imlib_image_get_width) F(imlib_image_get_height) F(imlib_free_image_and_decache) \
+    F(imlib_image_get_data_for_reading_only) \
+    F(imlib_create_image_using_data) F(imlib_blend_image_onto_image)
+
+#define DECLARE(name) typeof(&name) name;
+static struct {
+    X_API(DECLARE)
+    SHAPE_API(DECLARE)
+    SCREEN_API(DECLARE)
+    IMAGE_API(DECLARE)
+} api;
+
+static Display *display;
+static Window desktop,root;
+static WdRect bounds;
+static int monitor;
+static bool have_images,have_screens,mapped,obscured;
+
+static void *library(const char *soname,const char *alternate)
+{
+    void *lib=dlopen(soname,RTLD_NOW|RTLD_LOCAL);
+    if (!lib) lib=dlopen(alternate,RTLD_NOW|RTLD_LOCAL);
+    return lib;
+}
+
+#define LOAD(name) do { \
+    void *symbol=dlsym(lib,#name); \
+    static_assert(sizeof(symbol)==sizeof(api.name)); \
+    if (!symbol) return false; \
+    memcpy(&api.name,&symbol,sizeof(symbol)); \
+} while (0);
+
+static bool load_x(void)
+{
+    void *lib=library("libX11.so.6","libX11.so");
+    if (!lib) return false;
+    X_API(LOAD)
+    lib=library("libXext.so.6","libXext.so");
+    if (!lib) return false;
+    SHAPE_API(LOAD)
+    return true;
+}
+
+static bool load_screens(void)
+{
+    void *lib=library("libXinerama.so.1","libXinerama.so");
+    if (!lib) return false;
+    SCREEN_API(LOAD)
+    return true;
+}
+
+static bool load_images(void)
+{
+    void *lib=library("libImlib2.so.1","libImlib2.so");
+    if (!lib) return false;
+    IMAGE_API(LOAD)
+    return true;
+}
+
+static bool measure(WdRect *r)
+{
+    Window parent;
+    int x,y;
+    unsigned w,h,border,depth;
+    if (!api.XGetGeometry(display,root,&parent,&x,&y,&w,&h,&border,&depth)) return false;
+    *r=(WdRect){0,0,(int)w,(int)h};
+    if (!monitor) return w && h;
+    if (!have_screens || !api.XineramaIsActive(display)) return monitor==1 && w && h;
+    int n=0;
+    XineramaScreenInfo *list=api.XineramaQueryScreens(display,&n);
+    if (!list) return false;
+    if (monitor<=n) {
+        XineramaScreenInfo a=list[monitor-1];
+        *r=(WdRect){a.x_org,a.y_org,a.width,a.height};
+    }
+    api.XFree(list);
+    return monitor<=n && r->w>0 && r->h>0;
+}
+
+static Atom atom(const char *name)
+{
+    return api.XInternAtom(display,name,False);
+}
+
+static void property(const char *name,Atom type,const unsigned long *values,int n)
+{
+    api.XChangeProperty(display,desktop,atom(name),type,32,PropModeReplace,
+                        (const unsigned char *)values,n);
+}
+
+int wd_x_open(int screen)
+{
+    if (!load_x() || !(display=api.XOpenDisplay(nullptr))) {
+        fputs("X11 unavailable. Check DISPLAY, libX11 and libXext.\n",stderr);
+        return -1;
+    }
+    int fd=ConnectionNumber(display);
+    fcntl(fd,F_SETFD,FD_CLOEXEC);
+    int event,error;
+    if (!api.XShapeQueryExtension(display,&event,&error)) {
+        fputs("The X server needs Shape for mouse input to pass through the wallpaper.\n",stderr);
+        return -1;
+    }
+    monitor=screen;
+    root=DefaultRootWindow(display);
+    have_screens=screen>0 && load_screens();
+    if (!measure(&bounds)) {
+        fputs("Unknown X11 monitor. Check --screen and Xinerama.\n",stderr);
+        return -1;
+    }
+    desktop=api.XCreateSimpleWindow(display,root,bounds.x,bounds.y,
+                                    (unsigned)bounds.w,(unsigned)bounds.h,0,0,0);
+    if (!desktop) return -1;
+    api.XStoreName(display,desktop,"WallpaperDesk");
+    XWMHints hints={.flags=InputHint,.input=False};
+    api.XSetWMHints(display,desktop,&hints);
+    Atom type=atom("_NET_WM_WINDOW_TYPE_DESKTOP");
+    Atom states[]={atom("_NET_WM_STATE_BELOW"),atom("_NET_WM_STATE_STICKY"),
+                   atom("_NET_WM_STATE_SKIP_TASKBAR"),atom("_NET_WM_STATE_SKIP_PAGER")};
+    unsigned long all=0xfffffffful,pid=(unsigned long)getpid(),motif[]={2,0,0,0,0};
+    property("_NET_WM_WINDOW_TYPE",XA_ATOM,&type,1);
+    property("_NET_WM_STATE",XA_ATOM,states,4);
+    property("_NET_WM_DESKTOP",XA_CARDINAL,&all,1);
+    property("_NET_WM_PID",XA_CARDINAL,&pid,1);
+    property("_MOTIF_WM_HINTS",atom("_MOTIF_WM_HINTS"),motif,5);
+    api.XShapeCombineRectangles(display,desktop,ShapeInput,0,0,nullptr,0,ShapeSet,Unsorted);
+    api.XSelectInput(display,desktop,VisibilityChangeMask|StructureNotifyMask);
+    api.XSelectInput(display,root,StructureNotifyMask);
+    api.XLowerWindow(display,desktop);
+    api.XMapWindow(display,desktop);
+    api.XSync(display,False);
+    // A window manager may be starting concurrently with the session. Do not
+    // charge a playlist for time spent waiting for the first MapNotify.
+    uint64_t end=wd_now_ms()+350;
+    bool resized=false,direct=false;
+    while (!mapped) {
+        if (!wd_x_events(&obscured,&resized)) return -1;
+        if (mapped) break;
+        uint64_t now=wd_now_ms();
+        struct pollfd read={fd,POLLIN,0};
+        int result=now>=end ? 0 : poll(&read,1,(int)(end-now));
+        if (result<0) return -1;
+        if (!result) {
+            if (direct) { fputs("X11 did not map the desktop window.\n",stderr); return -1; }
+            // Some window managers intentionally ignore desktop clients. Map
+            // below their managed windows without waiting for a focus change.
+            direct=true;
+            XSetWindowAttributes attrs={.override_redirect=True};
+            api.XChangeWindowAttributes(display,desktop,CWOverrideRedirect,&attrs);
+            api.XMapWindow(display,desktop);
+            api.XLowerWindow(display,desktop);
+            api.XSync(display,False);
+            end=wd_now_ms()+2000;
+        }
+    }
+    return fd;
+}
+
+void wd_x_close(void)
+{
+    if (display) {
+        if (desktop) api.XDestroyWindow(display,desktop);
+        api.XCloseDisplay(display);
+    }
+    display=nullptr;
+    desktop=0;
+    mapped=false;
+}
+
+bool wd_x_events(bool *covered,bool *resized)
+{
+    *covered=obscured;
+    while (api.XPending(display)) {
+        XEvent event;
+        api.XNextEvent(display,&event);
+        if (event.type==MapNotify && event.xmap.window==desktop) { mapped=true; *covered=false; }
+        if (event.type==UnmapNotify && event.xunmap.window==desktop) { mapped=false; *covered=true; }
+        if (event.type==VisibilityNotify && event.xvisibility.window==desktop)
+            *covered=event.xvisibility.state==VisibilityFullyObscured;
+        if (event.type==DestroyNotify && event.xdestroywindow.window==desktop) {
+            desktop=0;
+            return false;
+        }
+        if (event.type==ConfigureNotify && event.xconfigure.window==root) {
+            WdRect area;
+            if (!measure(&area)) return false;
+            if (area.x!=bounds.x || area.y!=bounds.y || area.w!=bounds.w || area.h!=bounds.h) {
+                bounds=area;
+                api.XMoveResizeWindow(display,desktop,area.x,area.y,(unsigned)area.w,(unsigned)area.h);
+                *resized=true;
+            }
+        }
+    }
+    obscured=*covered;
+    return true;
+}
+
+unsigned long wd_x_layer(void)
+{
+    Window id=api.XCreateSimpleWindow(display,desktop,0,0,(unsigned)bounds.w,(unsigned)bounds.h,0,0,0);
+    if (id) {
+        api.XLowerWindow(display,id);
+        api.XMapWindow(display,id);
+        api.XSync(display,False);
+    }
+    return id;
+}
+
+void wd_x_raise(unsigned long layer)
+{
+    if (desktop && layer) {
+        api.XRaiseWindow(display,layer);
+        api.XSync(display,False);
+    }
+}
+
+void wd_x_drop(unsigned long layer)
+{
+    if (desktop && layer) {
+        api.XDestroyWindow(display,layer);
+        api.XSync(display,False);
+    }
+}
+
+static bool images_available(void)
+{
+    static bool tried;
+    if (!tried) { have_images=load_images(); tried=true; }
+    return have_images;
+}
+
+static unsigned long channel(unsigned value,unsigned long mask)
+{
+    if (!mask) return 0;
+    unsigned long low=mask&(~mask+1);
+    return ((((value&255u)*(mask/low)+127)/255)*low)&mask;
+}
+
+bool wd_x_photo(unsigned long layer,const char *path,WdFit mode)
+{
+    int screen=DefaultScreen(display);
+    unsigned w=(unsigned)bounds.w,h=(unsigned)bounds.h;
+    unsigned depth=(unsigned)DefaultDepth(display,screen);
+    Visual *visual=DefaultVisual(display,screen);
+    if ((uint64_t)w*h>40000000 || visual->class!=TrueColor) return false;
+    XImage *img=api.XCreateImage(display,visual,depth,ZPixmap,0,nullptr,w,h,32,0);
+    if (!img) return false;
+    uint32_t *pixels=calloc((size_t)w*h,sizeof(uint32_t));
+    if (!pixels || !wd_photo_pixels(path,mode,bounds.w,bounds.h,pixels)) {
+        XDestroyImage(img);
+        free(pixels);
+        return false;
+    }
+    const uint16_t endian=1;
+    int order=*(const uint8_t *)&endian ? LSBFirst : MSBFirst;
+    if (img->bits_per_pixel==32 && img->bytes_per_line==4*bounds.w && img->byte_order==order &&
+        img->red_mask==0xff0000 && img->green_mask==0xff00 && img->blue_mask==0xff) {
+        img->data=(char *)pixels;
+    } else {
+        img->data=calloc(h,(size_t)img->bytes_per_line);
+        if (!img->data) { XDestroyImage(img); free(pixels); return false; }
+        for (unsigned y=0;y<h;y++) for (unsigned x=0;x<w;x++) {
+            uint32_t pixel=pixels[y*w+x];
+            unsigned long color=channel(pixel>>16,img->red_mask)|channel(pixel>>8,img->green_mask)|
+                                channel(pixel,img->blue_mask);
+            XPutPixel(img,(int)x,(int)y,color);
+        }
+        free(pixels);
+    }
+    Pixmap map=api.XCreatePixmap(display,layer,w,h,depth);
+    GC gc=api.XCreateGC(display,map,0,nullptr);
+    api.XPutImage(display,map,gc,img,0,0,0,0,w,h);
+    XDestroyImage(img);
+    api.XFreeGC(display,gc);
+    api.XSetWindowBackgroundPixmap(display,layer,map);
+    api.XFreePixmap(display,map);
+    api.XClearWindow(display,layer);
+    api.XSync(display,False);
+    return true;
+}
+
+bool wd_photo_pixels(const char *path,WdFit mode,int width,int height,uint32_t *pixels)
+{
+    if (!images_available()) return false;
+    Imlib_Image src=api.imlib_load_image_without_cache(path);
+    if (!src) return false;
+    api.imlib_context_set_image(src);
+    int w=api.imlib_image_get_width(),h=api.imlib_image_get_height();
+    Imlib_Image dst=nullptr;
+    if (wd_valid_bitmap((unsigned)w,(unsigned)h) && api.imlib_image_get_data_for_reading_only())
+        dst=api.imlib_create_image_using_data(width,height,pixels);
+    if (dst) {
+        WdBlit r=wd_fit(w,h,width,height,mode);
+        api.imlib_context_set_image(dst);
+        api.imlib_context_set_blend(1);
+        api.imlib_context_set_anti_alias(1);
+        api.imlib_blend_image_onto_image(src,0,r.source.x,r.source.y,r.source.w,r.source.h,
+                                        r.target.x,r.target.y,r.target.w,r.target.h);
+        api.imlib_free_image_and_decache();
+        api.imlib_context_set_image(src);
+    }
+    api.imlib_free_image_and_decache();
+    return dst!=nullptr;
+}
