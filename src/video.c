@@ -264,7 +264,7 @@ void wd_video_detach(WdVideo *v,unsigned index)
     *screen=(VideoPanel){};
 }
 
-static HRESULT make_target(WdVideo *v,VideoPanel *screen,HWND window,int width,int height)
+static HRESULT make_target(WdVideo *v,VideoPanel *screen,HWND window,int width,int height,bool flip)
 {
     if (!window) {
         D3D11_TEXTURE2D_DESC desc={.Width=width,.Height=height,.MipLevels=1,.ArraySize=1,
@@ -279,7 +279,8 @@ static HRESULT make_target(WdVideo *v,VideoPanel *screen,HWND window,int width,i
     DXGI_SWAP_CHAIN_DESC swap={
         .BufferDesc={.Width=width,.Height=height,.Format=DXGI_FORMAT_B8G8R8A8_UNORM},
         .SampleDesc={1,0}, .BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT,
-        .BufferCount=1, .OutputWindow=window, .Windowed=TRUE, .SwapEffect=DXGI_SWAP_EFFECT_DISCARD
+        .BufferCount=flip ? 2 : 1, .OutputWindow=window, .Windowed=TRUE,
+        .SwapEffect=flip ? DXGI_SWAP_EFFECT_FLIP_DISCARD : DXGI_SWAP_EFFECT_DISCARD
     };
     WD_TRY(ID3D11Device_QueryInterface(v->device,&IID_IDXGIDevice,(void **)&device));
     WD_TRY(IDXGIDevice_GetAdapter(device,&adapter));
@@ -300,15 +301,13 @@ HRESULT wd_video_target(WdVideo *v, HWND window, int width, int height, WdFit fi
     return wd_video_panel(v,0,window,area,area,fit,bg);
 }
 
-HRESULT wd_video_panel(WdVideo *v,unsigned index,HWND window,WdRect canvas,WdRect panel,
-                       WdFit fit,COLORREF bg)
+static HRESULT prepare_panel(WdVideo *v,unsigned index,HWND window,WdRect canvas,WdRect panel,
+                             WdFit fit,COLORREF bg,bool flip)
 {
     int width=panel.w,height=panel.h;
-    if (!v || index>=WD_MAX_OUTPUTS || !wd_valid_bitmap((unsigned)width,(unsigned)height) ||
-        (unsigned)fit>=WD_FIT_COUNT || v->panels[index].target) return E_INVALIDARG;
     VideoPanel *screen=&v->panels[index];
     HRESULT hr;
-    WD_TRY(make_target(v,screen,window,width,height));
+    WD_TRY(make_target(v,screen,window,width,height,flip));
     bool turn=v->rotation%180!=0;
     WdBlit blit=wd_viewport(turn ? v->height : v->width,turn ? v->width : v->height,fit,canvas,panel);
     // In center/contain mode a panel may consist entirely of the chosen matte.
@@ -360,6 +359,23 @@ HRESULT wd_video_panel(WdVideo *v,unsigned index,HWND window,WdRect canvas,WdRec
     }
 cleanup:
     if (FAILED(hr)) wd_video_detach(v,index);
+    return hr;
+}
+
+HRESULT wd_video_panel(WdVideo *v,unsigned index,HWND window,WdRect canvas,WdRect panel,
+                       WdFit fit,COLORREF bg)
+{
+    if (!v || index>=WD_MAX_OUTPUTS || !wd_valid_bitmap((unsigned)panel.w,(unsigned)panel.h) ||
+        (unsigned)fit>=WD_FIT_COUNT || v->panels[index].target) return E_INVALIDARG;
+    // Each dedicated HWND gets a complete opaque frame on every present. A
+    // flip chain avoids an extra copy into the compositor's redirection surface.
+    // Retry with blt for drivers/window types that cannot create the chain or
+    // expose its back buffer to the hardware video processor.
+    HRESULT hr=prepare_panel(v,index,window,canvas,panel,fit,bg,window!=nullptr);
+    if (FAILED(hr) && window && SUCCEEDED(ID3D11Device_GetDeviceRemovedReason(v->device))) {
+        ID3D11DeviceContext_Flush(v->context);
+        hr=prepare_panel(v,index,window,canvas,panel,fit,bg,false);
+    }
     return hr;
 }
 
