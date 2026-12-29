@@ -38,6 +38,30 @@ int main(void)
     CHECK(wd_deck_move(&d,1)==2);
     wd_deck_ready(&d,false,0,2020,940*60000);
     CHECK(wd_deck_tick(&d,2021,941*60000,true)==WD_STAY);
+    d.dark=true;
+    CHECK(wd_deck_start(&d,WD_PRESET_COUNT,0,-1,0)==WD_NO_MEDIA);
+    CHECK(wd_deck_start(&d,WD_PRESET_THEME,0,-1,0)==1);
+    wd_deck_ready(&d,true,200,0,0);
+    CHECK(wd_deck_wait(&d,0)==WD_STAY && wd_deck_tick(&d,999999,0,true)==WD_STAY);
+    d.dark=false;
+    CHECK(wd_deck_tick(&d,1,0,false)==WD_STAY && wd_deck_tick(&d,2,0,true)==0);
+    wd_deck_ready(&d,false,0,3,0);
+    CHECK(wd_deck_move(&d,-1)==2);
+    wd_deck_ready(&d,false,0,4,0);
+    CHECK(wd_deck_tick(&d,5000,0,true)==WD_STAY);
+    d.dark=true;
+    CHECK(wd_deck_tick(&d,5001,0,true)==1);
+    CHECK(wd_deck_skip(&d)==2);
+    wd_deck_ready(&d,false,0,5002,0);
+    CHECK(wd_deck_tick(&d,5003,0,true)==WD_STAY && wd_deck_wait(&d,5003)==WD_STAY);
+    d.dark=false;
+    CHECK(wd_deck_tick(&d,5004,0,true)==0);
+    d.dark=true; // Appearance changed while loading the light item.
+    wd_deck_ready(&d,false,0,5005,0);
+    CHECK(wd_deck_tick(&d,5006,0,true)==1);
+    CHECK(wd_deck_start(&d,WD_PRESET_SIGNIN,0,-1,0)==0);
+    wd_deck_ready(&d,false,0,0,0);
+    CHECK(wd_deck_wait(&d,0)==3000);
     CHECK(wd_deck_start(&d,WD_SHUFFLE,400,-1,0)>=0);
     CHECK(wd_deck_skip(&d)>=0 && wd_deck_skip(&d)>=0 && wd_deck_skip(&d)==WD_NO_MEDIA);
     CHECK(wd_deck_wait(&d,3333)==WD_STAY);
@@ -45,6 +69,11 @@ int main(void)
     CHECK(wd_deck_add(&d,0,0,WD_STRETCH) && wd_deck_start(&d,WD_LOOP,0,-1,0)==0);
     wd_deck_ready(&d,false,0,0,0);
     CHECK(wd_deck_wait(&d,0)==WD_STAY);
+    d.dark=true;
+    CHECK(wd_deck_start(&d,WD_PRESET_THEME,0,-1,0)==0);
+    wd_deck_ready(&d,false,0,0,0);
+    d.dark=false;
+    CHECK(wd_deck_tick(&d,3,0,true)==WD_STAY);
     puts("deck OK");
     return 0;
 }

@@ -11,6 +11,9 @@ typedef struct {
     char *paths[WD_STEPS];
 } WdPlan;
 
+int wd_plan_preset(const WdPlan *plan);
+bool wd_plan_choose(WdPlan *plan,int preset);
+const char *wd_trigger_line(WdTrigger trigger);
 int wd_plan_order(const char *text);
 int wd_plan_fit(const char *text);
 int wd_plan_time(const char *text);

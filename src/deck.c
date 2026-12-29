@@ -4,6 +4,7 @@ void wd_deck_reset(WdDeck *d)
 {
     d->count=d->attempts=d->sequence.count=d->sequence.cursor=0;
     d->scheduled=-1;
+    d->themed=d->dark=false;
     d->direction=1;
     d->prepared=d->finished=false;
     wd_timer_set(&d->timer,0);
@@ -25,9 +26,21 @@ static int prepare(WdDeck *d)
     return wd_current(&d->sequence);
 }
 
-int wd_deck_start(WdDeck *d,WdOrder mode,uint32_t seed,int start,unsigned local_ms)
+WdOrder wd_preset_order(int preset)
 {
+    if ((unsigned)preset>=WD_PRESET_COUNT) return WD_ORDER_COUNT;
+    return preset>=WD_ORDER_COUNT ? WD_LOOP : (WdOrder)preset;
+}
+
+int wd_deck_start(WdDeck *d,int preset,uint32_t seed,int start,unsigned local_ms)
+{
+    WdOrder mode=wd_preset_order(preset);
     if (!wd_steps_valid(d->steps,d->count,mode)) return WD_NO_MEDIA;
+    d->themed=preset==WD_PRESET_THEME;
+    if (d->themed) {
+        d->scheduled=d->dark && d->count>1 ? 1 : 0;
+        if (start==-1) start=d->scheduled;
+    }
     if (mode==WD_DAILY) {
         unsigned wait;
         if ((start=wd_schedule(d->steps,d->count,local_ms,&wait))<0) return WD_NO_MEDIA;
@@ -44,6 +57,7 @@ int wd_deck_move(WdDeck *d,int direction)
     if (!wd_advance(&d->sequence,direction)) return WD_STAY;
     d->attempts=0;
     d->direction=direction;
+    if (d->themed) d->scheduled=d->dark && d->count>1 ? 1 : 0;
     return prepare(d);
 }
 
@@ -65,6 +79,7 @@ void wd_deck_ready(WdDeck *d,bool video,uint64_t media_ms,uint64_t now,unsigned 
     d->attempts=0;
     d->prepared=true;
     if (d->count<=1) { d->finished=true; return; }
+    if (d->themed) return; // Sleep until a real appearance change.
     uint64_t delay=wd_step_ms(d->steps[index].seconds,video,media_ms);
     if (d->sequence.mode==WD_DAILY) {
         unsigned until;
@@ -79,6 +94,13 @@ void wd_deck_ready(WdDeck *d,bool video,uint64_t media_ms,uint64_t now,unsigned 
 int wd_deck_tick(WdDeck *d,uint64_t now,unsigned local_ms,bool active)
 {
     if (!d->prepared || d->finished) return WD_STAY;
+    if (d->themed) {
+        int target=d->dark && d->count>1 ? 1 : 0;
+        if (!active || target==d->scheduled) return WD_STAY;
+        d->scheduled=target;
+        if (target==wd_current(&d->sequence)) return WD_STAY;
+        return wd_deck_start(d,WD_PRESET_THEME,0,target,local_ms);
+    }
     if (!active) {
         wd_timer_due(&d->timer,now,false);
         return WD_STAY;

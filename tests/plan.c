@@ -19,8 +19,14 @@ int main(void)
     char appearance[]="WallpaperDesk/1\tloop\n# WallpaperDesk:theme\n0\t00:00\tcover\tdawn.png";
     char session[]="WallpaperDesk/1\tloop\n# WallpaperDesk:signin\n0\t00:00\tcover\tlake.png";
     CHECK(wd_plan_parse(&p,appearance) && p.trigger==WD_ON_THEME);
+    CHECK(wd_plan_preset(&p)==WD_PRESET_THEME && !strcmp(wd_trigger_line(p.trigger),"# WallpaperDesk:theme\n"));
     wd_plan_release(&p);
     CHECK(p.trigger==WD_TIMED && wd_plan_parse(&p,session) && p.trigger==WD_ON_SIGNIN);
+    CHECK(wd_plan_preset(&p)==WD_PRESET_SIGNIN && !strcmp(wd_trigger_line(p.trigger),"# WallpaperDesk:signin\n"));
+    CHECK(!wd_plan_choose(&p,WD_PRESET_COUNT) && !wd_plan_choose(&p,-1) && p.trigger==WD_ON_SIGNIN);
+    CHECK(wd_plan_choose(&p,WD_PRESET_THEME) && p.mode==WD_LOOP && p.trigger==WD_ON_THEME);
+    CHECK(wd_plan_choose(&p,WD_DAILY) && p.mode==WD_DAILY && !*wd_trigger_line(p.trigger));
+    CHECK(wd_plan_choose(&p,WD_PRESET_SIGNIN) && p.mode==WD_LOOP && p.trigger==WD_ON_SIGNIN);
     wd_plan_release(&p);
     char *cases[]={"","list","WallpaperDesk/1\tloop\n","WallpaperDesk/1\tdaily\n1\t10:00\tcover\ta\n1\t10:00\tcover\tb",
         "WallpaperDesk/1\tloop\n1\t10:00\tcover\thttps://example.invalid/file",

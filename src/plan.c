@@ -5,6 +5,29 @@
 static const char *const orders[]={"loop","shuffle","once","daily"};
 static const char *const fits[]={"cover","contain","stretch","center"};
 
+int wd_plan_preset(const WdPlan *plan)
+{
+    if (plan->trigger==WD_ON_THEME) return WD_PRESET_THEME;
+    if (plan->trigger==WD_ON_SIGNIN) return WD_PRESET_SIGNIN;
+    return (int)plan->mode;
+}
+
+bool wd_plan_choose(WdPlan *plan,int preset)
+{
+    WdOrder mode=wd_preset_order(preset);
+    if (mode==WD_ORDER_COUNT) return false;
+    plan->mode=mode;
+    plan->trigger=preset==WD_PRESET_THEME ? WD_ON_THEME : preset==WD_PRESET_SIGNIN ? WD_ON_SIGNIN : WD_TIMED;
+    return true;
+}
+
+const char *wd_trigger_line(WdTrigger trigger)
+{
+    if (trigger==WD_ON_THEME) return "# WallpaperDesk:theme\n";
+    if (trigger==WD_ON_SIGNIN) return "# WallpaperDesk:signin\n";
+    return "";
+}
+
 static int match(const char *text,const char *const *items,int n)
 {
     if (text) for (int i=0;i<n;i++) if (!strcmp(text,items[i])) return i;

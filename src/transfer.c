@@ -188,7 +188,7 @@ static HRESULT write_plan(WdStore *db,const WdPlaylist *list,Transfer *t,HANDLE 
     snprintf(text,64,"WallpaperDesk/1\t%s\n",wd_order_text(list->info.mode));
     HRESULT hr=line(h,text,&total) ? S_OK : E_FAIL;
     if (SUCCEEDED(hr) && list->info.trigger!=WD_TIMED) {
-        const char *event=list->info.trigger==WD_ON_SIGNIN ? "# WallpaperDesk:signin\n" : "# WallpaperDesk:theme\n";
+        const char *event=wd_trigger_line(list->info.trigger);
         if (!line(h,event,&total)) hr=E_FAIL;
     }
     for (unsigned i=0;SUCCEEDED(hr) && i<list->info.count;i++) {
