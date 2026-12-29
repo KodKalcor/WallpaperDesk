@@ -1,0 +1,235 @@
+package io.github.kodkalcor.wallpaperdesk;
+
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.UriPermission;
+import android.content.res.AssetFileDescriptor;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.OpenableColumns;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.TimeZone;
+
+// Each Android engine gets its own immutable snapshot of the editor's last save.
+final class Show {
+    static final int LIMIT = 512;
+    static final String KEY = "playlist";
+    static final String[] MODES = {"loop", "shuffle", "once", "daily"};
+    static final String[] FITS = {"cover", "contain", "stretch", "center"};
+    static final int[] RATES = {15, 24, 30, 60};
+
+    int mode, volume, rate = 2;
+    boolean gestures;
+    final ArrayList<Step> steps = new ArrayList<>();
+
+    static final class Step {
+        final String uri, name;
+        final boolean video;
+        int seconds, minute, fit;
+
+        Step(String location, String display, boolean movie) {
+            uri = location;
+            name = display;
+            video = movie;
+        }
+        Step(Step other) {
+            this(other.uri, other.name, other.video);
+            seconds = other.seconds;
+            minute = other.minute;
+            fit = other.fit;
+        }
+        AssetFileDescriptor descriptor(Context context) throws IOException {
+            AssetFileDescriptor fd = uri.isEmpty()
+                    ? context.getAssets().openFd("examples/" + name)
+                    : context.getContentResolver().openAssetFileDescriptor(Uri.parse(uri), "r");
+            if (fd == null) throw new IOException("Нет доступа к файлу");
+            return fd;
+        }
+        InputStream open(Context context) throws IOException {
+            InputStream stream = uri.isEmpty()
+                    ? context.getAssets().open("examples/" + name)
+                    : context.getContentResolver().openInputStream(Uri.parse(uri));
+            if (stream == null) throw new IOException("Нет доступа к файлу");
+            return stream;
+        }
+    }
+
+    static int local() {
+        long now = System.currentTimeMillis();
+        return (int)Math.floorMod(now + TimeZone.getDefault().getOffset(now), 86400000L);
+    }
+
+    static String clock(int minute) {
+        return String.format(Locale.ROOT, "%02d:%02d", minute / 60, minute % 60);
+    }
+
+    long createDeck() {
+        long deck = Native.allocate();
+        for (Step s : steps) {
+            if (!Native.add(deck, s.seconds, s.minute, s.fit)) {
+                Native.dispose(deck);
+                return 0;
+            }
+        }
+        return deck;
+    }
+
+    void validate() throws IOException {
+        if (steps.isEmpty()) throw new IOException("Добавьте фото или видео");
+        long deck = createDeck();
+        int index = Native.start(deck, mode, 1, -1, local());
+        Native.dispose(deck);
+        if (index < 0) throw new IOException("Задайте каждому шагу отдельное время начала");
+    }
+
+    static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences("wallpaper", Context.MODE_PRIVATE);
+    }
+
+    String serialize() throws JSONException {
+        JSONArray data = new JSONArray();
+        for (Step s : steps) {
+            data.put(new JSONArray().put(s.uri).put(s.name).put(s.video)
+                    .put(s.seconds).put(s.minute).put(s.fit));
+        }
+        return new JSONObject().put("steps", data).put("mode", mode).put("volume", volume)
+                .put("rate", rate).put("gestures", gestures).toString();
+    }
+
+    static Show load(Context context, String saved) {
+        Show result = new Show();
+        if (saved == null) saved = prefs(context).getString(KEY, "");
+        if (!saved.isEmpty()) {
+            try {
+                JSONObject json = new JSONObject(saved);
+                result.mode = json.getInt("mode");
+                result.volume = json.getInt("volume");
+                result.rate = json.getInt("rate");
+                result.gestures = json.optBoolean("gestures");
+                if (result.rate < 0 || result.rate >= RATES.length ||
+                        result.volume < 0 || result.volume > 100) throw new JSONException("range");
+                JSONArray data = json.getJSONArray("steps");
+                if (data.length() > LIMIT) throw new JSONException("size");
+                for (int i = 0; i < data.length(); ++i) {
+                    JSONArray row = data.getJSONArray(i);
+                    Step s = new Step(row.getString(0), row.getString(1), row.getBoolean(2));
+                    s.seconds = row.getInt(3);
+                    s.minute = row.getInt(4);
+                    s.fit = row.getInt(5);
+                    if (s.minute < 0 || s.minute >= 1440 || s.seconds < 0 || s.seconds > 86400 ||
+                            s.fit < 0 || s.fit >= FITS.length) throw new JSONException("step");
+                    result.steps.add(s);
+                }
+                if (result.mode >= 0 && result.mode < MODES.length) return result;
+            } catch (JSONException ignored) {}
+        }
+        result = new Show();
+        try { result.example(context, "Tour"); } catch (IOException ignored) {}
+        return result;
+    }
+
+    void releaseUnused(Context context) {
+        HashSet<String> keep = new HashSet<>();
+        for (Step step : steps) keep.add(step.uri);
+        ContentResolver resolver = context.getContentResolver();
+        for (UriPermission old : resolver.getPersistedUriPermissions()) {
+            if (!keep.contains(old.getUri().toString())) {
+                try { resolver.releasePersistableUriPermission(old.getUri(),
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+                catch (SecurityException ignored) {}
+            }
+        }
+    }
+
+    static Step document(Context context, Uri uri) throws IOException {
+        ContentResolver resolver = context.getContentResolver();
+        if (!"content".equals(uri.getScheme())) throw new IOException("Выберите локальный файл");
+        String name = null;
+        try (Cursor c = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) name = c.getString(0);
+        }
+        if (name == null || name.isEmpty() || name.length() > 1024) throw new IOException("Нет имени файла");
+        String mime = resolver.getType(uri);
+        if (mime == null || (!mime.startsWith("image/") && !mime.startsWith("video/")))
+            throw new IOException("Нужно выбрать фото или видео");
+        resolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return new Step(uri.toString(), name, mime.startsWith("video/"));
+    }
+
+    private static HashMap<String, Step> names(ArrayList<Step> list) throws IOException {
+        HashMap<String, Step> map = new HashMap<>();
+        for (Step s : list) {
+            Step earlier = map.put(s.name, s);
+            if (earlier != null && !earlier.uri.equals(s.uri))
+                throw new IOException("Разные файлы с одним именем — " + s.name);
+        }
+        return map;
+    }
+
+    void example(Context context, String title) throws IOException {
+        try (InputStream input = context.getAssets().open("examples/" + title + ".wdlist")) {
+            read(context, input, true);
+        }
+    }
+
+    void read(Context context, InputStream input, boolean bundled) throws IOException {
+        if (input == null) throw new IOException("Не удалось открыть список");
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        byte[] chunk = new byte[8192];
+        for (int n; (n = input.read(chunk)) != -1;) {
+            if (data.size() + n > 4194304) throw new IOException("Предел размера списка — 4 МиБ");
+            data.write(chunk, 0, n);
+        }
+        byte[][] rows = Native.parse(data.toByteArray());
+        if (rows == null) throw new IOException("Проверьте формат .wdlist и время шагов");
+        HashMap<String, Step> available = bundled ? new HashMap<>() : names(steps);
+        for (String file : context.getAssets().list("examples")) {
+            if (file.endsWith(".png") || file.endsWith(".mp4"))
+                available.putIfAbsent(file, new Step("", file, file.endsWith(".mp4")));
+        }
+        ArrayList<Step> parsed = new ArrayList<>();
+        for (int i = 1; i < rows.length; ++i) {
+            String[] fields = new String(rows[i], StandardCharsets.UTF_8).split("\t", 4);
+            String path = fields[3].replace('\\', '/');
+            String name = path.substring(path.lastIndexOf('/') + 1);
+            Step source = available.get(name);
+            if (source == null) throw new IOException("Сначала добавьте файл «" + name + "»");
+            Step s = new Step(source);
+            s.seconds = Integer.parseInt(fields[0]);
+            s.minute = Integer.parseInt(fields[1]);
+            s.fit = Integer.parseInt(fields[2]);
+            parsed.add(s);
+        }
+        mode = Integer.parseInt(new String(rows[0], StandardCharsets.UTF_8));
+        steps.clear();
+        steps.addAll(parsed);
+    }
+
+    byte[] export() throws IOException {
+        validate();
+        names(steps);
+        StringBuilder text = new StringBuilder("WallpaperDesk/1\t").append(MODES[mode]).append('\n');
+        for (Step s : steps) {
+            if (s.name.matches("(?s).*[\\p{Cntrl}/\\\\].*") || s.name.equals(".") || s.name.equals(".."))
+                throw new IOException("Неподходящее имя файла");
+            text.append(s.seconds).append('\t').append(clock(s.minute)).append('\t')
+                    .append(FITS[s.fit]).append('\t').append(s.name).append('\n');
+        }
+        byte[] bytes = text.toString().getBytes(StandardCharsets.UTF_8);
+        if (Native.parse(bytes) == null) throw new IOException("Проверьте имена файлов");
+        return bytes;
+    }
+}

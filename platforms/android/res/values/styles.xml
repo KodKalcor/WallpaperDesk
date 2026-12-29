@@ -1,0 +1,12 @@
+<resources>
+    <string name="description">Фото, видео и расписание. Разработчик — KodKalcor. Издатель — VARNETH INTERACTIVE.</string>
+    <style name="Desk" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#F3F6FB</item>
+        <item name="android:statusBarColor">#F3F6FB</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#162847</item>
+        <item name="android:colorAccent">#265BE8</item>
+        <item name="android:colorControlActivated">#265BE8</item>
+    </style>
+</resources>

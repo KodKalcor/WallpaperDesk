@@ -117,7 +117,7 @@ JNIEXPORT jlong JNICALL ENTRY(surface)(JNIEnv *env,jclass type,jobject window)
     if (!g->window || !g->display) goto error;
     EGLConfig config;
     EGLint found=0;
-    const EGLint attr[]={EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,
+    const EGLint attr[]={EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,
         EGL_RENDERABLE_TYPE,EGL_OPENGL_ES2_BIT,EGL_SURFACE_TYPE,EGL_WINDOW_BIT,EGL_NONE};
     const EGLint context[]={EGL_CONTEXT_CLIENT_VERSION,2,EGL_NONE};
     if (!eglChooseConfig(g->display,attr,&config,1,&found) || !found) goto error;

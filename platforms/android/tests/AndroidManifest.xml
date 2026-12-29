@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.kodkalcor.wallpaperdesk.tests">
+    <application android:allowBackup="false" android:extractNativeLibs="false"
+        android:label="WallpaperDesk tests" android:theme="@style/Desk">
+        <activity android:name="io.github.kodkalcor.wallpaperdesk.SessionTest"
+            android:exported="true"/>
+    </application>
+</manifest>
