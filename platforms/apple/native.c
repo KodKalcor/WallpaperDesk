@@ -35,7 +35,7 @@ bool wd_apple_init(void)
     if (!load("/usr/lib/libobjc.A.dylib") || !load(LIB(Foundation)) || !load(LIB(CoreGraphics)) ||
         !load(LIB(QuartzCore)) || !load(LIB(ImageIO)) || !load(LIB(AVFoundation))) return false;
 #ifdef WD_IOS
-    if (!load(LIB(UIKit))) return false;
+    if (!load(LIB(UIKit)) || !load(LIB(UniformTypeIdentifiers))) return false;
 #else
     if (!load(LIB(AppKit))) return false;
     LOAD(level,CGWindowLevelForKey);
@@ -48,6 +48,8 @@ bool wd_apple_init(void)
     LOAD(class_named,objc_getClass);
     LOAD(selector,sel_registerName);
     LOAD(allocate_class,objc_allocateClassPair);
+    LOAD(protocol,objc_getProtocol);
+    LOAD(adopt,class_addProtocol);
     LOAD(register_class,objc_registerClassPair);
     LOAD(add_method,class_addMethod);
     LOAD(image_source,CGImageSourceCreateWithURL);
@@ -75,6 +77,12 @@ bool wd_method(Obj cls,const char *name,Method imp,const char *encoding)
     return cls && oc.add_method(cls,SEL(name),imp,encoding);
 }
 
+bool wd_adopt(Obj cls,const char *protocol)
+{
+    Obj required=oc.protocol(protocol);
+    return cls && required && oc.adopt(cls,required);
+}
+
 // Intel uses a separate message entry point for these large return values.
 // arm64 passes the hidden result address through x8 and uses objc_msgSend.
 #define LARGE(type,obj,s) \
@@ -94,9 +102,14 @@ Box wd_box(Obj obj,const char *selector)
     LARGE(Box,obj,selector)
 }
 
+MediaTime wd_time_of(Obj obj,const char *selector)
+{
+    LARGE(MediaTime,obj,selector)
+}
+
 MediaTime wd_duration(Obj item)
 {
-    LARGE(MediaTime,item,"duration")
+    return wd_time_of(item,"duration");
 }
 
 Obj wd_string(const char *text)

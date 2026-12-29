@@ -21,6 +21,8 @@ typedef struct {
     Sel (*selector)(const char *);
     Obj (*allocate_class)(Obj,const char *,size_t);
     bool (*add_method)(Obj,Sel,Method,const char *);
+    Obj (*protocol)(const char *);
+    bool (*adopt)(Obj,Obj);
     void (*register_class)(Obj);
     int32_t (*level)(int32_t);
     Obj (*home)(void);
@@ -37,7 +39,9 @@ bool wd_apple_init(void);
 Obj wd_constant(const char *name);
 Obj wd_make_class(const char *base,const char *name);
 bool wd_method(Obj cls,const char *name,Method imp,const char *encoding);
+bool wd_adopt(Obj cls,const char *protocol);
 Box wd_box(Obj obj,const char *selector);
+MediaTime wd_time_of(Obj obj,const char *selector);
 MediaTime wd_duration(Obj item);
 Obj wd_string(const char *text);
 Obj wd_file_url(const char *path);

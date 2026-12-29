@@ -32,6 +32,26 @@ if(NOT WIN32)
             target_link_libraries(wallpaperdesk PRIVATE wd_apple)
             target_compile_options(wallpaperdesk PRIVATE -Wall -Wextra -Wpedantic)
             install(TARGETS wallpaperdesk BUNDLE DESTINATION .)
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+            target_compile_definitions(wd_apple PUBLIC WD_IOS=1)
+            configure_file(platforms/ios/Info.plist.in ios-Info.plist @ONLY)
+            file(GLOB WD_EXAMPLES CONFIGURE_DEPENDS examples/*.png examples/*.mp4 examples/*.wdlist)
+            set_source_files_properties(${WD_EXAMPLES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/examples)
+            set_source_files_properties(platforms/ios/Assets.xcassets platforms/ios/PrivacyInfo.xcprivacy
+                LICENSE PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+            add_executable(wallpaperdesk MACOSX_BUNDLE platforms/ios/main.c platforms/ios/editor.c
+                platforms/ios/share.c platforms/ios/files.c platforms/ios/Assets.xcassets
+                platforms/ios/PrivacyInfo.xcprivacy LICENSE ${WD_EXAMPLES})
+            set_target_properties(wallpaperdesk PROPERTIES OUTPUT_NAME WallpaperDesk
+                MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/ios-Info.plist"
+                XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "io.github.kodkalcor.wallpaperdesk"
+                XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+                XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
+                XCODE_ATTRIBUTE_SUPPORTS_MACCATALYST NO)
+            target_link_libraries(wallpaperdesk PRIVATE wd_apple "-framework UIKit"
+                "-framework UniformTypeIdentifiers" "-framework Foundation" "-framework AVFoundation"
+                "-framework QuartzCore" "-framework ImageIO" "-framework CoreGraphics")
+            target_compile_options(wallpaperdesk PRIVATE -Wall -Wextra -Wpedantic)
         endif()
     elseif(UNIX AND NOT ANDROID)
         find_path(WD_X11_INCLUDE X11/Xlib.h REQUIRED)

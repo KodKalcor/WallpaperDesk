@@ -1,0 +1,39 @@
+#pragma once
+#include "files.h"
+#include "stage.h"
+
+// A single window scene owns the editor. Stage has static lifetime, since a
+// background image decode can still finish after a scene has disconnected.
+enum MobileCommand {
+    EXAMPLES,PREVIOUS,PAUSE,NEXT,EXPAND,ADD,OPEN,EXPORT,ORDER,
+    UP,DOWN,REPEAT,REMOVE,APPLY,SHARE,VOLUME,NEW_LIST,COUNT
+};
+typedef struct {
+    Obj scene,window,controller,root,delegate;
+    Obj title,preview,status,scroll,list,header,caption,credit,level,hint;
+    Obj controls[COUNT],seconds,time,fit;
+    Obj documents,examples,current;
+    WdOptions draft;
+    unsigned row;
+    bool active,paused,expanded,picking_plan,connected,busy,typing;
+} Mobile;
+
+extern Mobile ui;
+extern Stage stage;
+
+static inline const char *path_of(Obj text) { return A0(const char *,text,"fileSystemRepresentation"); }
+static inline Obj child_path(Obj folder,const char *name)
+{
+    return A1(Obj,folder,"stringByAppendingPathComponent:",Obj,wd_string(name));
+}
+
+void mobile_message(const char *text);
+bool mobile_editor_class(Obj owner);
+void mobile_editor(void);
+void mobile_refresh(unsigned index);
+void mobile_size(void);
+void mobile_run(bool remember);
+void mobile_activity(void);
+void mobile_choose(bool plan);
+void mobile_share(bool frame);
+void mobile_picked(Obj self,Sel selector,Obj picker,Obj urls);

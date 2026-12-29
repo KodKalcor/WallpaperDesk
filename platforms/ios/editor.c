@@ -1,0 +1,408 @@
+#include "mobile.h"
+#include <stdio.h>
+#include <string.h>
+
+static Obj color(const char *selector) { return GET(CLS("UIColor"),selector); }
+
+static Obj attach(Obj parent,Obj view)
+{
+    PUT(parent,"addSubview:",view);
+    wd_drop(view);
+    return view;
+}
+
+static void font(Obj view,int size,bool bold)
+{
+    const char *name=bold ? "boldSystemFontOfSize:" : "systemFontOfSize:";
+    PUT(view,"setFont:",A1(Obj,CLS("UIFont"),name,double,size));
+    A1(void,view,"setMinimumScaleFactor:",double,0.72);
+    FLAG(view,"setAdjustsFontSizeToFitWidth:",true);
+}
+
+static Obj label(Obj parent,const char *text,int size,bool bold)
+{
+    Obj view=attach(parent,NEW("UILabel"));
+    font(view,size,bold);
+    PUT(view,"setText:",wd_string(text));
+    if (!bold) PUT(view,"setTextColor:",color("secondaryLabelColor"));
+    return view;
+}
+
+static void rounded(Obj view,double radius)
+{
+    FLAG(view,"setClipsToBounds:",true);
+    A1(void,GET(view,"layer"),"setCornerRadius:",double,radius);
+}
+
+static void bind(Obj view,int action,bool changing)
+{
+    ui.controls[action]=view;
+    A1(void,view,"setTag:",long,action);
+    A3(void,view,"addTarget:action:forControlEvents:",Obj,ui.delegate,Sel,SEL("command:"),
+       unsigned long,changing ? 1UL<<12 : 1UL<<6);
+}
+
+static void button(Obj parent,int action,const char *title)
+{
+    Obj view=A1(Obj,CLS("UIButton"),"buttonWithType:",long,1);
+    PUT(parent,"addSubview:",view);
+    A2(void,view,"setTitle:forState:",Obj,wd_string(title),unsigned long,0);
+    font(GET(view,"titleLabel"),15,action==APPLY);
+    if (action==APPLY || action==EXPAND) {
+        PUT(view,"setBackgroundColor:",color("systemBlueColor"));
+        PUT(view,"setTintColor:",color("whiteColor"));
+        rounded(view,11);
+    } else if (action==REMOVE) PUT(view,"setTintColor:",color("systemRedColor"));
+    bind(view,action,false);
+}
+
+static Obj segments(const char *const *items,int count)
+{
+    Obj strings=GET(CLS("NSMutableArray"),"array");
+    for (int i=0;i<count;i++) PUT(strings,"addObject:",wd_string(items[i]));
+    Obj view=A1(Obj,GET(CLS("UISegmentedControl"),"alloc"),"initWithItems:",Obj,strings);
+    return attach(ui.scroll,view);
+}
+
+static Obj field(const char *title)
+{
+    Obj view=attach(ui.scroll,NEW("UITextField"));
+    A1(void,view,"setBorderStyle:",long,3);
+    A1(void,view,"setKeyboardType:",long,1);
+    A1(void,view,"setReturnKeyType:",long,9);
+    A1(void,view,"setTextAlignment:",long,1);
+    PUT(view,"setAccessibilityLabel:",wd_string(title));
+    PUT(view,"setPlaceholder:",wd_string(title));
+    PUT(view,"setDelegate:",ui.delegate);
+    return view;
+}
+
+void mobile_message(const char *text)
+{
+    PUT(ui.status,"setText:",wd_string(text));
+}
+
+static void level(void)
+{
+    char text[64];
+    snprintf(text,sizeof(text),"Звук   %d %%",ui.draft.volume);
+    PUT(ui.level,"setText:",wd_string(text));
+}
+
+void mobile_editor(void)
+{
+    PUT(ui.root,"setBackgroundColor:",color("systemBackgroundColor"));
+    ui.title=label(ui.root,"WallpaperDesk",25,true);
+    button(ui.root,EXAMPLES,"Примеры");
+    ui.preview=attach(ui.root,NEW("UIView"));
+    PUT(ui.preview,"setBackgroundColor:",color("blackColor"));
+    rounded(ui.preview,16);
+    ui.status=label(ui.root,"Подготовка…",14,false);
+    button(ui.root,PREVIOUS,"Назад");
+    button(ui.root,PAUSE,"Пауза");
+    button(ui.root,NEXT,"Далее");
+    button(ui.root,EXPAND,"Развернуть");
+    ui.scroll=attach(ui.root,NEW("UIScrollView"));
+    PUT(ui.scroll,"setBackgroundColor:",color("systemBackgroundColor"));
+    A1(void,ui.scroll,"setKeyboardDismissMode:",long,1);
+    A1(void,ui.scroll,"setContentInsetAdjustmentBehavior:",long,2);
+    ui.header=label(ui.scroll,"Плейлист",20,true);
+    button(ui.scroll,NEW_LIST,"Очистить");
+    button(ui.scroll,ADD,"Добавить");
+    button(ui.scroll,OPEN,"Открыть");
+    button(ui.scroll,EXPORT,"Экспорт");
+    const char *modes[]={"Цикл","Случайно","Один раз","По часам"};
+    bind(segments(modes,4),ORDER,true);
+    ui.list=attach(ui.scroll,NEW("UITableView"));
+    A1(void,ui.list,"setRowHeight:",double,56);
+    PUT(ui.list,"setBackgroundColor:",color("secondarySystemBackgroundColor"));
+    PUT(ui.list,"setDelegate:",ui.delegate);
+    PUT(ui.list,"setDataSource:",ui.delegate);
+    rounded(ui.list,12);
+    button(ui.scroll,UP,"Выше");
+    button(ui.scroll,DOWN,"Ниже");
+    button(ui.scroll,REPEAT,"Повтор");
+    button(ui.scroll,REMOVE,"Удалить");
+    ui.caption=label(ui.scroll,"Секунды (0 — авто)                   Время (ЧЧ:ММ)",13,false);
+    ui.seconds=field("Секунды");
+    ui.time=field("Время");
+    const char *fits[]={"Заполнить","Целиком","Растянуть","Центр"};
+    ui.fit=segments(fits,4);
+    ui.level=label(ui.scroll,"",15,true);
+    Obj slider=attach(ui.scroll,NEW("UISlider"));
+    PUT(slider,"setAccessibilityLabel:",wd_string("Громкость"));
+    A1(void,slider,"setMaximumValue:",float,100.0f);
+    A1(void,slider,"setValue:",float,(float)ui.draft.volume);
+    bind(slider,VOLUME,true);
+    level();
+    button(ui.scroll,APPLY,"Применить");
+    button(ui.scroll,SHARE,"Сохранить кадр");
+    ui.hint=label(ui.scroll,"Выберите «Сохранить изображение». Установить его можно в настройках обоев.",14,false);
+    A1(void,ui.hint,"setNumberOfLines:",long,3);
+    ui.credit=label(ui.scroll,"Разработчик — KodKalcor\nИздатель — VARNETH INTERACTIVE",13,false);
+    A1(void,ui.credit,"setNumberOfLines:",long,2);
+}
+
+static void frame(Obj view,double x,double y,double w,double h)
+{
+    Box rect=box(x,y,w,h);
+    Box old=wd_box(view,"frame");
+    if (memcmp(&rect,&old,sizeof(rect))) A1(void,view,"setFrame:",Box,rect);
+}
+
+static void row(int start,unsigned n,double x,double y,double width)
+{
+    double cell=(width-(n-1)*6)/n;
+    for (unsigned i=0;i<n;i++) frame(ui.controls[start+i],x+i*(cell+6),y,cell,44);
+}
+
+void mobile_size(void)
+{
+    Box safe=wd_box(GET(ui.root,"safeAreaLayoutGuide"),"layoutFrame");
+    if (safe.size.w<180 || safe.size.h<200) return;
+    bool wide=safe.size.w>=630 && safe.size.w>safe.size.h;
+    double width=safe.size.w-32;
+    if (width>1180) width=1180;
+    double x=safe.origin.x+(safe.size.w-width)/2,y=safe.origin.y,h=safe.size.h;
+    double w=wide ? (width-22)*0.46 : width;
+    double content=wide ? width-w-22 : width;
+    double height=wide ? h-140 : h*0.265;
+    if (!wide && height>335) height=335;
+    if (height<72) height=72;
+    bool full=ui.expanded;
+    FLAG(ui.title,"setHidden:",full);
+    FLAG(ui.scroll,"setHidden:",full);
+    FLAG(ui.controls[EXAMPLES],"setHidden:",full);
+    FLAG(ui.status,"setHidden:",full);
+    for (int i=PREVIOUS;i<=NEXT;i++) FLAG(ui.controls[i],"setHidden:",full);
+    rounded(ui.preview,full ? 0 : 16);
+    if (full) {
+        Box canvas=wd_box(ui.root,"bounds");
+        frame(ui.preview,0,0,canvas.size.w,canvas.size.h);
+        frame(ui.controls[EXPAND],x+width-104,y+8,104,44);
+    } else {
+        frame(ui.title,x,y,w-96,50);
+        frame(ui.controls[EXAMPLES],x+w-90,y+3,90,44);
+        frame(ui.preview,x,y+54,w,height);
+        frame(ui.status,x,y+height+54,w,28);
+        row(PREVIOUS,4,x,y+height+82,w);
+        double top=(wide || ui.typing) ? 0 : height+134;
+        frame(ui.scroll,wide ? x+w+22 : x,y+top,content,h>top ? h-top : 1);
+    }
+    Box canvas=wd_box(ui.preview,"bounds");
+    double scale=A0(double,ui.preview,"contentScaleFactor");
+    stage_size(&stage,canvas.size.w,canvas.size.h,scale);
+    if (full) return;
+    frame(ui.header,0,4,content-98,44);
+    frame(ui.controls[NEW_LIST],content-92,4,92,44);
+    row(ADD,3,0,48,content);
+    frame(ui.controls[ORDER],0,98,content,36);
+    frame(ui.list,0,148,content,198);
+    row(UP,4,0,350,content);
+    frame(ui.caption,0,401,content,23);
+    frame(ui.seconds,0,426,content/2-5,42);
+    frame(ui.time,content/2+5,426,content/2-5,42);
+    frame(ui.fit,0,482,content,36);
+    frame(ui.level,0,532,108,48);
+    frame(ui.controls[VOLUME],112,532,content-116,48);
+    row(APPLY,2,0,590,content);
+    frame(ui.hint,0,644,content,58);
+    frame(ui.credit,0,710,content,48);
+    Extent size={content,ui.typing ? 1138 : 778};
+    A1(void,ui.scroll,"setContentSize:",Extent,size);
+}
+
+static bool commit_step(void)
+{
+    if (!ui.draft.plan.deck.count) return true;
+    const char *seconds=A0(const char *,GET(ui.seconds,"text"),"UTF8String");
+    const char *time=A0(const char *,GET(ui.time,"text"),"UTF8String");
+    int fit=(int)A0(long,ui.fit,"selectedSegmentIndex");
+    bool valid=seconds && time && album_edit(&ui.draft,ui.row,seconds,time,fit);
+    if (!valid) mobile_message("Укажите 0–86400 секунд и время в формате ЧЧ:ММ.");
+    return valid;
+}
+
+static Obj path_at(unsigned index)
+{
+    return A2(Obj,CLS("NSIndexPath"),"indexPathForRow:inSection:",long,index,long,0);
+}
+
+void mobile_refresh(unsigned index)
+{
+    WdPlan *plan=&ui.draft.plan;
+    unsigned n=plan->deck.count;
+    ui.row=index<n ? index : n ? n-1 : 0;
+    char title[80];
+    snprintf(title,sizeof(title),"Плейлист   ·   %u",n);
+    PUT(ui.header,"setText:",wd_string(title));
+    A1(void,ui.controls[ORDER],"setSelectedSegmentIndex:",long,plan->mode);
+    ACTION(ui.list,"reloadData");
+    FLAG(ui.controls[UP],"setEnabled:",ui.row>0);
+    FLAG(ui.controls[DOWN],"setEnabled:",ui.row+1<n);
+    FLAG(ui.controls[REPEAT],"setEnabled:",n && n<WD_STEPS);
+    FLAG(ui.controls[REMOVE],"setEnabled:",n>0);
+    FLAG(ui.controls[NEW_LIST],"setEnabled:",n>0);
+    FLAG(ui.controls[EXPORT],"setEnabled:",n>0);
+    FLAG(ui.controls[APPLY],"setEnabled:",n>0);
+    FLAG(ui.fit,"setEnabled:",n>0);
+    FLAG(ui.seconds,"setEnabled:",n>0);
+    FLAG(ui.time,"setEnabled:",n>0);
+    char seconds[12]="",time[12]="";
+    WdFit fit=WD_COVER;
+    if (n) {
+        const WdStep *step=&plan->deck.steps[ui.row];
+        snprintf(seconds,sizeof(seconds),"%u",step->seconds);
+        snprintf(time,sizeof(time),"%02u:%02u",step->minute/60,step->minute%60);
+        fit=step->fit;
+        A3(void,ui.list,"selectRowAtIndexPath:animated:scrollPosition:",Obj,path_at(ui.row),bool,false,long,0);
+        A3(void,ui.list,"scrollToRowAtIndexPath:atScrollPosition:animated:",Obj,path_at(ui.row),long,0,bool,false);
+    }
+    PUT(ui.seconds,"setText:",wd_string(seconds));
+    PUT(ui.time,"setText:",wd_string(time));
+    A1(void,ui.fit,"setSelectedSegmentIndex:",long,fit);
+}
+
+static long rows(Obj self,Sel cmd,Obj list,long section)
+{
+    (void)self; (void)cmd; (void)list; (void)section;
+    return ui.draft.plan.deck.count;
+}
+
+static Obj cell(Obj self,Sel cmd,Obj list,Obj path)
+{
+    (void)self; (void)cmd;
+    Obj key=wd_string("step");
+    Obj item=A1(Obj,list,"dequeueReusableCellWithIdentifier:",Obj,key);
+    if (!item) {
+        item=A2(Obj,GET(CLS("UITableViewCell"),"alloc"),"initWithStyle:reuseIdentifier:",long,3,Obj,key);
+        ACTION(item,"autorelease");
+        PUT(item,"setBackgroundColor:",color("secondarySystemBackgroundColor"));
+    }
+    unsigned i=(unsigned)A0(long,path,"row");
+    if (i>=ui.draft.plan.deck.count) return item;
+    const WdStep *step=&ui.draft.plan.deck.steps[i];
+    const char *name=ui.draft.plan.paths[i],*slash=strrchr(name,'/');
+    const char *fits[]={"заполнить","целиком","растянуть","центр"};
+    char subtitle[168],length[40];
+    if (ui.draft.plan.mode==WD_DAILY)
+        snprintf(length,sizeof(length),"%02u:%02u",step->minute/60,step->minute%60);
+    else if (step->seconds) snprintf(length,sizeof(length),"%u с",step->seconds);
+    else snprintf(length,sizeof(length),"%s",ui.draft.video[i] ? "до конца" : "60 с");
+    snprintf(subtitle,sizeof(subtitle),"%u   ·   %s   ·   %s   ·   %s",i+1,ui.draft.video[i] ? "Видео" : "Фото",
+             length,fits[step->fit]);
+    PUT(GET(item,"textLabel"),"setText:",wd_string(slash ? slash+1 : name));
+    PUT(GET(item,"detailTextLabel"),"setText:",wd_string(subtitle));
+    PUT(GET(item,"detailTextLabel"),"setTextColor:",color("secondaryLabelColor"));
+    return item;
+}
+
+static void select_row(Obj self,Sel cmd,Obj list,Obj path)
+{
+    (void)self; (void)cmd; (void)list;
+    (void)A1(bool,ui.root,"endEditing:",bool,true);
+    unsigned i=(unsigned)A0(long,path,"row");
+    if (commit_step()) mobile_refresh(i);
+    else A3(void,ui.list,"selectRowAtIndexPath:animated:scrollPosition:",Obj,path_at(ui.row),bool,false,long,0);
+}
+
+static void typing(Obj self,Sel cmd,Obj field_view)
+{
+    (void)self; (void)field_view;
+    if (!ui.connected) return;
+    ui.typing=cmd==SEL("textFieldDidBeginEditing:");
+    mobile_size();
+    Point offset={0,ui.typing ? 366 : 336};
+    A2(void,ui.scroll,"setContentOffset:animated:",Point,offset,bool,true);
+    if (!ui.typing) commit_step();
+}
+
+static bool done(Obj self,Sel cmd,Obj input)
+{
+    (void)self; (void)cmd;
+    (void)A0(bool,input,"resignFirstResponder");
+    if (commit_step()) mobile_refresh(ui.row);
+    return true;
+}
+
+static void command(Obj self,Sel cmd,Obj view)
+{
+    (void)cmd;
+    int action=(int)A0(long,view,"tag");
+    if (!ui.connected || self!=ui.delegate || (unsigned)action>=COUNT) return;
+    if (action==VOLUME) {
+        ui.draft.volume=(int)(A0(float,view,"value")+0.5f);
+        stage_volume(&stage,ui.draft.volume);
+        level();
+        A2(void,GET(CLS("NSUserDefaults"),"standardUserDefaults"),"setInteger:forKey:",long,ui.draft.volume,
+           Obj,wd_string("volume"));
+        return;
+    }
+    (void)A1(bool,ui.root,"endEditing:",bool,true);
+    switch (action) {
+    case PREVIOUS: case NEXT:
+        if (ui.paused) mobile_message("Нажмите «Пуск» для продолжения.");
+        else stage_move(&stage,action==NEXT ? 1 : -1);
+        return;
+    case PAUSE:
+        ui.paused=!ui.paused;
+        mobile_activity();
+        A2(void,view,"setTitle:forState:",Obj,wd_string(ui.paused ? "Пуск" : "Пауза"),unsigned long,0);
+        return;
+    case EXPAND:
+        ui.expanded=!ui.expanded;
+        A2(void,view,"setTitle:forState:",Obj,wd_string(ui.expanded ? "Свернуть" : "Развернуть"),unsigned long,0);
+        mobile_size();
+        return;
+    case SHARE: mobile_share(true); return;
+    default: break;
+    }
+    if (ui.busy) {
+        A1(void,ui.controls[ORDER],"setSelectedSegmentIndex:",long,ui.draft.plan.mode);
+        mobile_message("Дождитесь окончания обработки.");
+        return;
+    }
+    if (action==OPEN) { mobile_choose(true); return; }
+    if (action==NEW_LIST) {
+        wd_plan_release(&ui.draft.plan);
+        memset(ui.draft.video,0,sizeof(ui.draft.video));
+        mobile_refresh(0);
+        mobile_message("Добавьте фото или видео. Исходные файлы сохранены.");
+        return;
+    }
+    if (action==EXAMPLES) {
+        if (album_open(&ui.draft,path_of(child_path(ui.examples,"Tour.wdlist")))) {
+            mobile_refresh(0);
+            mobile_run(false);
+        } else mobile_message("Файлы примеров недоступны.");
+        return;
+    }
+    if (action!=REMOVE && !commit_step()) {
+        A1(void,ui.controls[ORDER],"setSelectedSegmentIndex:",long,ui.draft.plan.mode);
+        return;
+    }
+    unsigned i=ui.row;
+    switch (action) {
+    case ADD: mobile_choose(false); return;
+    case EXPORT: mobile_share(false); return;
+    case ORDER: album_order(&ui.draft,(int)A0(long,view,"selectedSegmentIndex")); break;
+    case UP: if (album_move(&ui.draft,i,-1)) i--; break;
+    case DOWN: if (album_move(&ui.draft,i,1)) i++; break;
+    case REPEAT: if (album_repeat(&ui.draft,i)) i++; break;
+    case REMOVE: album_remove(&ui.draft,i); break;
+    case APPLY: mobile_run(true); break;
+    default: return;
+    }
+    mobile_refresh(i);
+}
+
+bool mobile_editor_class(Obj owner)
+{
+    return wd_adopt(owner,"UITableViewDataSource") && wd_adopt(owner,"UITableViewDelegate") &&
+        wd_adopt(owner,"UITextFieldDelegate") && WATCH(owner,"command:",command) &&
+        wd_method(owner,"tableView:numberOfRowsInSection:",(Method)rows,"q@:@q") &&
+        wd_method(owner,"tableView:cellForRowAtIndexPath:",(Method)cell,"@@:@@") &&
+        wd_method(owner,"tableView:didSelectRowAtIndexPath:",(Method)select_row,"v@:@@") &&
+        WATCH(owner,"textFieldDidBeginEditing:",typing) && WATCH(owner,"textFieldDidEndEditing:",typing) &&
+        wd_method(owner,"textFieldShouldReturn:",(Method)done,"B@:@");
+}
