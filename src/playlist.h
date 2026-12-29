@@ -1,0 +1,36 @@
+#pragma once
+#include "core.h"
+
+enum { WD_STEPS=512, WD_DAY=86400000, WD_DEFAULT_SECONDS=60 };
+typedef enum { WD_LOOP, WD_SHUFFLE, WD_ONCE, WD_DAILY, WD_ORDER_COUNT } WdOrder;
+
+typedef struct {
+    int64_t asset;
+    unsigned seconds; // 0 uses the natural duration of a video or the photo default.
+    unsigned minute;  // Local time of day, used in daily mode only.
+    WdFit fit;
+} WdStep;
+
+typedef struct {
+    WdOrder mode;
+    unsigned count, cursor;
+    uint32_t seed;
+    uint16_t order[WD_STEPS];
+} WdSequence;
+
+// Clocks are supplied by the platform. This module never reads a clock, creates
+// a thread, allocates memory or spins while waiting for the next slide.
+typedef struct {
+    uint64_t deadline, left;
+    bool running;
+} WdTimer;
+
+bool wd_sequence(WdSequence *s,unsigned count,WdOrder mode,uint32_t seed,int start);
+int wd_current(const WdSequence *s);
+bool wd_advance(WdSequence *s,int direction);
+uint64_t wd_step_ms(unsigned seconds,bool video,uint64_t media_ms);
+bool wd_steps_valid(const WdStep *steps,unsigned count,WdOrder mode);
+int wd_schedule(const WdStep *steps,unsigned count,unsigned local_ms,unsigned *until);
+void wd_timer_set(WdTimer *timer,uint64_t delay);
+bool wd_timer_due(WdTimer *timer,uint64_t now,bool active);
+uint64_t wd_timer_left(const WdTimer *timer,uint64_t now);

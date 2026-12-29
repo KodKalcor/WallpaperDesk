@@ -1,0 +1,135 @@
+#include "playlist.h"
+
+// This only selects slides. Keep the permutation reproducible across platforms.
+static uint32_t draw(uint32_t *state)
+{
+    *state=*state*1664525u+1013904223u;
+    return *state;
+}
+
+static void shuffle(WdSequence *s)
+{
+    uint32_t state=s->seed;
+    for (unsigned i=0;i<s->count;i++) s->order[i]=(uint16_t)i;
+    if (s->mode!=WD_SHUFFLE) return;
+    unsigned first=state%s->count;
+    s->order[first]=0;
+    s->order[0]=(uint16_t)first;
+    for (unsigned i=s->count;i>2;i--) {
+        unsigned j=1+(unsigned)(((uint64_t)draw(&state)*(i-1))>>32);
+        uint16_t tmp=s->order[i-1];
+        s->order[i-1]=s->order[j];
+        s->order[j]=tmp;
+    }
+}
+
+bool wd_sequence(WdSequence *s,unsigned count,WdOrder mode,uint32_t seed,int start)
+{
+    if (!s || !count || count>WD_STEPS || (unsigned)mode>=WD_ORDER_COUNT ||
+        start < -1 || start>=(int)count) return false;
+    s->mode=mode;
+    s->count=count;
+    s->cursor=0;
+    s->seed=seed;
+    shuffle(s);
+    if (start>=0) while (s->order[s->cursor]!=start) s->cursor++;
+    return true;
+}
+
+int wd_current(const WdSequence *s)
+{
+    if (!s || !s->count || s->count>WD_STEPS || s->cursor>=s->count) return -1;
+    return s->order[s->cursor];
+}
+
+bool wd_advance(WdSequence *s,int direction)
+{
+    if (wd_current(s)<0 || (direction!=1 && direction!=-1)) return false;
+    if (direction<0) {
+        if (s->cursor) s->cursor--;
+        else if (s->mode!=WD_ONCE) s->cursor=s->count-1;
+        else return false;
+    } else if (s->cursor+1<s->count) s->cursor++;
+    else {
+        if (s->mode==WD_ONCE) return false;
+        int previous=wd_current(s);
+        s->cursor=0;
+        if (s->mode==WD_SHUFFLE && s->count>1) {
+            draw(&s->seed);
+            if (s->seed%s->count==(unsigned)previous) {
+                if (s->seed==UINT32_MAX) s->seed--;
+                else s->seed++;
+            }
+            shuffle(s);
+        }
+    }
+    return true;
+}
+
+uint64_t wd_step_ms(unsigned seconds,bool video,uint64_t media_ms)
+{
+    if (seconds>86400) return 0;
+    if (seconds) return (uint64_t)seconds*1000;
+    if (video && media_ms>0 && media_ms<=WD_DAY) return media_ms;
+    return WD_DEFAULT_SECONDS*1000u;
+}
+
+bool wd_steps_valid(const WdStep *steps,unsigned count,WdOrder mode)
+{
+    if (!steps || !count || count>WD_STEPS || (unsigned)mode>=WD_ORDER_COUNT) return false;
+    uint32_t used[45]={};
+    for (unsigned i=0;i<count;i++) {
+        const WdStep *step=steps+i;
+        unsigned minute=step->minute;
+        if (step->asset<=0 || step->seconds>86400 || minute>=1440 || (unsigned)step->fit>=WD_FIT_COUNT)
+            return false;
+        if (mode==WD_DAILY) {
+            uint32_t bit=1u<<(minute%32);
+            if (used[minute/32]&bit) return false;
+            used[minute/32]|=bit;
+        }
+    }
+    return true;
+}
+
+int wd_schedule(const WdStep *steps,unsigned count,unsigned local_ms,unsigned *until)
+{
+    if (!steps || !count || count>WD_STEPS || local_ms>=WD_DAY || !until) return -1;
+    unsigned age=WD_DAY,wait=WD_DAY;
+    int index=-1;
+    for (unsigned i=0;i<count;i++) {
+        if (steps[i].minute>=1440) return -1;
+        unsigned when=steps[i].minute*60000u;
+        unsigned elapsed=(local_ms+WD_DAY-when)%WD_DAY;
+        if (elapsed<age) {
+            age=elapsed;
+            index=(int)i;
+        }
+        if (WD_DAY-elapsed<wait) wait=WD_DAY-elapsed;
+    }
+    *until=wait;
+    return index;
+}
+
+void wd_timer_set(WdTimer *t,uint64_t delay)
+{
+    t->running=false;
+    t->deadline=0;
+    t->left=delay;
+}
+
+uint64_t wd_timer_left(const WdTimer *t,uint64_t now)
+{
+    if (!t->running) return t->left;
+    return t->deadline>now ? t->deadline-now : 0;
+}
+
+bool wd_timer_due(WdTimer *t,uint64_t now,bool active)
+{
+    if (!active && t->running) wd_timer_set(t,wd_timer_left(t,now));
+    if (active && !t->running) {
+        t->deadline=t->left>UINT64_MAX-now ? UINT64_MAX : now+t->left;
+        t->running=true;
+    }
+    return active && now>=t->deadline;
+}
