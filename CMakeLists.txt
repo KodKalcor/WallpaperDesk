@@ -176,6 +176,8 @@ target_link_libraries(wd_video PUBLIC wd_image wd_gpu mfplat mfreadwrite mfuuid)
 if(BUILD_TESTING)
     add_executable(wd_video_test tests/video.c)
     target_link_libraries(wd_video_test PRIVATE wd_video)
+    add_executable(wd_panels_test tests/panels.c)
+    target_link_libraries(wd_panels_test PRIVATE wd_video)
 endif()
 
 add_library(wd_desktop STATIC src/desktop.c)

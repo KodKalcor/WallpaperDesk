@@ -19,6 +19,16 @@ typedef struct {
     IMFSample *sample;
 } Callback;
 
+typedef struct {
+    IDXGISwapChain *swap;
+    ID3D11Texture2D *target;
+    ID3D11VideoProcessorEnumerator *formats;
+    ID3D11VideoProcessor *processor;
+    ID3D11VideoProcessorOutputView *view;
+    ID3D11RenderTargetView *background;
+    float color[4];
+} VideoPanel;
+
 struct WdVideo {
     ID3D11Device *device;
     ID3D11DeviceContext *context;
@@ -28,11 +38,7 @@ struct WdVideo {
     IMFSourceReader *reader;
     IMFSample *sample;
     Callback *callback;
-    IDXGISwapChain *swap;
-    ID3D11Texture2D *target;
-    ID3D11VideoProcessorEnumerator *formats;
-    ID3D11VideoProcessor *processor;
-    ID3D11VideoProcessorOutputView *view;
+    VideoPanel panels[WD_MAX_OUTPUTS];
     UINT width, height, numerator, denominator, rotation, matrix, range;
     unsigned blanks, frames;
     int64_t frame_time, first_time, last_time, epoch;
@@ -99,11 +105,7 @@ void wd_video_close(WdVideo *v)
     WD_RELEASE_COM(v->reader);
     if (v->callback) release(&v->callback->iface);
     WD_RELEASE_COM(v->manager);
-    WD_RELEASE_COM(v->view);
-    WD_RELEASE_COM(v->processor);
-    WD_RELEASE_COM(v->formats);
-    WD_RELEASE_COM(v->target);
-    WD_RELEASE_COM(v->swap);
+    for (unsigned i=0;i<WD_MAX_OUTPUTS;i++) wd_video_detach(v,i);
     WD_RELEASE_COM(v->pipeline);
     WD_RELEASE_COM(v->video);
     WD_RELEASE_COM(v->context);
@@ -249,13 +251,26 @@ HRESULT wd_video_open_on(WdVideo **out,HANDLE file,WdSource *s,
     return hr;
 }
 
-static HRESULT make_target(WdVideo *v, HWND window, int width, int height)
+void wd_video_detach(WdVideo *v,unsigned index)
+{
+    if (!v || index>=WD_MAX_OUTPUTS) return;
+    VideoPanel *screen=&v->panels[index];
+    WD_RELEASE_COM(screen->background);
+    WD_RELEASE_COM(screen->view);
+    WD_RELEASE_COM(screen->processor);
+    WD_RELEASE_COM(screen->formats);
+    WD_RELEASE_COM(screen->target);
+    WD_RELEASE_COM(screen->swap);
+    *screen=(VideoPanel){};
+}
+
+static HRESULT make_target(WdVideo *v,VideoPanel *screen,HWND window,int width,int height)
 {
     if (!window) {
         D3D11_TEXTURE2D_DESC desc={.Width=width,.Height=height,.MipLevels=1,.ArraySize=1,
             .Format=DXGI_FORMAT_B8G8R8A8_UNORM,.SampleDesc={1,0},.Usage=D3D11_USAGE_DEFAULT,
             .BindFlags=D3D11_BIND_RENDER_TARGET};
-        return ID3D11Device_CreateTexture2D(v->device,&desc,nullptr,&v->target);
+        return ID3D11Device_CreateTexture2D(v->device,&desc,nullptr,&screen->target);
     }
     HRESULT hr;
     IDXGIDevice *device=nullptr;
@@ -269,9 +284,9 @@ static HRESULT make_target(WdVideo *v, HWND window, int width, int height)
     WD_TRY(ID3D11Device_QueryInterface(v->device,&IID_IDXGIDevice,(void **)&device));
     WD_TRY(IDXGIDevice_GetAdapter(device,&adapter));
     WD_TRY(IDXGIAdapter_GetParent(adapter,&IID_IDXGIFactory,(void **)&factory));
-    WD_TRY(IDXGIFactory_CreateSwapChain(factory,(IUnknown *)v->device,&swap,&v->swap));
+    WD_TRY(IDXGIFactory_CreateSwapChain(factory,(IUnknown *)v->device,&swap,&screen->swap));
     IDXGIFactory_MakeWindowAssociation(factory,window,DXGI_MWA_NO_ALT_ENTER|DXGI_MWA_NO_WINDOW_CHANGES);
-    WD_TRY(IDXGISwapChain_GetBuffer(v->swap,0,&IID_ID3D11Texture2D,(void **)&v->target));
+    WD_TRY(IDXGISwapChain_GetBuffer(screen->swap,0,&IID_ID3D11Texture2D,(void **)&screen->target));
 cleanup:
     WD_RELEASE_COM(factory);
     WD_RELEASE_COM(adapter);
@@ -281,25 +296,45 @@ cleanup:
 
 HRESULT wd_video_target(WdVideo *v, HWND window, int width, int height, WdFit fit, COLORREF bg)
 {
-    if (v->target || !wd_valid_bitmap((unsigned)width,(unsigned)height)) return E_INVALIDARG;
+    WdRect area={0,0,width,height};
+    return wd_video_panel(v,0,window,area,area,fit,bg);
+}
+
+HRESULT wd_video_panel(WdVideo *v,unsigned index,HWND window,WdRect canvas,WdRect panel,
+                       WdFit fit,COLORREF bg)
+{
+    int width=panel.w,height=panel.h;
+    if (!v || index>=WD_MAX_OUTPUTS || !wd_valid_bitmap((unsigned)width,(unsigned)height) ||
+        (unsigned)fit>=WD_FIT_COUNT || v->panels[index].target) return E_INVALIDARG;
+    VideoPanel *screen=&v->panels[index];
     HRESULT hr;
-    WD_TRY(make_target(v,window,width,height));
+    WD_TRY(make_target(v,screen,window,width,height));
+    bool turn=v->rotation%180!=0;
+    WdBlit blit=wd_viewport(turn ? v->height : v->width,turn ? v->width : v->height,fit,canvas,panel);
+    // In center/contain mode a panel may consist entirely of the chosen matte.
+    if (!blit.target.w) {
+        screen->color[0]=GetRValue(bg)/255.f;
+        screen->color[1]=GetGValue(bg)/255.f;
+        screen->color[2]=GetBValue(bg)/255.f;
+        screen->color[3]=1.f;
+        WD_TRY(ID3D11Device_CreateRenderTargetView(v->device,(ID3D11Resource *)screen->target,
+                                                  nullptr,&screen->background));
+        goto cleanup;
+    }
     D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc={
         .InputFrameFormat=D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
         .InputFrameRate={v->numerator,v->denominator}, .InputWidth=v->width, .InputHeight=v->height,
         .OutputFrameRate={v->numerator,v->denominator}, .OutputWidth=width, .OutputHeight=height,
         .Usage=D3D11_VIDEO_USAGE_OPTIMAL_SPEED
     };
-    WD_TRY(ID3D11VideoDevice_CreateVideoProcessorEnumerator(v->video,&desc,&v->formats));
-    WD_TRY(ID3D11VideoDevice_CreateVideoProcessor(v->video,v->formats,0,&v->processor));
+    WD_TRY(ID3D11VideoDevice_CreateVideoProcessorEnumerator(v->video,&desc,&screen->formats));
+    WD_TRY(ID3D11VideoDevice_CreateVideoProcessor(v->video,screen->formats,0,&screen->processor));
     D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC output={
         .ViewDimension=D3D11_VPOV_DIMENSION_TEXTURE2D, .Texture2D={0}};
-    WD_TRY(ID3D11VideoDevice_CreateVideoProcessorOutputView(v->video,(ID3D11Resource *)v->target,
-                                                         v->formats,&output,&v->view));
-    bool turn=v->rotation%180!=0;
-    WdBlit blit=wd_fit(turn ? v->height : v->width,turn ? v->width : v->height,width,height,fit);
-    WdRect crop=blit.source;
-    if (turn) crop=(WdRect){crop.y,crop.x,crop.h,crop.w};
+    WD_TRY(ID3D11VideoDevice_CreateVideoProcessorOutputView(v->video,(ID3D11Resource *)screen->target,
+                                                         screen->formats,&output,&screen->view));
+    WdRect crop=wd_unrotate((int)v->width,(int)v->height,blit.source,v->rotation);
+    WD_REQUIRE(crop.w>0 && crop.h>0,WD_E_VIDEO);
     RECT src=wd_native(crop), dst=wd_native(blit.target);
     D3D11_VIDEO_COLOR fill={.RGBA={GetRValue(bg)/255.f,GetGValue(bg)/255.f,GetBValue(bg)/255.f,1.f}};
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE input={
@@ -308,7 +343,7 @@ HRESULT wd_video_target(WdVideo *v, HWND window, int width, int height, WdFit fi
     };
     D3D11_VIDEO_PROCESSOR_COLOR_SPACE rgb={.Nominal_Range=2};
     ID3D11VideoContext *ctx=v->pipeline;
-    ID3D11VideoProcessor *p=v->processor;
+    ID3D11VideoProcessor *p=screen->processor;
     ID3D11VideoContext_VideoProcessorSetStreamAutoProcessingMode(ctx,p,0,FALSE);
     ID3D11VideoContext_VideoProcessorSetStreamFrameFormat(ctx,p,0,D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
     ID3D11VideoContext_VideoProcessorSetStreamSourceRect(ctx,p,0,TRUE,&src);
@@ -318,12 +353,13 @@ HRESULT wd_video_target(WdVideo *v, HWND window, int width, int height, WdFit fi
     ID3D11VideoContext_VideoProcessorSetOutputBackgroundColor(ctx,p,FALSE,&fill);
     if (v->rotation) {
         D3D11_VIDEO_PROCESSOR_CAPS caps;
-        WD_TRY(ID3D11VideoProcessorEnumerator_GetVideoProcessorCaps(v->formats,&caps));
+        WD_TRY(ID3D11VideoProcessorEnumerator_GetVideoProcessorCaps(screen->formats,&caps));
         WD_REQUIRE(caps.FeatureCaps&D3D11_VIDEO_PROCESSOR_FEATURE_CAPS_ROTATION,WD_E_VIDEO);
         ID3D11VideoContext_VideoProcessorSetStreamRotation(ctx,p,0,TRUE,
             (D3D11_VIDEO_PROCESSOR_ROTATION)(v->rotation/90));
     }
 cleanup:
+    if (FAILED(hr)) wd_video_detach(v,index);
     return hr;
 }
 
@@ -397,13 +433,18 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
 
 HRESULT wd_video_draw(WdVideo *v)
 {
+    return wd_video_present(v,1);
+}
+
+HRESULT wd_video_present(WdVideo *v,unsigned mask)
+{
     HRESULT hr;
     IMFMediaBuffer *buffer=nullptr;
     IMFDXGIBuffer *dxgi=nullptr;
     ID3D11Texture2D *texture=nullptr;
     ID3D11VideoProcessorInputView *input=nullptr;
     UINT sub;
-    WD_REQUIRE(v->sample && v->view,E_UNEXPECTED);
+    WD_REQUIRE(v && v->sample && mask && mask<(1u<<WD_MAX_OUTPUTS),E_UNEXPECTED);
     WD_TRY(IMFSample_GetBufferByIndex(v->sample,0,&buffer));
     WD_REQUIRE(SUCCEEDED(IMFMediaBuffer_QueryInterface(buffer,&IID_IMFDXGIBuffer,(void **)&dxgi)),WD_E_DECODER);
     WD_TRY(IMFDXGIBuffer_GetResource(dxgi,&IID_ID3D11Texture2D,(void **)&texture));
@@ -415,11 +456,24 @@ HRESULT wd_video_draw(WdVideo *v)
                desc.Width>=v->width && desc.Height>=v->height && sub<desc.ArraySize,WD_E_DECODER);
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC view={
         .ViewDimension=D3D11_VPIV_DIMENSION_TEXTURE2D, .Texture2D={.ArraySlice=sub}};
-    WD_TRY(ID3D11VideoDevice_CreateVideoProcessorInputView(v->video,(ID3D11Resource *)texture,
-                                                         v->formats,&view,&input));
-    D3D11_VIDEO_PROCESSOR_STREAM stream={.Enable=TRUE,.pInputSurface=input};
-    WD_TRY(ID3D11VideoContext_VideoProcessorBlt(v->pipeline,v->processor,v->view,0,1,&stream));
-    if (v->swap) WD_TRY(IDXGISwapChain_Present(v->swap,0,0));
+    // Each active panel uses its own crop, scale and presentation surface.
+    // The sample, texture, media clock and decoder are shared by the group.
+    for (unsigned i=0;mask;i++,mask>>=1) {
+        if (!(mask&1)) continue;
+        VideoPanel *screen=&v->panels[i];
+        if (screen->background) {
+            ID3D11DeviceContext_ClearRenderTargetView(v->context,screen->background,screen->color);
+        } else {
+            WD_REQUIRE(screen->view,E_UNEXPECTED);
+            WD_TRY(ID3D11VideoDevice_CreateVideoProcessorInputView(v->video,(ID3D11Resource *)texture,
+                                                                  screen->formats,&view,&input));
+            D3D11_VIDEO_PROCESSOR_STREAM stream={.Enable=TRUE,.pInputSurface=input};
+            WD_TRY(ID3D11VideoContext_VideoProcessorBlt(v->pipeline,screen->processor,screen->view,0,1,&stream));
+            WD_RELEASE_COM(input);
+            input=nullptr;
+        }
+        if (screen->swap) WD_TRY(IDXGISwapChain_Present(screen->swap,0,0));
+    }
     hr=S_OK;
 cleanup:
     WD_RELEASE_COM(input);
@@ -432,16 +486,23 @@ cleanup:
 // This path is only used to create a library poster or a diagnostic capture.
 HRESULT wd_video_snapshot(WdVideo *v, WdImage *image)
 {
+    return wd_video_capture(v,0,image);
+}
+
+HRESULT wd_video_capture(WdVideo *v,unsigned index,WdImage *image)
+{
+    if (!v || index>=WD_MAX_OUTPUTS || !v->panels[index].target || !image) return E_INVALIDARG;
+    VideoPanel *screen=&v->panels[index];
     HRESULT hr;
     ID3D11Texture2D *copy=nullptr;
     D3D11_TEXTURE2D_DESC desc;
-    ID3D11Texture2D_GetDesc(v->target,&desc);
+    ID3D11Texture2D_GetDesc(screen->target,&desc);
     desc.Usage=D3D11_USAGE_STAGING;
     desc.BindFlags=0;
     desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     desc.MiscFlags=0;
     WD_TRY(ID3D11Device_CreateTexture2D(v->device,&desc,nullptr,&copy));
-    ID3D11DeviceContext_CopyResource(v->context,(ID3D11Resource *)copy,(ID3D11Resource *)v->target);
+    ID3D11DeviceContext_CopyResource(v->context,(ID3D11Resource *)copy,(ID3D11Resource *)screen->target);
     WD_REQUIRE(wd_image_new(image,desc.Width,desc.Height,0),E_OUTOFMEMORY);
     D3D11_MAPPED_SUBRESOURCE map;
     WD_TRY(ID3D11DeviceContext_Map(v->context,(ID3D11Resource *)copy,0,D3D11_MAP_READ,0,&map));
