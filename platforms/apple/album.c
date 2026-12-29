@@ -54,7 +54,7 @@ static bool append(WdOptions *out,const WdOptions *source,unsigned i,unsigned mi
 bool album_copy(WdOptions *out,const WdOptions *draft)
 {
     WdOptions copy=*draft;
-    copy.plan=(WdPlan){.mode=draft->plan.mode};
+    copy.plan=(WdPlan){.mode=draft->plan.mode,.trigger=draft->plan.trigger};
     wd_deck_reset(&copy.plan.deck);
     for (unsigned i=0;i<draft->plan.deck.count;i++) {
         if (!append(&copy,draft,i,draft->plan.deck.steps[i].minute)) {
@@ -155,11 +155,10 @@ bool album_remove(WdOptions *draft,unsigned index)
 
 bool album_order(WdOptions *draft,int mode)
 {
-    if ((unsigned)mode>=WD_ORDER_COUNT) return false;
+    if ((unsigned)mode>=WD_PRESET_COUNT) return false;
     WdPlan *p=&draft->plan;
     if (mode==WD_DAILY && p->mode!=WD_DAILY && !wd_steps_valid(p->deck.steps,p->deck.count,WD_DAILY)) {
         for (unsigned i=0;i<p->deck.count;i++) p->deck.steps[i].minute=i*1440/p->deck.count;
     }
-    p->mode=(WdOrder)mode;
-    return true;
+    return wd_plan_choose(p,mode);
 }

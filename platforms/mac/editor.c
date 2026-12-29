@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *const modes[]={"По кругу","Перемешать","Один проход","По часам"};
+static const char *const modes[]={"По кругу","Перемешать","Один проход","По часам","По теме","Вход в Windows"};
 static const char *const fits[]={"Заполнить","Вписать","Растянуть","По центру"};
 
 static Obj view(Obj item,Box position)
@@ -87,8 +87,8 @@ static void show_step(void)
     snprintf(buf,sizeof(buf),"%02u:%02u",step.minute/60,step.minute%60);
     set_string(mac.minute,buf);
     select_at(mac.fit,step.fit);
-    FLAG(mac.seconds,"setEnabled:",valid && mac.draft.plan.mode!=WD_DAILY);
-    FLAG(mac.minute,"setEnabled:",valid);
+    FLAG(mac.seconds,"setEnabled:",valid && mac.draft.plan.mode!=WD_DAILY && mac.draft.plan.trigger!=WD_ON_THEME);
+    FLAG(mac.minute,"setEnabled:",valid && mac.draft.plan.trigger!=WD_ON_THEME);
     FLAG(mac.fit,"setEnabled:",valid);
 }
 
@@ -97,7 +97,7 @@ static void reload(int row)
     mac.syncing=true;
     unsigned count=mac.draft.plan.deck.count;
     mac.selected=!count ? -1 : row<0 ? 0 : (unsigned)row>=count ? (int)count-1 : row;
-    select_at(mac.mode,mac.draft.plan.mode);
+    select_at(mac.mode,wd_plan_preset(&mac.draft.plan));
     ACTION(mac.table,"reloadData");
     if (mac.selected>=0) {
         Obj set=A1(Obj,CLS("NSIndexSet"),"indexSetWithIndex:",unsigned long,mac.selected);
@@ -130,6 +130,7 @@ static Obj row_value(Obj self,Sel selector,Obj table,Obj column,long row)
         }
         case 2:
             if (p->mode==WD_DAILY) snprintf(value,sizeof(value),"%02u:%02u",step->minute/60,step->minute%60);
+            else if (p->trigger==WD_ON_THEME) return wd_string(row==0 ? "Светлая" : row==1 ? "Тёмная" : "Вручную");
             else if (step->seconds) snprintf(value,sizeof(value),"%u с",step->seconds);
             else return wd_string(mac.draft.video[row] ? "До конца" : "60 с");
             break;
@@ -394,7 +395,7 @@ static void create_editor(void)
     button("Сохранить…",EXPORT_FILE,box(257,506,130,32));
     button("Примеры",EXAMPLE,box(386,506,111,32));
     label("Порядок",box(568,511,78,20),13,false);
-    mac.mode=choice(box(635,506,199,30),modes,WD_ORDER_COUNT,ORDER);
+    mac.mode=choice(box(635,506,199,30),modes,WD_PRESET_COUNT,ORDER);
     make_table();
     label("Настройки шага",box(576,461,258,23),16,true);
     label("Длительность, с",box(576,425,136,18),13,false);

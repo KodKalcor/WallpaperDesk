@@ -68,6 +68,31 @@ static void stop(MacHost *host)
     host->display=0;
 }
 
+static void (*appearance_super)(Obj,Sel);
+
+static bool dark_appearance(Obj view)
+{
+    Obj choices[]={wd_constant("NSAppearanceNameAqua"),wd_constant("NSAppearanceNameDarkAqua")};
+    if (!choices[0] || !choices[1]) return false;
+    Obj names=A2(Obj,CLS("NSArray"),"arrayWithObjects:count:",const Obj *,choices,unsigned long,2);
+    Obj match=A1(Obj,GET(view,"effectiveAppearance"),"bestMatchFromAppearancesWithNames:",Obj,names);
+    return A1(bool,match,"isEqualToString:",Obj,choices[1]);
+}
+
+static void appearance_changed(Obj view,Sel selector)
+{
+    appearance_super(view,selector);
+    Obj window=GET(view,"window");
+    if (!window) return;
+    for (int i=0;i<=WD_MAX_OUTPUTS;i++) {
+        MacHost *host=&mac.hosts[i];
+        if (host->window==window && host->stage.options.plan.trigger==WD_ON_THEME) {
+            stage_appearance(&host->stage,dark_appearance(view));
+            break;
+        }
+    }
+}
+
 static void activity(MacHost *host)
 {
     if (!host || !host->window) return;
@@ -176,7 +201,11 @@ bool mac_execute(WdOptions *source,bool preview)
             A1(void,window,"setCollectionBehavior:",unsigned long,ALL_SPACES|STATIONARY|IGNORES_CYCLE);
             A2(void,window,"setFrame:display:",Box,frame,bool,true);
         }
-        Obj view=GET(window,"contentView");
+        Obj view=A1(Obj,GET(CLS("WallpaperDeskSurface"),"alloc"),"initWithFrame:",Box,
+                    wd_box(GET(window,"contentView"),"bounds"));
+        if (!view) { stop(host); return false; }
+        PUT(window,"setContentView:",view);
+        wd_drop(view); // NSWindow retains its content view.
         FLAG(view,"setWantsLayer:",true);
         stage_open(&host->stage,GET(view,"layer"),report);
         update_size(host);
@@ -185,6 +214,8 @@ bool mac_execute(WdOptions *source,bool preview)
     else ACTION(host->window,"orderFrontRegardless");
     mac.last=host;
     int level=source->volume;
+    if (source->plan.trigger==WD_ON_THEME)
+        source->plan.deck.dark=dark_appearance(GET(host->window,"contentView"));
     if (!stage_apply(&host->stage,source)) return false;
     sound(host,level);
     activity(host);
@@ -415,6 +446,12 @@ static void launched(Obj self,Sel selector,Obj note)
 
 static bool callback_class(void)
 {
+    Obj surface=wd_make_class("NSView","WallpaperDeskSurface");
+    appearance_super=(void (*)(Obj,Sel))A1(Method,CLS("NSView"),"instanceMethodForSelector:",Sel,
+                                              SEL("viewDidChangeEffectiveAppearance"));
+    if (!surface || !appearance_super ||
+        !wd_method(surface,"viewDidChangeEffectiveAppearance",(Method)appearance_changed,"v@:")) return false;
+    oc.register_class(surface);
     Obj cls=wd_make_class("NSObject","WallpaperDeskDelegate");
     if (!cls || !WATCH(cls,"applicationDidFinishLaunching:",launched) ||
         !WATCH(cls,"applicationDidChangeScreenParameters:",screens_changed) ||

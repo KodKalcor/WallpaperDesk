@@ -111,8 +111,8 @@ void mobile_editor(void)
     button(ui.scroll,ADD,"Добавить");
     button(ui.scroll,OPEN,"Открыть");
     button(ui.scroll,EXPORT,"Экспорт");
-    const char *modes[]={"Цикл","Случайно","Один раз","По часам"};
-    bind(segments(modes,4),ORDER,true);
+    const char *modes[]={"Цикл","Микс","Раз","Часы","Тема"};
+    bind(segments(modes,5),ORDER,true);
     ui.list=attach(ui.scroll,NEW("UITableView"));
     A1(void,ui.list,"setRowHeight:",double,56);
     PUT(ui.list,"setBackgroundColor:",color("secondarySystemBackgroundColor"));
@@ -228,15 +228,20 @@ static Obj path_at(unsigned index)
     return A2(Obj,CLS("NSIndexPath"),"indexPathForRow:inSection:",long,index,long,0);
 }
 
+static long selected_order(const WdPlan *plan)
+{
+    return plan->trigger==WD_ON_SIGNIN ? -1 : wd_plan_preset(plan);
+}
+
 void mobile_refresh(unsigned index)
 {
     WdPlan *plan=&ui.draft.plan;
     unsigned n=plan->deck.count;
     ui.row=index<n ? index : n ? n-1 : 0;
     char title[80];
-    snprintf(title,sizeof(title),"Плейлист   ·   %u",n);
+    snprintf(title,sizeof(title),"Плейлист   ·   %u%s",n,plan->trigger==WD_ON_SIGNIN ? "   ·   Вход в Windows" : "");
     PUT(ui.header,"setText:",wd_string(title));
-    A1(void,ui.controls[ORDER],"setSelectedSegmentIndex:",long,plan->mode);
+    A1(void,ui.controls[ORDER],"setSelectedSegmentIndex:",long,selected_order(plan));
     ACTION(ui.list,"reloadData");
     FLAG(ui.controls[UP],"setEnabled:",ui.row>0);
     FLAG(ui.controls[DOWN],"setEnabled:",ui.row+1<n);
@@ -246,8 +251,8 @@ void mobile_refresh(unsigned index)
     FLAG(ui.controls[EXPORT],"setEnabled:",n>0);
     FLAG(ui.controls[APPLY],"setEnabled:",n>0);
     FLAG(ui.fit,"setEnabled:",n>0);
-    FLAG(ui.seconds,"setEnabled:",n>0);
-    FLAG(ui.time,"setEnabled:",n>0);
+    FLAG(ui.seconds,"setEnabled:",n>0 && plan->trigger!=WD_ON_THEME && plan->mode!=WD_DAILY);
+    FLAG(ui.time,"setEnabled:",n>0 && plan->trigger!=WD_ON_THEME);
     char seconds[12]="",time[12]="";
     WdFit fit=WD_COVER;
     if (n) {
@@ -287,6 +292,8 @@ static Obj cell(Obj self,Sel cmd,Obj list,Obj path)
     char subtitle[168],length[40];
     if (ui.draft.plan.mode==WD_DAILY)
         snprintf(length,sizeof(length),"%02u:%02u",step->minute/60,step->minute%60);
+    else if (ui.draft.plan.trigger==WD_ON_THEME)
+        snprintf(length,sizeof(length),"%s",i==0 ? "светлая тема" : i==1 ? "тёмная тема" : "вручную");
     else if (step->seconds) snprintf(length,sizeof(length),"%u с",step->seconds);
     else snprintf(length,sizeof(length),"%s",ui.draft.video[i] ? "до конца" : "60 с");
     snprintf(subtitle,sizeof(subtitle),"%u   ·   %s   ·   %s   ·   %s",i+1,ui.draft.video[i] ? "Видео" : "Фото",
@@ -358,7 +365,7 @@ static void command(Obj self,Sel cmd,Obj view)
     default: break;
     }
     if (ui.busy) {
-        A1(void,ui.controls[ORDER],"setSelectedSegmentIndex:",long,ui.draft.plan.mode);
+        A1(void,ui.controls[ORDER],"setSelectedSegmentIndex:",long,selected_order(&ui.draft.plan));
         mobile_message("Дождитесь окончания обработки.");
         return;
     }
@@ -378,7 +385,7 @@ static void command(Obj self,Sel cmd,Obj view)
         return;
     }
     if (action!=REMOVE && !commit_step()) {
-        A1(void,ui.controls[ORDER],"setSelectedSegmentIndex:",long,ui.draft.plan.mode);
+        A1(void,ui.controls[ORDER],"setSelectedSegmentIndex:",long,selected_order(&ui.draft.plan));
         return;
     }
     unsigned i=ui.row;

@@ -292,7 +292,7 @@ static void next(Stage *s,int target)
 
 bool stage_apply(Stage *s,WdOptions *source)
 {
-    int index=wd_deck_start(&source->plan.deck,source->plan.mode,wd_seed(),-1,wd_local_ms());
+    int index=wd_deck_start(&source->plan.deck,wd_plan_preset(&source->plan),wd_seed(),-1,wd_local_ms());
     if (index<0) return false;
     wd_plan_release(&s->options.plan);
     s->options=*source;
@@ -361,6 +361,14 @@ void stage_active(Stage *s,bool active)
         ACTION(s->player,"play");
     }
     evaluate(s);
+}
+
+void stage_appearance(Stage *s,bool dark)
+{
+    WdPlan *p=&s->options.plan;
+    if (p->trigger!=WD_ON_THEME || p->deck.dark==dark) return;
+    p->deck.dark=dark;
+    if (s->active && s->accepted) evaluate(s);
 }
 
 void stage_clock(Stage *s)

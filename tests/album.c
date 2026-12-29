@@ -49,6 +49,13 @@ int main(void)
     CHECK(mobile_export(&c,path));
     CHECK(mobile_import(&a,path,"/folder-missing",real));
     CHECK(a.plan.deck.count==2 && a.volume==38 && a.video[0]);
+    for (int preset=WD_PRESET_THEME;preset<WD_PRESET_COUNT;preset++) {
+        CHECK(album_order(&a,preset) && album_copy(&b,&a) && wd_plan_preset(&b.plan)==preset);
+        CHECK(album_save(&b,path) && album_open(&c,path) && wd_plan_preset(&c.plan)==preset);
+        CHECK(mobile_export(&c,path) && mobile_import(&a,path,"/folder-missing",real));
+        CHECK(wd_plan_preset(&a.plan)==preset && a.plan.deck.count==2);
+    }
+    CHECK(!album_order(&a,WD_PRESET_COUNT) && album_order(&a,WD_LOOP) && a.plan.trigger==WD_TIMED);
     CHECK(album_remove(&a,0));
     FILE *invalid=fopen(path,"wb");
     CHECK(invalid && fputs("WallpaperDesk/1\tloop\n4\t12:00\tcover\t../../hidden.png\n",invalid)>=0);

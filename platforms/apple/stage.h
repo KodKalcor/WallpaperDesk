@@ -24,6 +24,7 @@ void stage_size(Stage *stage,double width,double height,double scale);
 bool stage_apply(Stage *stage,WdOptions *source);
 void stage_active(Stage *stage,bool active);
 void stage_clock(Stage *stage);
+void stage_appearance(Stage *stage,bool dark);
 void stage_volume(Stage *stage,int volume);
 void stage_move(Stage *stage,int direction);
 void stage_end(Stage *stage,Obj item,bool failed);

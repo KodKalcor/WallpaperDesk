@@ -56,6 +56,7 @@ bool mobile_export(const WdOptions *draft,const char *file)
     WdOptions portable;
     wd_options_init(&portable);
     portable.plan.mode=draft->plan.mode;
+    portable.plan.trigger=draft->plan.trigger;
     bool ok=true;
     for (unsigned i=0;ok && i<draft->plan.deck.count;i++) {
         const char *path=draft->plan.paths[i];
