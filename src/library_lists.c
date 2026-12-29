@@ -1,0 +1,307 @@
+#include "library.h"
+#include <shlwapi.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+const WCHAR *ui_order_name(WdOrder mode)
+{
+    static const WCHAR *names[]={L"По кругу",L"Перемешать",L"Один проход",L"По времени"};
+    return (unsigned)mode<WD_LEN(names) ? names[mode] : L"";
+}
+
+static void submit(Library *ui,JobType kind,int64_t id,const WdPlaylist *list,bool choose)
+{
+    if (ui->list_busy) return;
+    Task *job=calloc(1,sizeof(*job));
+    if (!job || !(job->list=calloc(1,sizeof(*list)))) {
+        free(job);
+        ui_toast(ui,wd_error(E_OUTOFMEMORY),true);
+        return;
+    }
+    job->type=kind;
+    job->enabled=choose;
+    job->id=id;
+    if (list) *job->list=*list;
+    ui->list_busy=wd_submit(&ui->worker,job);
+}
+
+void ui_lists_load(Library *ui,int64_t id)
+{
+    submit(ui,JOB_LIST_OPEN,id,nullptr,false);
+}
+
+typedef struct {
+    Library *ui;
+    WdStep step;
+    int64_t choices[257];
+    WCHAR name[WD_SET_NAME];
+} Editor;
+
+static void place(HWND dialog,Library *ui)
+{
+    if (ui->testing) SetWindowPos(dialog,HWND_BOTTOM,-31000,-31000,0,0,SWP_NOSIZE|SWP_NOACTIVATE);
+}
+
+static INT_PTR CALLBACK name_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
+{
+    Editor *e=(Editor *)GetWindowLongPtrW(w,DWLP_USER);
+    if (msg==WM_INITDIALOG) {
+        e=(Editor *)lp;
+        SetWindowLongPtrW(w,DWLP_USER,lp);
+        place(w,e->ui);
+        SendDlgItemMessageW(w,101,EM_SETLIMITTEXT,WD_SET_NAME-1,0);
+        SetDlgItemTextW(w,101,e->name);
+        return TRUE;
+    }
+    if (msg!=WM_COMMAND || !e) return FALSE;
+    if (LOWORD(wp)==101 && HIWORD(wp)==EN_CHANGE) {
+        EnableWindow(GetDlgItem(w,IDOK),GetWindowTextLengthW(GetDlgItem(w,101))>0);
+        return TRUE;
+    }
+    if (LOWORD(wp)==IDOK || LOWORD(wp)==IDCANCEL) {
+        GetDlgItemTextW(w,101,e->name,WD_SET_NAME);
+        EndDialog(w,LOWORD(wp));
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void filter(HWND w,Editor *e)
+{
+    WCHAR query[WD_TITLE];
+    GetDlgItemTextW(w,101,query,WD_TITLE);
+    HWND box=GetDlgItem(w,102);
+    SendMessageW(box,WM_SETREDRAW,FALSE,0);
+    SendMessageW(box,LB_RESETCONTENT,0,0);
+    int selected=0,shown=0;
+    for (int i=0;i<e->ui->library.count;i++) {
+        const WdItem *v=&e->ui->library.items[i];
+        if (v->missing) continue;
+        const WCHAR *name=wd_basename(v->path);
+        if (query[0] && !StrStrIW(name,query)) continue;
+        if (shown>=256 && v->id!=e->step.asset) continue;
+        WCHAR label[WD_TITLE+36];
+        swprintf(label,WD_LEN(label),L"%ls     ·     #%lld",name,v->id);
+        LRESULT n=SendMessageW(box,LB_ADDSTRING,0,(LPARAM)label);
+        if (n<0) break;
+        e->choices[n]=v->id;
+        if (v->id==e->step.asset) selected=(int)n;
+        shown++;
+    }
+    if (shown) SendMessageW(box,LB_SETCURSEL,selected,0);
+    EnableWindow(GetDlgItem(w,IDOK),shown!=0);
+    SendMessageW(box,WM_SETREDRAW,TRUE,0);
+    InvalidateRect(box,nullptr,TRUE);
+}
+
+static bool load_step(HWND w,Editor *e)
+{
+    LRESULT n=SendDlgItemMessageW(w,102,LB_GETCURSEL,0,0);
+    if (n<0 || n>=(LRESULT)WD_LEN(e->choices)) return false;
+    WdItem *v=wd_find_item(e->ui,e->choices[n]);
+    if (!v || v->missing) return false;
+    BOOL ok=FALSE;
+    UINT seconds=GetDlgItemInt(w,104,&ok,FALSE);
+    WCHAR at[8];
+    GetDlgItemTextW(w,105,at,WD_LEN(at));
+    if (!ok || seconds>86400 || wcslen(at)!=5 || at[2]!=L':' ||
+        wcsspn(at,L"0123456789")!=2 || wcsspn(at+3,L"0123456789")!=2) return false;
+    unsigned hour=wcstoul(at,nullptr,10),minute=wcstoul(at+3,nullptr,10);
+    if (hour>23 || minute>59) return false;
+    e->step=(WdStep){v->id,seconds,hour*60+minute,
+                      (WdFit)SendDlgItemMessageW(w,103,CB_GETCURSEL,0,0)};
+    return true;
+}
+
+static INT_PTR CALLBACK step_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
+{
+    Editor *e=(Editor *)GetWindowLongPtrW(w,DWLP_USER);
+    if (msg==WM_INITDIALOG) {
+        e=(Editor *)lp;
+        SetWindowLongPtrW(w,DWLP_USER,lp);
+        place(w,e->ui);
+        SendDlgItemMessageW(w,101,EM_SETLIMITTEXT,WD_TITLE-1,0);
+        SendDlgItemMessageW(w,104,EM_SETLIMITTEXT,5,0);
+        SendDlgItemMessageW(w,105,EM_SETLIMITTEXT,5,0);
+        for (int i=0;i<WD_FIT_COUNT;i++)
+            SendDlgItemMessageW(w,103,CB_ADDSTRING,0,(LPARAM)wd_fit_name((WdFit)i));
+        SendDlgItemMessageW(w,103,CB_SETCURSEL,e->step.fit,0);
+        SetDlgItemInt(w,104,e->step.seconds,FALSE);
+        WCHAR time[16];
+        swprintf(time,WD_LEN(time),L"%02u:%02u",e->step.minute/60,e->step.minute%60);
+        SetDlgItemTextW(w,105,time);
+        filter(w,e);
+        return TRUE;
+    }
+    if (msg!=WM_COMMAND || !e) return FALSE;
+    switch (LOWORD(wp)) {
+    case 101:
+        if (HIWORD(wp)==EN_CHANGE) filter(w,e);
+        return TRUE;
+    case IDCANCEL: EndDialog(w,IDCANCEL); return TRUE;
+    case IDOK:
+        if (load_step(w,e)) EndDialog(w,IDOK);
+        else SetDlgItemTextW(w,106,L"Выберите файл, укажите от 0 до 86 400 секунд и время в формате ЧЧ:ММ.");
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static int choose_list(Library *ui)
+{
+    HMENU menu=CreatePopupMenu();
+    if (!menu) return -1;
+    for (unsigned i=0;i<ui->lists.count;i++) {
+        WdListInfo *item=&ui->lists.items[i];
+        WCHAR text[2*WD_SET_NAME+20];
+        unsigned n=0;
+        for (const WCHAR *p=item->name;*p;p++) {
+            if (*p==L'&') text[n++]=L'&';
+            text[n++]=*p;
+        }
+        swprintf(text+n,WD_LEN(text)-n,L"   (%u)",item->count);
+        AppendMenuW(menu,MF_STRING|(item->id==ui->list.info.id ? MF_CHECKED : 0),i+1,text);
+    }
+    if (ui->lists.count) AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(menu,MF_STRING,ui->lists.count+1,L"Создать плейлист…");
+    const Action *a=wd_action(ui,UI_LIST_CHOOSE);
+    POINT pos;
+    if (a) {
+        pos=(POINT){MulDiv(a->bounds.x,ui->dpi,96),MulDiv(a->bounds.y+a->bounds.h+3,ui->dpi,96)};
+        ClientToScreen(ui->window,&pos);
+    } else GetCursorPos(&pos);
+    int choice=(int)TrackPopupMenuEx(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NONOTIFY,
+                                     pos.x,pos.y,ui->window,nullptr);
+    DestroyMenu(menu);
+    return choice-1;
+}
+
+static unsigned suggested_time(const WdPlaylist *list)
+{
+    bool used[1440]={};
+    for (unsigned i=0;i<list->info.count;i++) used[list->steps[i].minute]=true;
+    unsigned m=list->info.count ? (list->steps[list->info.count-1].minute+60)%1440 : 480;
+    while (used[m]) m=(m+1)%1440;
+    return m;
+}
+
+void ui_lists_received(Library *ui,Task *job)
+{
+    ui->list_busy=false;
+    if (FAILED(job->result)) {
+        ui_toast(ui,wd_error(job->result),true);
+        ui->add_media=0;
+        if (job->result==WD_E_STALE && job->type!=JOB_LIST_OPEN) ui_lists_load(ui,ui->list.info.id);
+        return;
+    }
+    bool changed=ui->list.info.id!=job->list->info.id;
+    wd_lists_free(&ui->lists);
+    ui->lists=job->lists;
+    job->lists=(WdLists){};
+    ui->list=*job->list;
+    if (changed) ui->list_scroll=ui->step=0;
+    if (ui->step>=(int)ui->list.info.count) ui->step=ui->list.info.count ? (int)ui->list.info.count-1 : 0;
+    if (job->type==JOB_LIST_SAVE) ui->list_reveal=true;
+    if (ui->add_media && ui->playlists) {
+        if (job->enabled) ui_lists_action(ui,UI_LIST_CHOOSE);
+        else ui_lists_action(ui,ui->list.info.id ? UI_LIST_ADD : UI_LIST_NEW);
+    } else ui->add_media=0;
+}
+
+void ui_lists_action(Library *ui,int id)
+{
+    if (id==UI_PLAYLISTS || id==UI_LIST_FROM_FILE) {
+        ui->settings=ui->details=false;
+        ui->playlists=true;
+        ui->focus=0;
+        ui->add_media=id==UI_LIST_FROM_FILE ? ui->selected : 0;
+        WdScreen *s=wd_screen(ui);
+        int64_t selected=ui->list.info.id ? ui->list.info.id : s ? s->playlist : 0;
+        if (!ui->list_busy) submit(ui,JOB_LIST_OPEN,selected,nullptr,ui->add_media!=0);
+        return;
+    }
+    if (!ui->playlists) return;
+    if (id==UI_LIST_PLAY && ui->list.info.count) { ui_command(ui,WD_PLAY_LIST); return; }
+    if (id==UI_LIST_STOP) { ui_command(ui,WD_STOP_LIST); return; }
+    if (id==UI_LIST_PREV) { ui_command(ui,WD_PREVIOUS); return; }
+    if (ui->list_busy) return;
+    WdPlaylist list=ui->list;
+    WdListInfo *info=&list.info;
+    int pos=ui->step;
+    if (!info->id && id!=UI_LIST_NEW && id!=UI_LIST_CHOOSE) return;
+    bool valid=pos>=0 && pos<(int)info->count;
+    Editor editor={.ui=ui};
+    if (id>=UI_STEP && id<UI_STEP+(int)info->count) {
+        ui->step=id-UI_STEP;
+        ui->list_reveal=true;
+        return;
+    }
+    if (id>=UI_LIST_MODE && id<UI_LIST_MODE+WD_ORDER_COUNT && info->id) {
+        info->mode=(WdOrder)(id-UI_LIST_MODE);
+    } else switch (id) {
+    case UI_LIST_CHOOSE: {
+        int n=choose_list(ui);
+        if (n<0) ui->add_media=0;
+        else if (n==(int)ui->lists.count) ui_lists_action(ui,UI_LIST_NEW);
+        else if (n<(int)ui->lists.count) ui_lists_load(ui,ui->lists.items[n].id);
+        return;
+    }
+    case UI_LIST_NEW:
+    case UI_LIST_RENAME:
+        if (id==UI_LIST_NEW) {
+            list=(WdPlaylist){};
+            swprintf(editor.name,WD_SET_NAME,L"Плейлист %u",ui->lists.count+1);
+        } else wd_copy(editor.name,WD_SET_NAME,info->name);
+        if (DialogBoxParamW(nullptr,MAKEINTRESOURCEW(240),ui->window,name_proc,(LPARAM)&editor)!=IDOK) {
+            ui->add_media=0;
+            return;
+        }
+        wd_copy(info->name,WD_SET_NAME,editor.name);
+        break;
+    case UI_LIST_DELETE:
+        if (MessageBoxW(ui->window,L"Удалить этот плейлист? Файлы останутся в библиотеке.",
+                        info->name,MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES)
+            submit(ui,JOB_LIST_DELETE,info->id,&list,false);
+        return;
+    case UI_LIST_ADD:
+    case UI_LIST_EDIT:
+        if (!ui->library.count) {
+            ui->add_media=0;
+            ui_activate(ui,UI_ADD);
+            return;
+        }
+        if (id==UI_LIST_ADD) {
+            if (info->count==WD_STEPS) {
+                ui->add_media=0;
+                ui_toast(ui,L"В плейлисте уже 512 шагов.",true);
+                return;
+            }
+            pos=(int)info->count;
+            editor.step=(WdStep){ui->add_media ? ui->add_media : ui->selected,0,suggested_time(&list),ui->fit};
+        } else if (valid) editor.step=list.steps[pos];
+        else return;
+        ui->add_media=0;
+        if (DialogBoxParamW(nullptr,MAKEINTRESOURCEW(241),ui->window,step_proc,(LPARAM)&editor)!=IDOK) return;
+        if (id==UI_LIST_ADD) info->count++;
+        list.steps[pos]=editor.step;
+        ui->step=pos;
+        break;
+    case UI_LIST_UP:
+    case UI_LIST_DOWN: {
+        int other=pos+(id==UI_LIST_UP ? -1 : 1);
+        if (!valid || other<0 || other>=(int)info->count) return;
+        WdStep tmp=list.steps[pos];
+        list.steps[pos]=list.steps[other];
+        list.steps[other]=tmp;
+        ui->step=other;
+        break;
+    }
+    case UI_LIST_REMOVE:
+        if (!valid) return;
+        memmove(&list.steps[pos],&list.steps[pos+1],(info->count-pos-1)*sizeof(WdStep));
+        info->count--;
+        break;
+    default: return;
+    }
+    submit(ui,JOB_LIST_SAVE,info->id,&list,false);
+}

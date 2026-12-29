@@ -563,9 +563,10 @@ static HRESULT execute(const WdCommand *c)
         a.id=wd_store_next(app.db,a.id,false);
         return a.id ? assign(i,a) : WD_E_MOVED;
     }
+    case WD_LIST_CHANGED:
     case WD_REFRESH: {
         HWND w=library_window();
-        if (w) PostMessageW(w,WD_NOTIFY,2,0);
+        if (w && c->op==WD_REFRESH) PostMessageW(w,WD_NOTIFY,2,0);
         for (int j=0;j<app.count;j++) {
             Slot *s=&app.slots[j];
             if (c->asset.id && s->saved.id==c->asset.id) restore(j);

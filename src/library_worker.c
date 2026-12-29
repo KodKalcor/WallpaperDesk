@@ -12,6 +12,8 @@ void wd_dispose(Task *t)
     if (!t) return;
     wd_image_free(&t->image);
     wd_catalog_free(&t->catalog);
+    wd_lists_free(&t->lists);
+    free(t->list);
     free(t);
 }
 
@@ -73,6 +75,32 @@ static bool check_paths(Worker *w,Task *job)
     return again;
 }
 
+static HRESULT edit_list(WdStore *db,Task *job)
+{
+    WdPlaylist *list=job->list;
+    HRESULT hr=S_OK;
+    int64_t id=job->id;
+    if (job->type==JOB_LIST_SAVE) {
+        hr=wd_list_save(db,list);
+        if (SUCCEEDED(hr)) id=list->info.id;
+    } else if (job->type==JOB_LIST_DELETE) {
+        hr=wd_list_delete(db,list->info.id,list->info.revision);
+        if (SUCCEEDED(hr)) id=0;
+    }
+    if (FAILED(hr)) return hr;
+    if (job->type!=JOB_LIST_OPEN) wd_call((WdCommand){.op=WD_LIST_CHANGED},nullptr);
+    hr=wd_lists(db,&job->lists);
+    if (FAILED(hr)) return hr;
+    if (!job->lists.count) {
+        *list=(WdPlaylist){};
+        return S_OK;
+    }
+    int64_t selected=job->lists.items[0].id;
+    for (unsigned i=0;i<job->lists.count;i++)
+        if (job->lists.items[i].id==id) selected=id;
+    return wd_list_load(db,selected,list);
+}
+
 static DWORD WINAPI worker_thread(void *data)
 {
     Worker *w=data;
@@ -88,6 +116,7 @@ static DWORD WINAPI worker_thread(void *data)
         if (job->type==JOB_STATUS || job->type==JOB_COMMAND) {
             job->result=wd_call(job->command,&job->status);
         } else if (!db) job->result=WD_E_STORE;
+        else if (job->type>=JOB_LIST_OPEN) job->result=edit_list(db,job);
         else if (job->type==JOB_CATALOG) {
             job->result=wd_store_catalog(db,&job->catalog);
         } else if (job->type==JOB_MISSING) {

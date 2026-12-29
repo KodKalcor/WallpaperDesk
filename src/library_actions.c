@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { MENU_UNLOAD=601, MENU_QUIT, MENU_RESCAN, MENU_SAFE, MENU_WINDOWS, MENU_EXAMPLES, MENU_REPORT };
+enum { MENU_UNLOAD=940, MENU_QUIT, MENU_RESCAN, MENU_SAFE, MENU_WINDOWS, MENU_EXAMPLES, MENU_REPORT };
 
 bool ui_theme(Library *ui,bool toggle)
 {
@@ -426,6 +426,7 @@ void ui_menu(Library *ui,int id)
         if (!v) break;
         AppendMenuW(menu,MF_STRING,UI_PREVIEW,L"Предпросмотр\tПробел");
         AppendMenuW(menu,MF_STRING,UI_FAVORITE,v->favorite ? L"Убрать из избранного\tF" : L"В избранное\tF");
+        AppendMenuW(menu,MF_STRING,UI_LIST_FROM_FILE,L"Добавить в плейлист…");
         AppendMenuW(menu,MF_STRING,UI_OPEN_FOLDER,L"Показать в проводнике");
         AppendMenuW(menu,MF_STRING,UI_RELINK,L"Указать другой файл…");
         if (v->kind==WD_PHOTO && !v->missing)
@@ -459,6 +460,7 @@ void ui_menu(Library *ui,int id)
 void ui_command(Library *ui,WdOperation op)
 {
     WdCommand c={.op=op,.index=ui->index,.topology=ui->status.topology};
+    if (op==WD_PLAY_LIST) c.asset.id=ui->list.info.id;
     if (op==WD_SET) c.asset=(WdAssignment){ui->selected,ui->fit,ui->matte};
     ui_request(ui,JOB_COMMAND,c);
 }
@@ -532,7 +534,7 @@ static void about(Library *ui)
         .pszContent=L"Разработчик — <a href=\"https://github.com/KodKalcor\">KodKalcor</a>\n"
             L"Издатель — <a href=\"https://varneth.ru/\">VARNETH INTERACTIVE</a>\n\n"
             L"© 2026 KodKalcor   ·   Лицензия MIT",
-        .pszExpandedInformation=L"Ctrl+O    Добавить файлы\nCtrl+F    Поиск\nПробел    Предпросмотр\n"
+        .pszExpandedInformation=L"Ctrl+O    Добавить файлы\nCtrl+F    Поиск\nCtrl+L    Плейлисты\nПробел    Предпросмотр\n"
             L"Enter    Применить обои\nF    Избранное\nDel    Убрать из библиотеки\n"
             L"Ctrl+P    Общая пауза\nF5    Обновить\n\n"
             L"Закрытие окна оставляет значок в трее.\nДля завершения выберите «Выйти из WallpaperDesk».",
@@ -544,7 +546,8 @@ void ui_activate(Library *ui,int id)
 {
     WdItem *v=wd_selected(ui);
     bool filter=false;
-    if (id>=UI_STAR) {
+    if (id>=UI_PLAYLISTS && id<UI_STEP_END) ui_lists_action(ui,id);
+    else if (id>=UI_STAR) {
         int i=id-UI_STAR;
         if (i<ui->count) favorite(ui,ui->visible[i]);
     } else if (id>=UI_TILE) {
@@ -566,8 +569,8 @@ void ui_activate(Library *ui,int id)
     else if ((id>=UI_PRESET && id<UI_PRESET+4) || (id>=UI_FPS && id<UI_FPS+4) ||
              (id>=UI_GPU && id<UI_GPU+3)) set_prefs(ui,id);
     else switch (id) {
-    case UI_LIBRARY: ui->settings=false; ui->details=false; break;
-    case UI_PREFS: ui->settings=true; break;
+    case UI_LIBRARY: ui->playlists=ui->settings=false; ui->details=false; break;
+    case UI_PREFS: ui->playlists=false; ui->settings=true; break;
     case UI_BACK: ui->details=false; break;
     case UI_SEARCH:
         ShowWindow(ui->edit,SW_SHOW);

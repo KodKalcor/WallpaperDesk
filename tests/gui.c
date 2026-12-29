@@ -43,6 +43,23 @@ static bool invoke(const WCHAR *name)
     return SendMessageTimeoutW(w,BM_CLICK,0,0,SMTO_ABORTIFHUNG,1800,&result)!=0;
 }
 
+static bool trigger(const WCHAR *name)
+{
+    HWND w=wait_button(name);
+    return w && PostMessageW(w,BM_CLICK,0,0);
+}
+
+static HWND modal(const WCHAR *name)
+{
+    for (int i=0;i<200;i++) {
+        HWND w=nullptr;
+        while ((w=FindWindowExW(nullptr,w,L"#32770",name)))
+            if (GetWindow(w,GW_OWNER)==window && IsWindowVisible(w)) return w;
+        Sleep(10);
+    }
+    return nullptr;
+}
+
 static bool status(WdStatus *s,int id,int fps,int mode)
 {
     for (int i=0;i<100;i++) {
@@ -127,6 +144,31 @@ int wmain(void)
     CHECK(invoke(L"Пауза") && status(&snapshot,1,30,WD_PAUSE));
     CHECK(invoke(L"Продолжить") && status(&snapshot,1,30,WD_AUTO));
     CHECK(invoke(L"Снять обои с экрана") && status(&snapshot,0,30,WD_AUTO));
+    CHECK(invoke(L"Плейлисты") && trigger(L"Создать плейлист"));
+    HWND dialog=modal(L"Плейлист");
+    CHECK(dialog && SendMessageW(GetDlgItem(dialog,101),WM_SETTEXT,0,(LPARAM)L"Тихая бухта"));
+    CHECK(PostMessageW(dialog,WM_COMMAND,IDOK,0));
+    CHECK(wait_button(L"Тихая бухта") && trigger(L"Добавить шаг"));
+    dialog=modal(L"Шаг плейлиста");
+    CHECK(dialog && SendMessageW(GetDlgItem(dialog,101),WM_SETTEXT,0,(LPARAM)L"ОКЕАН"));
+    CHECK(SendMessageW(GetDlgItem(dialog,104),WM_SETTEXT,0,(LPARAM)L"30"));
+    CHECK(SendMessageW(GetDlgItem(dialog,105),WM_SETTEXT,0,(LPARAM)L"09:10"));
+    CHECK(PostMessageW(dialog,WM_COMMAND,IDOK,0));
+    CHECK(wait_button(L"Шаг 1. Тихий океан"));
+    WdLists lists={};
+    CHECK(wd_lists(db,&lists)==S_OK && lists.count==1 && lists.items[0].count==1);
+    WdPlaylist saved={};
+    CHECK(wd_list_load(db,lists.items[0].id,&saved)==S_OK && saved.steps[0].seconds==30 &&
+          saved.steps[0].asset==1 && saved.steps[0].minute==550);
+    wd_lists_free(&lists);
+    CHECK(invoke(L"Запустить показ") && status(&snapshot,1,30,WD_AUTO));
+    CHECK(snapshot.screen[0].playlist==saved.info.id && invoke(L"Остановить показ"));
+    for (int i=0;i<100 && snapshot.screen[0].playlist;i++) {
+        Sleep(10);
+        CHECK(SUCCEEDED(wd_call((WdCommand){},&snapshot)));
+    }
+    CHECK(!snapshot.screen[0].playlist && snapshot.screen[0].asset.id==1);
+    CHECK(invoke(L"Библиотека") && invoke(L"Снять обои с экрана") && status(&snapshot,0,30,WD_AUTO));
     Sleep(200);
     double start_cpu=cpu(ui);
     Sleep(800);

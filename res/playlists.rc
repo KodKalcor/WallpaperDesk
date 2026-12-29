@@ -1,0 +1,32 @@
+#include <windows.h>
+#pragma code_page(65001)
+
+240 DIALOGEX 0,0,292,83
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Плейлист"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT "Название", -1, 12, 9, 268, 12
+    EDITTEXT 101, 12, 24, 268, 17, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "Сохранить", IDOK, 125, 53, 78, 20
+    PUSHBUTTON "Отмена", IDCANCEL, 208, 53, 72, 20
+END
+
+241 DIALOGEX 0,0,348,257
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Шаг плейлиста"
+FONT 10, "Segoe UI"
+BEGIN
+    LTEXT "Поиск по библиотеке", -1, 12, 8, 320, 12
+    EDITTEXT 101, 12, 22, 324, 17, ES_AUTOHSCROLL
+    LISTBOX 102, 12, 45, 324, 87, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP | WS_BORDER
+    LTEXT "Масштабирование", -1, 12, 140, 125, 12
+    COMBOBOX 103, 12, 155, 125, 99, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Длительность, с", -1, 147, 140, 91, 12
+    EDITTEXT 104, 147, 155, 88, 17, ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT "Время, ЧЧ:ММ", -1, 246, 140, 90, 12
+    EDITTEXT 105, 246, 155, 90, 17, ES_AUTOHSCROLL
+    LTEXT "0 секунд — до конца видео или 1 минута для фото. В режиме «По времени» у каждого шага должно быть своё время начала.", 106, 12, 181, 324, 32
+    DEFPUSHBUTTON "Сохранить", IDOK, 181, 225, 78, 20
+    PUSHBUTTON "Отмена", IDCANCEL, 264, 225, 72, 20
+END

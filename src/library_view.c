@@ -125,22 +125,24 @@ static void header(Library *ui)
     wd_fill(c,BOX(0,0,w,60),0,p.panel);
     wd_fill(c,BOX(0,59,w,1),0,p.line);
     wd_text(c,BOX(63,0,151,60),WD_ID,18,WD_BOLD,WD_LEFT,p.ink);
-    bool tight=w<820;
-    int x=tight ? 208 : 240;
-    if (w<700) {
-        icon(ui,UI_LIBRARY,BOX(205,12,35,36),GALLERY,19,L"Библиотека",!ui->settings);
-        icon(ui,UI_PREFS,BOX(246,12,35,36),GEAR,18,L"Настройки",ui->settings);
+    int x=w<1020 ? 205 : 233;
+    bool library=!ui->settings && !ui->playlists;
+    if (w<925) {
+        icon(ui,UI_LIBRARY,BOX(204,12,35,36),GALLERY,19,L"Библиотека",library);
+        icon(ui,UI_PLAYLISTS,BOX(244,12,35,36),0xe8fd,18,L"Плейлисты",ui->playlists);
+        icon(ui,UI_PREFS,BOX(284,12,35,36),GEAR,18,L"Настройки",ui->settings);
     } else {
-        navigation(ui,x,132,UI_LIBRARY,GALLERY,L"Библиотека",!ui->settings);
-        navigation(ui,x+140,130,UI_PREFS,GEAR,L"Настройки",ui->settings);
+        navigation(ui,x,132,UI_LIBRARY,GALLERY,L"Библиотека",library);
+        navigation(ui,x+136,130,UI_PLAYLISTS,0xe8fd,L"Плейлисты",ui->playlists);
+        navigation(ui,x+270,130,UI_PREFS,GEAR,L"Настройки",ui->settings);
     }
     WdScreen *s=wd_screen(ui);
     WCHAR target[80];
-    if (s) swprintf(target,WD_LEN(target),w<880 ? L"Экран %d" : L"Экран %d   ·   %d × %d",
+    if (s) swprintf(target,WD_LEN(target),w<1030 ? L"Экран %d" : L"Экран %d   ·   %d × %d",
         ui->index+1,s->bounds.w,s->bounds.h);
     else wcscpy(target,L"Нет экранов");
-    int mw=w<880 ? 135 : 226;
-    if (w<590 || (w>=700 && w<770)) icon(ui,UI_SCREEN,BOX(w-180,12,36,36),MONITOR,18,target,false);
+    int mw=w<1030 ? 135 : 226;
+    if (w<640) icon(ui,UI_SCREEN,BOX(w-180,12,36,36),MONITOR,18,target,false);
     else dropdown(ui,UI_SCREEN,BOX(w-161-mw,12,mw,36),MONITOR,target);
     const int ids[]={UI_MINIMIZE,UI_MAXIMIZE,UI_CLOSE};
     const WCHAR glyphs[]={0xe921,ui->maximized ? 0xe923 : 0xe922,0xe8bb};
@@ -544,6 +546,149 @@ static void settings_view(Library *ui,int bottom)
     scroll_bar(ui,ui->width,65,area-10,max,ui->settings_scroll);
 }
 
+static void playlist_view(Library *ui,int bottom)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    WdListInfo *info=&ui->list.info;
+    WdScreen *s=wd_screen(ui);
+    bool active=s && info->id && s->playlist==info->id;
+    bool compact=ui->width<945 || bottom<565;
+    bool small=ui->width<790;
+    int x=small ? 16 : 26,width=ui->width-x*2,right=x+width;
+    if (!info->id) {
+        int y=(bottom+60)/2-56;
+        wd_fill(c,BOX(ui->width/2-36,y-84,72,72),23,p.tint);
+        wd_glyph(c,BOX(ui->width/2-36,y-84,72,72),0xe8fd,32,p.blue);
+        wd_text(c,BOX(x,y,width,38),ui->list_busy ? L"Загрузка…" : L"Первый плейлист",22,WD_BOLD,WD_MIDDLE,p.ink);
+        if (!ui->list_busy) {
+            wd_text(c,BOX(x,y+42,width,25),L"Соберите показ из фото и видео или задайте время смены фона.",
+                    14,WD_NORMAL,WD_MIDDLE,p.muted);
+            button(ui,UI_LIST_NEW,BOX(ui->width/2-100,y+88,200,43),PLUS,L"Создать плейлист",true);
+        }
+        return;
+    }
+    int add=small ? 136 : 163;
+    int create=small ? 37 : 175;
+    int drop=width-add-create-116;
+    if (drop>348) drop=348;
+    dropdown(ui,UI_LIST_CHOOSE,BOX(x,82,drop,41),small ? 0 : 0xe8fd,info->name);
+    icon(ui,UI_LIST_RENAME,BOX(x+drop+6,84,36,37),0xe70f,15,L"Переименовать плейлист",false);
+    icon(ui,UI_LIST_DELETE,BOX(x+drop+44,84,36,37),0xe74d,15,L"Удалить плейлист",false);
+    if (small) icon(ui,UI_LIST_NEW,BOX(right-add-create-10,84,36,37),PLUS,16,L"Новый плейлист",false);
+    else button(ui,UI_LIST_NEW,BOX(right-add-create-12,82,create,41),PLUS,L"Новый плейлист",false);
+    button(ui,UI_LIST_ADD,BOX(right-add,82,add,41),small ? 0 : PLUS,L"Добавить шаг",true);
+    int left=compact ? width : width-340;
+    const int chips[]={99,130,130,124};
+    int pos=x;
+    for (int i=0;i<WD_ORDER_COUNT;i++) {
+        chip(ui,UI_LIST_MODE+i,pos,141,chips[i],0,ui_order_name((WdOrder)i),i==(int)info->mode);
+        pos+=chips[i]+(small ? 2 : 5);
+    }
+    if (!info->count) {
+        int y=(bottom+179)/2-46;
+        wd_text(c,BOX(x,y,width,36),L"Список пока пуст",20,WD_BOLD,WD_MIDDLE,p.ink);
+        wd_text(c,BOX(x,y+37,width,26),ui->library.count ? L"Добавьте фото или видео из библиотеки." :
+                L"Сначала добавьте фото или видео в библиотеку.",14,WD_NORMAL,WD_MIDDLE,p.muted);
+        button(ui,ui->library.count ? UI_LIST_ADD : UI_ADD,BOX(ui->width/2-95,y+77,190,40),PLUS,
+               ui->library.count ? L"Добавить шаг" : L"Добавить файлы",false);
+        return;
+    }
+    WCHAR label[WD_TITLE+80],title[WD_TITLE];
+    int tools=x+left;
+    if (compact) {
+        button(ui,active ? UI_LIST_STOP : UI_LIST_PLAY,BOX(x,190,small ? 138 : 179,38),
+               active ? 0xe71a : PLAY,active ? L"Остановить" : L"Запустить",true);
+        if (active) icon(ui,UI_LIST_PREV,BOX(x+(small ? 147 : 188),190,36,38),0xe892,15,L"Предыдущий шаг",false);
+    } else {
+        swprintf(label,WD_LEN(label),L"Шаги   ·   %u",info->count);
+        wd_text(c,BOX(x+3,187,190,40),label,17,WD_BOLD,WD_LEFT,p.ink);
+    }
+    icon(ui,UI_LIST_EDIT,BOX(tools-158,190,36,36),0xe70f,16,L"Изменить шаг",false);
+    if (ui->step>0) icon(ui,UI_LIST_UP,BOX(tools-118,190,36,36),0xe74a,16,L"Переместить выше",false);
+    else wd_glyph(c,BOX(tools-118,190,36,36),0xe74a,16,p.line);
+    if (ui->step+1<(int)info->count)
+        icon(ui,UI_LIST_DOWN,BOX(tools-78,190,36,36),0xe74b,16,L"Переместить ниже",false);
+    else wd_glyph(c,BOX(tools-78,190,36,36),0xe74b,16,p.line);
+    icon(ui,UI_LIST_REMOVE,BOX(tools-38,190,36,36),0xe74d,16,L"Убрать шаг",false);
+    WdRect grid=BOX(x,238,left,bottom-251);
+    ui->grid=grid;
+    const int row=78;
+    ui->list_max=(int)info->count*row-grid.h;
+    if (ui->list_max<0) ui->list_max=0;
+    if (ui->list_reveal) {
+        ui->list_reveal=false;
+        if (ui->step*row<ui->list_scroll) ui->list_scroll=ui->step*row;
+        if ((ui->step+1)*row>ui->list_scroll+grid.h) ui->list_scroll=(ui->step+1)*row-grid.h;
+    }
+    if (ui->list_scroll<0) ui->list_scroll=0;
+    if (ui->list_scroll>ui->list_max) ui->list_scroll=ui->list_max;
+    wd_clip(c,grid);
+    for (int i=ui->list_scroll/row;i<(int)info->count;i++) {
+        int y=grid.y+i*row-ui->list_scroll;
+        if (y>=grid.y+grid.h) break;
+        WdStep *step=&ui->list.steps[i];
+        WdItem *item=wd_find_item(ui,step->asset);
+        bool current=active && s->position==(unsigned)(i+1),selected=i==ui->step;
+        WdRect box=BOX(x+1,y+1,left-3,69);
+        wd_fill(c,box,11,selected ? p.tint : ui->hot==UI_STEP+i ? p.hover : p.panel);
+        wd_border(c,box,11,selected ? p.blue : p.line,selected ? 1.6f : 1);
+        swprintf(label,WD_LEN(label),L"%d",i+1);
+        if (current) wd_glyph(c,BOX(x+3,y+1,36,69),ui->status.manual==WD_AUTO ? PLAY : PAUSE,15,p.blue);
+        else wd_text(c,BOX(x+3,y+1,36,69),label,14,WD_BOLD,WD_MIDDLE,p.faint);
+        picture(ui,step->asset,BOX(x+41,y+10,89,51),7);
+        const WCHAR *name=item ? wd_title(item,title) : L"Файл недоступен";
+        wd_text(c,BOX(x+146,y+9,left-286,27),name,15,WD_BOLD,WD_LEFT,p.ink);
+        swprintf(label,WD_LEN(label),L"%ls   ·   %ls",!item || item->missing ? L"Файл недоступен" :
+                 item->kind==WD_VIDEO ? L"Видео" : L"Фото",wd_fit_name(step->fit));
+        wd_text(c,BOX(x+146,y+36,left-286,23),label,13,WD_NORMAL,WD_LEFT,
+                item && !item->missing ? p.muted : p.danger);
+        if (info->mode==WD_DAILY) swprintf(label,WD_LEN(label),L"%02u:%02u",step->minute/60,step->minute%60);
+        else if (!step->seconds && item && item->kind==WD_VIDEO) wcscpy(label,L"До конца");
+        else {
+            unsigned sec=step->seconds ? step->seconds : WD_DEFAULT_SECONDS;
+            if (!(sec%3600)) swprintf(label,WD_LEN(label),L"%u ч",sec/3600);
+            else if (!(sec%60)) swprintf(label,WD_LEN(label),L"%u мин",sec/60);
+            else swprintf(label,WD_LEN(label),L"%u с",sec);
+        }
+        wd_text(c,BOX(x+left-130,y+1,91,69),label,14,WD_BOLD,WD_RIGHT,selected ? p.blue : p.muted);
+        wd_glyph(c,BOX(x+left-32,y+1,24,69),ARROW,11,p.faint);
+        swprintf(label,WD_LEN(label),L"Шаг %d. %ls",i+1,name);
+        action(ui,UI_STEP+i,clipped(box,grid),label);
+    }
+    wd_unclip(c);
+    scroll_bar(ui,x+left+14,grid.y,grid.h-10,ui->list_max,ui->list_scroll);
+    if (compact) return;
+    int side=right-316,y=144;
+    WdRect panel=BOX(side,y,316,bottom-164);
+    wd_fill(c,panel,14,p.panel);
+    wd_border(c,panel,14,p.line,1);
+    int idx=ui->step<(int)info->count ? ui->step : 0;
+    WdStep *selected=&ui->list.steps[idx];
+    WdItem *item=wd_find_item(ui,selected->asset);
+    int cover=panel.h>450 ? 160 : 122;
+    swprintf(label,WD_LEN(label),L"Шаг %d из %u",idx+1,info->count);
+    wd_text(c,BOX(side+18,y+9,280,38),label,16,WD_BOLD,WD_LEFT,p.ink);
+    picture(ui,selected->asset,BOX(side+16,y+55,284,cover),10);
+    int below=y+cover+66;
+    wd_text(c,BOX(side+17,below,283,29),item ? wd_title(item,title) : L"Файл недоступен",
+            16,WD_BOLD,WD_LEFT,p.ink);
+    if (item) {
+        swprintf(label,WD_LEN(label),L"%d × %d   ·   %ls",item->width,item->height,wd_fit_name(selected->fit));
+        wd_text(c,BOX(side+17,below+29,283,25),label,13,WD_NORMAL,WD_LEFT,p.muted);
+    }
+    if (below+109<bottom-144)
+        button(ui,UI_LIST_EDIT,BOX(side+16,below+67,284,40),0xe70f,L"Настроить шаг",false);
+    int base=bottom-144;
+    wd_fill(c,BOX(side+16,base,284,1),0,p.line);
+    swprintf(label,WD_LEN(label),L"Экран %d   ·   %ls",ui->index+1,active ? L"Плейлист активен" : L"Готов к показу");
+    wd_text(c,BOX(side+16,base+9,284,39),label,14,WD_BOLD,WD_LEFT,active ? p.ok : p.muted);
+    if (active) {
+        icon(ui,UI_LIST_PREV,BOX(side+16,base+59,41,43),0xe892,16,L"Предыдущий шаг",false);
+        button(ui,UI_LIST_STOP,BOX(side+67,base+59,232,43),0xe71a,L"Остановить показ",false);
+    } else button(ui,UI_LIST_PLAY,BOX(side+16,base+59,284,43),PLAY,L"Запустить показ",true);
+}
+
 static void footer(Library *ui,int top)
 {
     Palette p=ui->colors;
@@ -577,6 +722,12 @@ static void footer(Library *ui,int top)
         s && s->pending && s->reason!=WD_STARTING ? L"Смена ожидает возобновления" :
         s && s->reason==WD_OK ? (active && active->kind==WD_VIDEO ? L"Воспроизводится" : L"Установлено") :
         s && s->reason!=WD_EMPTY ? wd_reason(s->reason) : L"Обои не выбраны";
+    WCHAR step[80];
+    if (s && s->playlist && s->reason==WD_OK && !error) {
+        swprintf(step,WD_LEN(step),L"Плейлист   ·   Шаг %u из %u%ls",s->position,s->steps,
+                 s->ended && s->steps>1 ? L"   ·   Показ завершён" : L"");
+        label=step;
+    }
     int pause_w=paused ? 145 : 111;
     int px=w-pause_w-74;
     wd_text(c,BOX(x,top+8,px-x-56,26),line,14,WD_BOLD,WD_LEFT,p.ink);
@@ -598,7 +749,8 @@ void wd_library_draw(Library *ui)
     int side=ui->width>1280 ? 369 : ui->width<1000 ? 300 : 339;
     int left=ui->compact ? ui->width : ui->width-side;
     header(ui);
-    if (ui->settings) settings_view(ui,bottom);
+    if (ui->playlists) playlist_view(ui,bottom);
+    else if (ui->settings) settings_view(ui,bottom);
     else if (ui->compact && ui->details && wd_selected(ui)) inspector(ui,0,bottom);
     else {
         toolbar(ui,left);

@@ -13,12 +13,15 @@ enum {
     UI_AUTOSTART, UI_REPORT, UI_THEME, UI_EXAMPLES, UI_STOP_IMPORT, UI_ZOOM,
     UI_MINIMIZE, UI_MAXIMIZE, UI_CLOSE, UI_OPEN_FOLDER, UI_CLEAR_SEARCH,
     UI_PRESET=200, UI_FPS=220, UI_TARGET=240, UI_FIT=260, UI_ORDER=280, UI_AVAILABLE=300, UI_GPU=320,
+    UI_PLAYLISTS=350, UI_LIST_CHOOSE, UI_LIST_NEW, UI_LIST_RENAME, UI_LIST_DELETE, UI_LIST_PLAY,
+    UI_LIST_STOP, UI_LIST_PREV, UI_LIST_ADD, UI_LIST_EDIT, UI_LIST_REMOVE, UI_LIST_UP, UI_LIST_DOWN,
+    UI_LIST_FROM_FILE, UI_LIST_MODE=370, UI_STEP=400, UI_STEP_END=UI_STEP+WD_STEPS,
     UI_TILE=1000, UI_STAR=2000000
 };
 
 enum { UI_CACHE=48, UI_ACTIONS=256, UI_TOAST=1, UI_IMPORT_TIMER=2, UI_FOCUS=3, UI_NUMBERS=4 };
 typedef enum { JOB_STATUS, JOB_COMMAND, JOB_CATALOG, JOB_THUMB, JOB_MISSING,
-               JOB_FAVORITE, JOB_DELETE } JobType;
+               JOB_FAVORITE, JOB_DELETE, JOB_LIST_OPEN, JOB_LIST_SAVE, JOB_LIST_DELETE } JobType;
 
 typedef struct Task {
     struct Task *next;
@@ -26,6 +29,8 @@ typedef struct Task {
     WdCommand command;
     WdStatus status;
     WdCatalog catalog;
+    WdLists lists;
+    WdPlaylist *list;
     WdImage image;
     HRESULT result;
     int64_t id;
@@ -73,6 +78,11 @@ typedef struct {
     WdCanvas *draw;
     WdStatus status;
     WdCatalog library;
+    WdLists lists;
+    WdPlaylist list;
+    int64_t add_media;
+    int list_scroll,list_max,step;
+    bool playlists, list_busy, list_reveal;
     Worker worker;
     Batch *batch;
     WdItem **visible;
@@ -130,3 +140,7 @@ void ui_reset(Library *ui);
 void ui_menu(Library *ui,int id);
 void ui_command(Library *ui,WdOperation op);
 void ui_key(Library *ui,WPARAM key);
+void ui_lists_load(Library *ui,int64_t id);
+void ui_lists_received(Library *ui,Task *job);
+void ui_lists_action(Library *ui,int id);
+const WCHAR *ui_order_name(WdOrder mode);
