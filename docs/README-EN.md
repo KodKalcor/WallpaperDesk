@@ -12,21 +12,13 @@
 **WallpaperDesk** displays local photos and looping videos on the Windows desktop. Choose a different wallpaper for each monitor. When an application covers one screen, video on that screen pauses while the other screens keep playing.
 
 <p align="center">
-  <a href="https://github.com/KodKalcor/WallpaperDesk/releases"><b>Windows x64 releases</b></a>
-  &nbsp; · &nbsp; <a href="../examples">Sample wallpapers</a>
-  &nbsp; · &nbsp; <a href="README.md">Developer documentation</a>
+  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.1.0/WallpaperDesk-0.1.0-win64.msi"><b>Install for Windows x64 · 0.1.0</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.1.0/WallpaperDesk-0.1.0-win64.zip">Windows ZIP</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.1.0/SHA256SUMS.txt">SHA-256</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases">All releases</a>
 </p>
 
 <p align="center"><img src="../res/windows-home.png" alt="The WallpaperDesk library showing six wallpapers and a video preview" width="900"></p>
-
-## Getting started
-
-1. Install for your account or extract the entire ZIP and open `WallpaperDesk.exe`.
-2. Drag files into the window or select **Добавить** (Add). **Добавить примеры** imports the included samples.
-3. Select a monitor in the top right. **Определить экраны** briefly displays each monitor number.
-4. Choose a wallpaper, check the framing and select **Применить к экрану** (Apply). Double-clicking a tile applies it immediately.
-
-Close the library when you are done. The library process exits and releases the thumbnail cache. Reopen it from the notification area. The current Windows interface is in Russian.
 
 ## Features
 
@@ -40,6 +32,15 @@ Close the library when you are done. The library process exits and releases the 
 | Recovery | A failed replacement leaves the previous assignment intact. Relink a file after moving it |
 
 Use **Windows 11 x64** with the standard Windows desktop. Video requires Media Foundation and hardware H.264 decoding to NV12. Start with 1080p SDR at up to 30 fps. Photos remain available without a compatible video decoder.
+
+## Getting started
+
+1. Install for your account or extract the entire ZIP and open `WallpaperDesk.exe`.
+2. Drag files into the window or select **Добавить** (Add). **Добавить примеры** imports the included samples.
+3. Select a monitor in the top right. **Определить экраны** briefly displays each monitor number.
+4. Choose a wallpaper, check the framing and select **Применить к экрану** (Apply). Double-clicking a tile applies it immediately.
+
+Close the library when you are done. The library process exits and releases the thumbnail cache. Reopen it from the notification area. The current Windows interface is in Russian.
 
 ## Settings
 
