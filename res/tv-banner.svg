@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="320" height="180" viewBox="0 0 320 180">
+  <defs>
+    <linearGradient id="tint" x2="0.88" y2="1">
+      <stop stop-color="#e0f3ff"/><stop offset="1" stop-color="#dfe4ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="320" height="180" fill="url(#tint)"/>
+  <path d="M0 104Q55 23 144 47T320 29V0H0Z" fill="#ffffff" opacity=".34"/>
+  <path d="M0 158Q59 132 131 149T320 115V180H0Z" fill="#367eff" opacity=".1"/>
+  <image x="113" y="20" width="94" height="94" xlink:href="mark.svg"/>
+  <text x="160" y="143" text-anchor="middle" fill="#122d60" font-family="Segoe UI,Arial,sans-serif"
+        font-size="30" font-weight="700" letter-spacing="-0.8">WallpaperDesk</text>
+</svg>

@@ -32,6 +32,8 @@ final class LiveSession {
     private final Runnable timeout = this::failed;
 
     private Show show;
+    private Runnable unavailable;
+    void onUnavailable(Runnable listener) { unavailable = listener; }
     private long deck, graphics;
     private Surface surface;
     private int index = -1, width, height, imageWidth, imageHeight, offset, rate;
@@ -98,9 +100,11 @@ final class LiveSession {
         if (graphics != 0) work.postDelayed(unload, 30000);
     }
 
-    void next() {
-        if (active() && show.gestures && show.steps.size() > 1) {
-            int target = Native.move(deck, 1);
+    void next() { if (show != null && show.gestures) move(1); }
+
+    void move(int direction) {
+        if (active() && show.steps.size() > 1) {
+            int target = Native.move(deck, direction);
             if (target >= 0) change(target);
         }
     }
@@ -116,6 +120,7 @@ final class LiveSession {
         if (graphics == 0) graphics = Native.surface(surface);
         if (graphics == 0) {
             Log.w("WallpaperDesk", "EGL surface unavailable");
+            if (unavailable != null) unavailable.run();
             return;
         }
         long now = SystemClock.elapsedRealtime();
@@ -157,6 +162,7 @@ final class LiveSession {
         offset = 0;
         // Never recurse for a long sequence of unavailable documents.
         if (index >= 0) work.post(advance);
+        else if (unavailable != null) unavailable.run();
     }
 
     private void displayed(long duration) {

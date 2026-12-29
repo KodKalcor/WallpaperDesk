@@ -96,6 +96,11 @@ public final class MainActivity extends Activity {
         b.setTextColor(primary ? WHITE : BLUE);
         b.setTextSize(14);
         b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        b.setOnFocusChangeListener((v, focused) -> {
+            b.setTextColor(focused || primary ? WHITE : BLUE);
+            b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3019376f),
+                    color(focused ? INK : primary ? BLUE : SKY, 13), null));
+        });
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3019376f),
                 color(primary ? BLUE : SKY, 13), null));
         pad(b, 5, 6);
@@ -137,6 +142,7 @@ public final class MainActivity extends Activity {
             });
         }
         list = new ListView(this);
+        list.setItemsCanFocus(true);
         list.setDivider(new ColorDrawable(FOG));
         list.setDividerHeight(dp(4));
         list.setPadding(dp(16), 0, dp(16), 0);
@@ -162,7 +168,12 @@ public final class MainActivity extends Activity {
         }
         apply = button("Применить обои", true, this::save);
         apply.setTextSize(16);
-        base.addView(apply, FULL, dp(50));
+        LinearLayout playback = group(true);
+        Button preview = button("Просмотр", false, this::preview);
+        playback.addView(preview, new LinearLayout.LayoutParams(0, dp(50), 2));
+        playback.addView(gap(), dp(9), 1);
+        playback.addView(apply, new LinearLayout.LayoutParams(0, dp(50), 3));
+        base.addView(playback, FULL, AUTO);
         if (wide) body.addView(base, dp(Math.min(426, getResources().getConfiguration().screenWidthDp * 2 / 5)), FULL);
         else root.addView(base, FULL, AUTO);
         setContentView(root);
@@ -172,6 +183,10 @@ public final class MainActivity extends Activity {
 
     @Override public void onDestroy() {
         pictures.close();
+        if (isFinishing()) {
+            try { Show.load(this, null).releaseUnused(this); }
+            catch (RuntimeException ignored) {}
+        }
         super.onDestroy();
     }
 
@@ -248,6 +263,7 @@ public final class MainActivity extends Activity {
         LinearLayout box = group(false);
         if (wide) {
             hero = picture(18);
+            hero.setOnClickListener(v -> { if (!busy) preview(); });
             box.addView(hero, FULL, dp(Math.min(220, getResources().getConfiguration().screenWidthDp / 5)));
         }
         box.addView(gap(), 1, dp(18));
@@ -561,6 +577,16 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> { busy = false; apply.setText("Применить обои"); });
             }
         }, "WallpaperDesk files").start();
+    }
+
+    private void preview() {
+        sync();
+        try {
+            show.validate();
+            Show.prefs(this).edit().putString(PreviewActivity.DRAFT, show.serialize()).apply();
+            startActivity(new Intent(this, PreviewActivity.class));
+        } catch (IOException e) { message(e.getMessage()); }
+        catch (org.json.JSONException | RuntimeException e) { message("Просмотр недоступен"); }
     }
 
     private void save() {
