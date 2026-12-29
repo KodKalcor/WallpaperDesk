@@ -11,6 +11,9 @@ Item {
         width: test.width / 2
         height: test.height
         attached: true
+        // This offscreen test exercises the sink and scheduler, without
+        // requiring a compositor. The last video simulates a raster view.
+        videoSupported: test.phase < 6
         outputName: "screen-A"
         sleeping: false
         covered: false
@@ -23,6 +26,9 @@ Item {
         width: test.width / 2
         height: test.height
         attached: true
+        // This offscreen test exercises the sink and scheduler, without
+        // requiring a compositor. The last video simulates a raster view.
+        videoSupported: test.phase < 6
         outputName: "screen-B"
         onCurrentChanged: if (current) console.log("WD_VIEW_B", current.key, current.duration, current.mode)
         onWantedChanged: if (wanted.id) console.log("WD_STATE_B", wanted.id, wanted.hold, wanted.gain, wanted.live)
@@ -38,7 +44,7 @@ Item {
         interval: 100
         onTriggered: {
             const a = first.current, b = second.current
-            if (test.phase === 6 && !a && !b) {
+            if (test.phase === 7 && !a && !b) {
                 console.log("WD_PLASMA_CLEARED")
                 Qt.quit()
                 return
@@ -69,6 +75,9 @@ Item {
             } else if (test.phase === 5 && a.key === 3 && b.key === 3) {
                 console.log("WD_PLASMA_DUAL_PASS")
                 test.phase = 6
+            } else if (test.phase === 6 && a.key === 5 && b.key === 5) {
+                console.log("WD_PLASMA_SKIPPED_VIDEO")
+                test.phase = 7
             }
         }
     }

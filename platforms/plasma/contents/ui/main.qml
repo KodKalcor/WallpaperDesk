@@ -36,7 +36,8 @@ WallpaperItem {
 
     DesktopView {
         anchors.fill: parent
-        attached: wallpaper.desktop
+        attached: wallpaper.desktop && GraphicsInfo.api !== GraphicsInfo.Unknown
+        videoSupported: GraphicsInfo.api !== GraphicsInfo.Software
         poster: Qt.resolvedUrl("../images/idle.png")
         outputName: wallpaper.Screen.name
         covered: covering.count > 0

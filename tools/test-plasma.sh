@@ -21,7 +21,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 cp "$2" "$dir/Кадр 1.png"
 cp "$3" "$dir/movie.mp4"
-printf 'WallpaperDesk/1\tonce\n2\t00:00\tcover\tКадр 1.png\n5\t00:00\tcontain\tmovie.mp4\n0\t00:00\tcenter\tКадр 1.png\n' >"$dir/sample.wdlist"
+printf 'WallpaperDesk/1\tonce\n2\t00:00\tcover\tКадр 1.png\n5\t00:00\tcontain\tmovie.mp4\n2\t00:00\tcenter\tКадр 1.png\n5\t00:00\tcontain\tmovie.mp4\n0\t00:00\tcover\tКадр 1.png\n' >"$dir/sample.wdlist"
 qmlscene ./tests/plasma/Surface.qml >"$dir/screen" 2>&1 &
 viewer=$!
 expect() {
@@ -39,6 +39,7 @@ expect WD_QML_LISTENER
 "$1" --backend plasma --verbose --volume 31 --playlist "$dir/sample.wdlist" >"$dir/player" 2>&1 &
 player=$!
 expect WD_PLASMA_DUAL_PASS
+expect WD_PLASMA_SKIPPED_VIDEO
 kill -TERM "$player"
 wait "$player"
 player=
@@ -48,5 +49,7 @@ viewer=
 for name in SINGLE_SPEAKER BOTH_PAUSED DECODERS_RELEASED RESUMED; do grep -q "WD_PLASMA_$name" "$dir/screen"; done
 grep -q 'ready step=2 type=video' "$dir/player"
 grep -q 'ready step=3 type=photo' "$dir/player"
+grep -q 'Step 4: failed to load' "$dir/player"
+grep -q 'ready step=5 type=photo' "$dir/player"
 cat "$dir/player" "$dir/screen"
 SH

@@ -9,6 +9,7 @@ Rectangle {
     required property string outputName
     required property bool covered
     required property bool sleeping
+    required property bool videoSupported
     property url poster
 
     readonly property string serviceName: "io.github.kodkalcor.WallpaperDesk"
@@ -114,6 +115,13 @@ Rectangle {
         if (staging && staging.key !== s.id) discard(staging)
         if (current && current.key !== s.id) current.hold = true
         if (current?.key !== s.id && !staging && !s.hold && s.id !== rejected) {
+            if (s.video && !videoSupported) {
+                // In the raster scene graph a video sink can deliver frames
+                // without a corresponding picture in the window.
+                rejected = s.id
+                call("Report", [token, String(s.id), "error", "0"], () => {}, () => {})
+                return
+            }
             const component = s.video ? movie : still
             staging = component.createObject(view, { key: s.id, mode: s.fit, receiver: view })
             staging.file = s.url
