@@ -62,9 +62,9 @@ HRESULT wd_layout_read(WdStore *db,const WdOutput *outputs,int count,int64_t pro
     memset(rows,0,(size_t)count*sizeof(*rows));
     if (!execute(db,"BEGIN")) return WD_E_STORE;
     sqlite3_stmt *q=prepare(db,profile ?
-        "SELECT asset,fit,matte,playlist,revision,ordinal,seed,layout,cluster "
+        "SELECT asset,fit,matte,playlist,revision,ordinal,seed,layout,cluster,marker "
         "FROM profile_display WHERE display=? AND profile=?" :
-        "SELECT a.asset,a.fit,a.matte,p.playlist,p.revision,p.ordinal,p.seed,g.layout,g.cluster "
+        "SELECT a.asset,a.fit,a.matte,p.playlist,p.revision,p.ordinal,p.seed,g.layout,g.cluster,p.marker "
         "FROM assignment a LEFT JOIN playing p USING(display) LEFT JOIN grouping g USING(display) "
         "WHERE a.display=?");
     if (!q) return finish(db,WD_E_STORE);
@@ -82,7 +82,7 @@ HRESULT wd_layout_read(WdStore *db,const WdOutput *outputs,int count,int64_t pro
             .asset={sqlite3_column_int64(q,0),(WdFit)sqlite3_column_int(q,1),
                     (COLORREF)sqlite3_column_int64(q,2)},
             .playing={sqlite3_column_int64(q,3),sqlite3_column_int64(q,4),sqlite3_column_int(q,5),
-                      (uint32_t)sqlite3_column_int64(q,6)},
+                      (uint32_t)sqlite3_column_int64(q,6),sqlite3_column_int64(q,9)},
             .mode=(WdLayout)sqlite3_column_int(q,7),.group=sqlite3_column_int64(q,8)
         };
         if (!valid(rows[i])) { hr=WD_E_STORE; break; }
@@ -177,8 +177,8 @@ HRESULT wd_profile_save(WdStore *db,const WCHAR *name,const WdOutput *outputs,in
     if (rc!=SQLITE_DONE) return finish(db,WD_E_STORE);
     int64_t key=sqlite3_last_insert_rowid(db);
     // Include empty displays so applying a profile also restores a cleared screen.
-    q=prepare(db,"INSERT INTO profile_display(profile,display,asset,fit,matte,playlist,revision,ordinal,seed,cluster,layout) "
-        "SELECT ?1,?2,a.asset,a.fit,a.matte,p.playlist,p.revision,p.ordinal,p.seed,g.cluster,g.layout "
+    q=prepare(db,"INSERT INTO profile_display(profile,display,asset,fit,matte,playlist,revision,ordinal,seed,cluster,layout,marker) "
+        "SELECT ?1,?2,a.asset,a.fit,a.matte,p.playlist,p.revision,p.ordinal,p.seed,g.cluster,g.layout,p.marker "
         "FROM (SELECT 1) LEFT JOIN assignment a ON a.display=?2 "
         "LEFT JOIN playing p ON p.display=a.display LEFT JOIN grouping g ON g.display=a.display");
     if (!q) return finish(db,WD_E_STORE);

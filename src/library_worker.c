@@ -1,4 +1,5 @@
 #include "library.h"
+#include "events.h"
 #include "transfer.h"
 #include <stdlib.h>
 #include <shlwapi.h>
@@ -84,6 +85,7 @@ static HRESULT layouts(WdStore *db,Task *job)
         job->list=calloc(1,sizeof(*job->list));
         if (!job->list) return E_OUTOFMEMORY;
         if (FAILED(wd_list_load(db,job->command.asset.id,job->list))) job->list->info.id=0;
+        else if (job->list->info.trigger==WD_ON_THEME) job->enabled=wd_system_theme()==WD_DARK;
     }
     return hr;
 }

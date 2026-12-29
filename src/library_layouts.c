@@ -70,7 +70,7 @@ void ui_layouts_received(Library *ui,Task *job)
     if (ui->layout_list && job->command.asset.id!=ui->layout_list) ui_layouts_load(ui);
     else if (ui->layout_list) {
         WdPlaylist *list=job->list;
-        int pos=0;
+        int pos=list && job->enabled && list->info.count>1 ? 1 : 0;
         if (list && list->info.mode==WD_DAILY) {
             SYSTEMTIME t;
             GetLocalTime(&t);

@@ -16,6 +16,12 @@ int main(void)
     CHECK(p.deck.steps[0].minute==1025 && p.deck.steps[1].seconds==9);
     CHECK(wd_deck_start(&p.deck,p.mode,0,-1,0)==0);
     wd_plan_release(&p);
+    char appearance[]="WallpaperDesk/1\tloop\n# WallpaperDesk:theme\n0\t00:00\tcover\tdawn.png";
+    char session[]="WallpaperDesk/1\tloop\n# WallpaperDesk:signin\n0\t00:00\tcover\tlake.png";
+    CHECK(wd_plan_parse(&p,appearance) && p.trigger==WD_ON_THEME);
+    wd_plan_release(&p);
+    CHECK(p.trigger==WD_TIMED && wd_plan_parse(&p,session) && p.trigger==WD_ON_SIGNIN);
+    wd_plan_release(&p);
     char *cases[]={"","list","WallpaperDesk/1\tloop\n","WallpaperDesk/1\tdaily\n1\t10:00\tcover\ta\n1\t10:00\tcover\tb",
         "WallpaperDesk/1\tloop\n1\t10:00\tcover\thttps://example.invalid/file",
         "WallpaperDesk/1\tloop\n1\t10:00\twrong\ta","WallpaperDesk/1\tloop\n-1\t10:00\tcover\ta",

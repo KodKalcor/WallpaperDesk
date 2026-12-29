@@ -135,6 +135,7 @@ static HRESULT commit_plan(Transfer *t,WdStore *db,WdPlaylist *list,HANDLE cance
     }
     sqlite3_finalize(read);
     list->info.mode=t->plan.mode;
+    list->info.trigger=t->plan.trigger;
     list->info.count=t->plan.deck.count;
     for (unsigned i=0;SUCCEEDED(hr) && i<list->info.count;i++) {
         list->steps[i]=t->plan.deck.steps[i];
@@ -186,6 +187,10 @@ static HRESULT write_plan(WdStore *db,const WdPlaylist *list,Transfer *t,HANDLE 
     size_t base=wcslen(t->base);
     snprintf(text,64,"WallpaperDesk/1\t%s\n",wd_order_text(list->info.mode));
     HRESULT hr=line(h,text,&total) ? S_OK : E_FAIL;
+    if (SUCCEEDED(hr) && list->info.trigger!=WD_TIMED) {
+        const char *event=list->info.trigger==WD_ON_SIGNIN ? "# WallpaperDesk:signin\n" : "# WallpaperDesk:theme\n";
+        if (!line(h,event,&total)) hr=E_FAIL;
+    }
     for (unsigned i=0;SUCCEEDED(hr) && i<list->info.count;i++) {
         const WdStep *step=&list->steps[i];
         hr=wd_store_get(db,step->asset,&t->source);

@@ -139,7 +139,7 @@ int wmain(void)
     CHECK(wd_list_load(db,playlist.info.id,&copy)==S_OK && copy.steps[0].asset==1);
     CHECK(wd_list_save(db,&playlist)==S_OK && playlist.info.revision==2);
     CHECK(wd_list_save(db,&copy)==WD_E_STALE && wd_list_delete(db,copy.info.id,1)==WD_E_STALE);
-    WdPlayback active={playlist.info.id,2,0,UINT32_MAX};
+    WdPlayback active={playlist.info.id,2,0,UINT32_MAX,1234567};
     WdOutput outputs[3]={{.key=L"Left"},{.key=L"Right"},{.key=L"Above"}};
     int64_t group=wd_group_id(),profile=0;
     WdBinding pair={.asset={1,WD_CONTAIN,0x3271},.playing=active,.mode=WD_SPAN,.group=group};
@@ -166,7 +166,7 @@ int wmain(void)
     CHECK(wd_layout_read(db,outputs,3,0,loaded,&mask)==S_OK && !mask);
     WdOutput moved[3]={{.key=L"above"},{.key=L"unknown"},{.key=L"LEFT"}};
     CHECK(wd_layout_read(db,moved,3,profile,loaded,&mask)==S_OK && mask==5);
-    CHECK(!loaded[0].asset.id && loaded[2].asset.matte==0x3271 && loaded[2].group==group);
+    CHECK(!loaded[0].asset.id && loaded[2].asset.matte==0x3271 && loaded[2].group==group && loaded[2].playing.marker==1234567);
     CHECK(wd_layout_read(db,moved+1,1,profile,loaded,&mask)==WD_E_DISPLAY && mask==0);
     CHECK(check_rules(db,profile)==0);
     CHECK(wd_profile_delete(db,profile)==S_OK && wd_profile_delete(db,profile)==WD_E_STALE);

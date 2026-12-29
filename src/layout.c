@@ -27,7 +27,7 @@ static WdBinding binding(WdAssignment a,const Link *link,const Show *show)
         b.mode=link->mode;
         b.group=link->id;
         if (show) b.playing=(WdPlayback){show->list.info.id,show->list.info.revision,
-                                        wd_current(&show->sequence),show->sequence.seed};
+                                        wd_current(&show->sequence),show->sequence.seed,show->marker};
     }
     return b;
 }
@@ -100,7 +100,7 @@ HRESULT wd_stage(int i,Slot *slot,Link *links,WdAssignment a,unsigned run)
 void wd_show_start(Slot *s)
 {
     Show *show=s->active;
-    if (!show) return;
+    if (!show || show->list.info.trigger!=WD_TIMED) return;
     if (show->preserve) show->preserve=false;
     else if (!show->timer.left && !show->timer.running && s->player.shared) {
         const WdStep *step=&show->list.steps[wd_current(&show->sequence)];

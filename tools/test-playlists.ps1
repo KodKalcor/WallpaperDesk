@@ -46,6 +46,14 @@ try {
     $item=Invoke-DeskPlan playlist show $copy.id
     if ($item.steps[1].at -ne '13:20' -or $item.steps[1].seconds -ne 120 -or
         $item.steps[1].fit -ne 'center') {throw 'Settings did not survive reimport'}
+    foreach ($trigger in 'signin','theme') {
+        Invoke-DeskPlan playlist mode $copy.id $trigger |Out-Null
+        $eventFile=Join-Path $dir "$trigger.wdlist"
+        Invoke-DeskPlan playlist export $copy.id $eventFile
+        $roundtrip=Invoke-DeskPlan playlist import $trigger $eventFile
+        if ($roundtrip.mode -ne $trigger -or $roundtrip.count -ne 2) {throw "Lost event $trigger"}
+        if (!([IO.File]::ReadAllText($eventFile).Contains("# WallpaperDesk:$trigger"))) {throw 'Event hint missing'}
+    }
     if ($Video) {
         $env:WALLPAPERDESK_TEST_DIR=Join-Path $dir 'sample'
         foreach ($name in 'Tour','Day') {

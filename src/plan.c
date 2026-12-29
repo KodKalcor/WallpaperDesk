@@ -76,6 +76,7 @@ void wd_plan_release(WdPlan *plan)
     }
     wd_deck_reset(&plan->deck);
     plan->mode=WD_LOOP;
+    plan->trigger=WD_TIMED;
 }
 
 static char *field(char **line)
@@ -97,7 +98,14 @@ bool wd_plan_parse(WdPlan *plan,char *data)
         char *line=data;
         data+=strcspn(line,"\r\n");
         if (*data) *data++=0;
-        if (!*line || *line=='#') continue;
+        if (!*line) continue;
+        if (*line=='#') {
+            if (header && !plan->deck.count && plan->mode==WD_LOOP) {
+                if (!strcmp(line,"# WallpaperDesk:signin")) plan->trigger=WD_ON_SIGNIN;
+                if (!strcmp(line,"# WallpaperDesk:theme")) plan->trigger=WD_ON_THEME;
+            }
+            continue;
+        }
         if (!header) {
             if (strcmp(field(&line),"WallpaperDesk/1")) goto invalid;
             int order=wd_plan_order(line);

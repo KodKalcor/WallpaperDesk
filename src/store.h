@@ -26,6 +26,7 @@ typedef struct {
     WCHAR name[WD_SET_NAME];
     WdOrder mode;
     unsigned count;
+    WdTrigger trigger;
 } WdListInfo;
 typedef struct { WdListInfo info; WdStep steps[WD_STEPS]; } WdPlaylist;
 typedef struct { WdListInfo *items; unsigned count; } WdLists;
@@ -33,6 +34,7 @@ typedef struct {
     int64_t id, revision;
     int position;
     uint32_t seed;
+    int64_t marker;
 } WdPlayback;
 
 typedef struct {

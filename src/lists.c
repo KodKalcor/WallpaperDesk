@@ -27,6 +27,8 @@ static bool read_info(sqlite3_stmt *q,WdListInfo *item)
     item->id=sqlite3_column_int64(q,0);
     item->revision=sqlite3_column_int64(q,1);
     item->mode=(WdOrder)sqlite3_column_int(q,2);
+    item->trigger=(WdTrigger)sqlite3_column_int(q,4);
+    if ((unsigned)item->trigger>=WD_TRIGGER_COUNT || (item->trigger && item->mode!=WD_LOOP)) return false;
     const WCHAR *name=sqlite3_column_text16(q,3);
     return name && item->id>0 && item->revision>0 && (unsigned)item->mode<WD_ORDER_COUNT &&
            wd_copy(item->name,WD_SET_NAME,name);
@@ -40,7 +42,7 @@ void wd_lists_free(WdLists *out)
 
 HRESULT wd_lists(WdStore *db,WdLists *out)
 {
-    sqlite3_stmt *q=prepare(db,"SELECT id,revision,mode,name,(SELECT count(*) FROM step WHERE playlist=p.id)"
+    sqlite3_stmt *q=prepare(db,"SELECT id,revision,mode,name,trigger_mode,(SELECT count(*) FROM step WHERE playlist=p.id)"
                               " FROM playlist p ORDER BY id");
     if (!q) return WD_E_STORE;
     WdLists result={};
@@ -56,7 +58,7 @@ HRESULT wd_lists(WdStore *db,WdLists *out)
         }
         WdListInfo *item=&result.items[result.count];
         if (!read_info(q,item)) break;
-        item->count=(unsigned)sqlite3_column_int(q,4);
+        item->count=(unsigned)sqlite3_column_int(q,5);
         if (item->count>WD_STEPS) break;
         result.count++;
     }
@@ -71,7 +73,7 @@ HRESULT wd_lists(WdStore *db,WdLists *out)
 
 HRESULT wd_list_load(WdStore *db,int64_t id,WdPlaylist *list)
 {
-    sqlite3_stmt *q=prepare(db,"SELECT p.id,p.revision,p.mode,p.name,s.ordinal,s.asset,s.seconds,s.minute,s.fit"
+    sqlite3_stmt *q=prepare(db,"SELECT p.id,p.revision,p.mode,p.name,p.trigger_mode,s.ordinal,s.asset,s.seconds,s.minute,s.fit"
                               " FROM playlist p LEFT JOIN step s ON s.playlist=p.id WHERE p.id=? ORDER BY s.ordinal");
     if (!q) return WD_E_STORE;
     sqlite3_bind_int64(q,1,id);
@@ -80,10 +82,10 @@ HRESULT wd_list_load(WdStore *db,int64_t id,WdPlaylist *list)
     while ((rc=sqlite3_step(q))==SQLITE_ROW) {
         unsigned n=list->info.count;
         if (!n && !read_info(q,&list->info)) break;
-        if (sqlite3_column_type(q,4)==SQLITE_NULL) continue;
-        if (n>=WD_STEPS || (unsigned)sqlite3_column_int(q,4)!=n) break;
-        list->steps[n]=(WdStep){sqlite3_column_int64(q,5),(unsigned)sqlite3_column_int(q,6),
-                             (unsigned)sqlite3_column_int(q,7),(WdFit)sqlite3_column_int(q,8)};
+        if (sqlite3_column_type(q,5)==SQLITE_NULL) continue;
+        if (n>=WD_STEPS || (unsigned)sqlite3_column_int(q,5)!=n) break;
+        list->steps[n]=(WdStep){sqlite3_column_int64(q,6),(unsigned)sqlite3_column_int(q,7),
+                             (unsigned)sqlite3_column_int(q,8),(WdFit)sqlite3_column_int(q,9)};
         list->info.count++;
     }
     sqlite3_finalize(q);
@@ -97,15 +99,16 @@ static HRESULT write_list(WdStore *db,WdPlaylist *list,int64_t *id)
 {
     WdListInfo *v=&list->info;
     sqlite3_stmt *q=prepare(db,v->id ?
-        "UPDATE playlist SET name=?,mode=?,revision=revision+1 WHERE id=? AND revision=?" :
-        "INSERT INTO playlist(name,mode,revision) SELECT ?,?,1 WHERE (SELECT count(*) FROM playlist)<?");
+        "UPDATE playlist SET name=?,mode=?,trigger_mode=?,revision=revision+1 WHERE id=? AND revision=?" :
+        "INSERT INTO playlist(name,mode,trigger_mode,revision) SELECT ?,?,?,1 WHERE (SELECT count(*) FROM playlist)<?");
     if (!q) return WD_E_STORE;
     sqlite3_bind_text16(q,1,v->name,-1,SQLITE_STATIC);
     sqlite3_bind_int(q,2,v->mode);
+    sqlite3_bind_int(q,3,v->trigger);
     if (v->id) {
-        sqlite3_bind_int64(q,3,v->id);
-        sqlite3_bind_int64(q,4,v->revision);
-    } else sqlite3_bind_int(q,3,WD_LISTS);
+        sqlite3_bind_int64(q,4,v->id);
+        sqlite3_bind_int64(q,5,v->revision);
+    } else sqlite3_bind_int(q,4,WD_LISTS);
     int rc=sqlite3_step(q);
     sqlite3_finalize(q);
     if (rc==SQLITE_CONSTRAINT) return WD_E_LIST_NAME;
@@ -151,6 +154,7 @@ HRESULT wd_list_save(WdStore *db,WdPlaylist *list)
 {
     WdListInfo *v=&list->info;
     if (v->id<0 || v->revision<0 || v->revision==INT64_MAX || (unsigned)v->mode>=WD_ORDER_COUNT ||
+        (unsigned)v->trigger>=WD_TRIGGER_COUNT || (v->trigger && v->mode!=WD_LOOP) ||
         (v->count && !wd_steps_valid(list->steps,v->count,v->mode))) return WD_E_LIST;
     bool content=false;
     if (!wmemchr(v->name,0,WD_SET_NAME)) return WD_E_LIST_NAME;
@@ -191,9 +195,9 @@ static HRESULT write_playing(WdStore *db,const WCHAR *key,WdAssignment a,WdPlayb
     HRESULT hr=wd_store_assign(db,key,a);
     if (FAILED(hr)) return hr;
     sqlite3_stmt *q=prepare(db,
-        "INSERT INTO playing(display,playlist,revision,ordinal,seed) "
-        "SELECT ?,p.id,p.revision,s.ordinal,? FROM playlist p JOIN step s ON s.playlist=p.id "
-        "WHERE p.id=? AND p.revision=? AND s.ordinal=? AND s.asset=? AND s.fit=?");
+        "INSERT INTO playing(display,playlist,revision,ordinal,seed,marker) "
+        "SELECT ?1,p.id,p.revision,s.ordinal,?2,?8 FROM playlist p JOIN step s ON s.playlist=p.id "
+        "WHERE p.id=?3 AND p.revision=?4 AND s.ordinal=?5 AND s.asset=?6 AND s.fit=?7");
     if (!q) return WD_E_STORE;
     sqlite3_bind_text16(q,1,key,-1,SQLITE_STATIC);
     sqlite3_bind_int64(q,2,playing.seed);
@@ -202,6 +206,7 @@ static HRESULT write_playing(WdStore *db,const WCHAR *key,WdAssignment a,WdPlayb
     sqlite3_bind_int(q,5,playing.position);
     sqlite3_bind_int64(q,6,a.id);
     sqlite3_bind_int(q,7,a.fit);
+    sqlite3_bind_int64(q,8,playing.marker);
     int rc=sqlite3_step(q);
     sqlite3_finalize(q);
     if (rc!=SQLITE_DONE) return WD_E_STORE;
@@ -219,12 +224,12 @@ HRESULT wd_list_play(WdStore *db,const WCHAR *key,WdAssignment a,WdPlayback play
 WdPlayback wd_list_playing(WdStore *db,const WCHAR *key)
 {
     WdPlayback p={};
-    sqlite3_stmt *q=prepare(db,"SELECT playlist,revision,ordinal,seed FROM playing WHERE display=?");
+    sqlite3_stmt *q=prepare(db,"SELECT playlist,revision,ordinal,seed,marker FROM playing WHERE display=?");
     if (q) {
         sqlite3_bind_text16(q,1,key,-1,SQLITE_STATIC);
         if (sqlite3_step(q)==SQLITE_ROW)
             p=(WdPlayback){sqlite3_column_int64(q,0),sqlite3_column_int64(q,1),
-                           sqlite3_column_int(q,2),(uint32_t)sqlite3_column_int64(q,3)};
+                           sqlite3_column_int(q,2),(uint32_t)sqlite3_column_int64(q,3),sqlite3_column_int64(q,4)};
         sqlite3_finalize(q);
     }
     return p;

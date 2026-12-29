@@ -1,4 +1,5 @@
 #include "control.h"
+#include "events.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -118,6 +119,47 @@ int wmain(void)
     wd_refresh();
     CHECK(app.manual==WD_PAUSE && !app.change && !app.temporary);
     CHECK(dispatch((WdCommand){.op=WD_GLOBAL,.manual=WD_AUTO},nullptr));
+    // Do not change the actual Windows theme or log the user out. Drive the
+    // policy with explicit event identifiers and exercise the real store.
+    WdPlaylist events={.info={.name=L"Утро и вечер",.count=2,.trigger=WD_ON_THEME},
+                       .steps={{1,1,0,WD_COVER},{2,1,0,WD_COVER}}};
+    CHECK(wd_list_save(app.db,&events)==S_OK);
+    app.appearance=WD_LIGHT;
+    CHECK(dispatch((WdCommand){.op=WD_PLAY_LIST,.asset={.id=events.info.id}},nullptr));
+    CHECK(wait_for(0,1,1));
+    CHECK(app.slots[0].active && !app.slots[0].active->timer.running);
+    app.appearance=WD_DARK;
+    CHECK(wait_for(0,2,1));
+    CHECK(wd_list_playing(app.db,app.displays[0].key).marker==WD_DARK);
+    CHECK(dispatch((WdCommand){.op=WD_NEXT},nullptr) && wait_for(0,1,1));
+    wd_refresh();
+    CHECK(!app.slots[0].pending && app.slots[0].saved.id==1);
+    app.appearance=WD_LIGHT;
+    CHECK(wait_for(0,1,1));
+    CHECK(dispatch((WdCommand){.op=WD_GLOBAL,.manual=WD_PAUSE},nullptr));
+    app.appearance=WD_DARK;
+    wd_refresh();
+    CHECK(!app.slots[0].pending && app.slots[0].saved.id==1);
+    CHECK(dispatch((WdCommand){.op=WD_GLOBAL,.manual=WD_AUTO},nullptr) && wait_for(0,2,1));
+    events.info.trigger=WD_ON_SIGNIN;
+    CHECK(wd_list_save(app.db,&events)==S_OK);
+    app.signin=1234567;
+    CHECK(dispatch((WdCommand){.op=WD_PLAY_LIST,.asset={.id=events.info.id}},nullptr) && wait_for(0,1,1));
+    CHECK(app.slots[0].active && !app.slots[0].active->timer.running);
+    WdPlayback p=wd_list_playing(app.db,app.displays[0].key);
+    CHECK(p.marker==app.signin && p.position==0);
+    Show *repeat=nullptr;
+    CHECK(wd_show_load(p,1,&repeat)==S_OK && wd_current(&repeat->sequence)==0);
+    free(repeat);
+    app.signin++;
+    CHECK(wd_show_load(p,1,&repeat)==S_OK && wd_current(&repeat->sequence)==1 && repeat->marker==app.signin);
+    p.position=1;
+    p.marker=repeat->marker;
+    free(repeat);
+    CHECK(wd_show_load(p,2,&repeat)==S_OK && wd_current(&repeat->sequence)==1);
+    free(repeat);
+    CHECK(dispatch((WdCommand){.op=WD_PROFILE,.asset={.id=base}},nullptr) && wait_for(0,1,1));
+    CHECK(!app.slots[0].active);
     // Check an OS registration conflict on our own message-only window. No
     // input is synthesized. The temporary registration is removed on exit.
     WdShortcut key={.action=WD_KEY_TOGGLE};

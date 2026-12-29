@@ -634,12 +634,15 @@ static void playlist_view(Library *ui,int bottom)
     else button(ui,UI_LIST_NEW,BOX(right-add-create-12,82,create,41),PLUS,L"Новый плейлист",false);
     button(ui,UI_LIST_ADD,BOX(right-add,82,add,41),small ? 0 : PLUS,L"Добавить шаг",true);
     int left=compact ? width : width-340;
-    const int chips[]={99,130,130,124};
-    int pos=x;
-    for (int i=0;i<WD_ORDER_COUNT;i++) {
-        chip(ui,UI_LIST_MODE+i,pos,141,chips[i],0,ui_order_name((WdOrder)i),i==(int)info->mode);
+    const int chips[]={88,118,116,117,100,88};
+    int pos=x,mode=ui_list_mode(info);
+    bool events_menu=left<660;
+    for (int i=0;i<(events_menu ? WD_DAILY : (int)WD_LEN(chips));i++) {
+        chip(ui,UI_LIST_MODE+i,pos,141,chips[i],0,ui_order_name(i),i==mode);
         pos+=chips[i]+(small ? 2 : 5);
     }
+    if (events_menu) dropdown(ui,UI_LIST_EVENTS,BOX(pos+3,140,146,35),0,
+        mode>=WD_DAILY ? ui_order_name(mode) : L"Ещё режимы");
     if (!info->count) {
         int y=(bottom+179)/2-46;
         wd_text(c,BOX(x,y,width,36),L"Список пока пуст",20,WD_BOLD,WD_MIDDLE,p.ink);
@@ -698,7 +701,10 @@ static void playlist_view(Library *ui,int bottom)
                  item->kind==WD_VIDEO ? L"Видео" : L"Фото",wd_fit_name(step->fit));
         wd_text(c,BOX(x+146,y+36,left-286,23),label,13,WD_NORMAL,WD_LEFT,
                 item && !item->missing ? p.muted : p.danger);
-        if (info->mode==WD_DAILY) swprintf(label,WD_LEN(label),L"%02u:%02u",step->minute/60,step->minute%60);
+        if (info->trigger==WD_ON_THEME)
+            wcscpy(label,i==0 ? L"Светлая" : i==1 ? L"Тёмная" : L"Вручную");
+        else if (info->trigger==WD_ON_SIGNIN) wcscpy(label,L"При входе");
+        else if (info->mode==WD_DAILY) swprintf(label,WD_LEN(label),L"%02u:%02u",step->minute/60,step->minute%60);
         else if (!step->seconds && item && item->kind==WD_VIDEO) wcscpy(label,L"До конца");
         else {
             unsigned sec=step->seconds ? step->seconds : WD_DEFAULT_SECONDS;

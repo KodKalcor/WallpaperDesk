@@ -98,6 +98,13 @@ static const char controls[]=
     "CREATE INDEX shortcut_profile ON shortcut(profile);"
     "PRAGMA user_version=5;";
 
+static const char events[]=
+    "ALTER TABLE playlist ADD COLUMN trigger_mode INTEGER NOT NULL DEFAULT 0 "
+    "CHECK(trigger_mode BETWEEN 0 AND 2 AND (trigger_mode=0 OR mode=0));"
+    "ALTER TABLE playing ADD COLUMN marker INTEGER NOT NULL DEFAULT 0 CHECK(marker>=0);"
+    "ALTER TABLE profile_display ADD COLUMN marker INTEGER;"
+    "PRAGMA user_version=6;";
+
 static bool exec(WdStore *db,const char *sql)
 {
     return sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK;
@@ -123,7 +130,7 @@ static int schema_version(WdStore *db)
 
 static bool migrate(WdStore *db)
 {
-    const int latest=5;
+    const int latest=6;
     int version=schema_version(db);
     if (version==latest) return true;
     if (version<0 || version>latest || !exec(db,"BEGIN IMMEDIATE")) return false;
@@ -132,7 +139,7 @@ static bool migrate(WdStore *db)
     bool ok=version>=0 && version<=latest &&
         (version>=1 || exec(db,schema)) && (version>=2 || exec(db,playback)) &&
         (version>=3 || exec(db,playlists)) && (version>=4 || exec(db,layouts)) &&
-        (version>=5 || exec(db,controls)) &&
+        (version>=5 || exec(db,controls)) && (version>=6 || exec(db,events)) &&
         schema_version(db)==latest && exec(db,"COMMIT");
     if (!ok) exec(db,"ROLLBACK");
     return ok;

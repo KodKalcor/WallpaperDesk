@@ -4,9 +4,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-const WCHAR *ui_order_name(WdOrder mode)
+int ui_list_mode(const WdListInfo *info)
 {
-    static const WCHAR *names[]={L"По кругу",L"Перемешать",L"Один проход",L"По времени"};
+    return info->trigger ? WD_ORDER_COUNT+(int)info->trigger-1 : (int)info->mode;
+}
+
+const WCHAR *ui_order_name(int mode)
+{
+    static const WCHAR *names[]={L"По кругу",L"Перемешать",L"Один проход",L"По времени",L"При входе",L"По теме"};
     return (unsigned)mode<WD_LEN(names) ? names[mode] : L"";
 }
 
@@ -37,6 +42,7 @@ typedef struct {
     int64_t choices[257];
     WCHAR name[WD_SET_NAME];
     const WCHAR *caption;
+    WdTrigger trigger;
 } Editor;
 
 static void place(HWND dialog,Library *ui)
@@ -180,6 +186,13 @@ static INT_PTR CALLBACK step_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         SetWindowLongPtrW(w,DWLP_USER,lp);
         place(w,e->ui);
         SendDlgItemMessageW(w,101,EM_SETLIMITTEXT,WD_TITLE-1,0);
+        if (e->trigger) {
+            EnableWindow(GetDlgItem(w,104),FALSE);
+            EnableWindow(GetDlgItem(w,105),FALSE);
+            SetDlgItemTextW(w,106,e->trigger==WD_ON_SIGNIN ?
+                L"Следующие обои появятся при новом входе в Windows. Можно перейти вручную." :
+                L"Первый шаг для светлой темы Windows, второй для тёмной. Остальные доступны вручную.");
+        }
         SendDlgItemMessageW(w,104,EM_SETLIMITTEXT,5,0);
         SendDlgItemMessageW(w,105,EM_SETLIMITTEXT,5,0);
         for (int i=0;i<WD_FIT_COUNT;i++)
@@ -312,14 +325,32 @@ void ui_lists_action(Library *ui,int id)
     int pos=ui->step;
     if (!info->id && id!=UI_LIST_NEW && id!=UI_LIST_CHOOSE) return;
     bool valid=pos>=0 && pos<(int)info->count;
-    Editor editor={.ui=ui};
+    Editor editor={.ui=ui,.trigger=info->trigger};
+    if (id==UI_LIST_EVENTS) {
+        HMENU options=CreatePopupMenu();
+        if (!options) return;
+        for (int i=WD_DAILY;i<WD_ORDER_COUNT+WD_TRIGGER_COUNT-1;i++)
+            AppendMenuW(options,MF_STRING|(ui_list_mode(info)==i ? MF_CHECKED : 0),UI_LIST_MODE+i,ui_order_name(i));
+        const Action *a=wd_action(ui,id);
+        POINT popup;
+        if (a) {
+            popup=(POINT){MulDiv(a->bounds.x,ui->dpi,96),MulDiv(a->bounds.y+a->bounds.h+3,ui->dpi,96)};
+            ClientToScreen(ui->window,&popup);
+        } else GetCursorPos(&popup);
+        id=TrackPopupMenuEx(options,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_NONOTIFY,popup.x,popup.y,ui->window,nullptr);
+        DestroyMenu(options);
+        if (!id) return;
+    }
     if (id>=UI_STEP && id<UI_STEP+(int)info->count) {
         ui->step=id-UI_STEP;
         ui->list_reveal=true;
         return;
     }
-    if (id>=UI_LIST_MODE && id<UI_LIST_MODE+WD_ORDER_COUNT && info->id) {
-        info->mode=(WdOrder)(id-UI_LIST_MODE);
+    if (id>=UI_LIST_MODE && id<UI_LIST_MODE+WD_ORDER_COUNT+WD_TRIGGER_COUNT-1 && info->id) {
+        int mode=id-UI_LIST_MODE;
+        if (mode==ui_list_mode(info)) return;
+        info->mode=mode<WD_ORDER_COUNT ? (WdOrder)mode : WD_LOOP;
+        info->trigger=mode<WD_ORDER_COUNT ? WD_TIMED : (WdTrigger)(mode-WD_ORDER_COUNT+1);
     } else switch (id) {
     case UI_LIST_CHOOSE: {
         int n=choose_list(ui);

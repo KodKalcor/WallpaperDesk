@@ -2,6 +2,9 @@
 #include "core.h"
 
 enum { WD_STEPS=512, WD_DAY=86400000, WD_DEFAULT_SECONDS=60 };
+// Optional desktop events supplement the timed modes. Portable players can
+// ignore the comment in a plan and use its ordinary loop timing.
+typedef enum { WD_TIMED, WD_ON_SIGNIN, WD_ON_THEME, WD_TRIGGER_COUNT } WdTrigger;
 typedef enum { WD_LOOP, WD_SHUFFLE, WD_ONCE, WD_DAILY, WD_ORDER_COUNT } WdOrder;
 
 typedef struct {

@@ -266,6 +266,21 @@ int wmain(void)
     CHECK(wd_list_load(db,lists.items[0].id,&saved)==S_OK && saved.steps[0].seconds==30 &&
           saved.steps[0].asset==1 && saved.steps[0].minute==550);
     wd_lists_free(&lists);
+    CHECK(invoke(L"По теме") && wait_button(L"Шаг 1. Тихий океан"));
+    for (int i=0;i<200;i++) {
+        CHECK(wd_list_load(db,saved.info.id,&saved)==S_OK);
+        if (saved.info.trigger==WD_ON_THEME) break;
+        Sleep(10);
+    }
+    CHECK(saved.info.trigger==WD_ON_THEME);
+    Sleep(60);
+    CHECK(invoke(L"При входе"));
+    for (int i=0;i<200;i++) {
+        CHECK(wd_list_load(db,saved.info.id,&saved)==S_OK);
+        if (saved.info.trigger==WD_ON_SIGNIN) break;
+        Sleep(10);
+    }
+    CHECK(saved.info.trigger==WD_ON_SIGNIN);
     CHECK(invoke(L"Запустить показ") && status(&snapshot,1,30,WD_AUTO));
     CHECK(snapshot.screen[0].playlist==saved.info.id && invoke(L"Остановить показ"));
     for (int i=0;i<100 && snapshot.screen[0].playlist;i++) {

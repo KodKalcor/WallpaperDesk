@@ -1,4 +1,5 @@
 #include "control.h"
+#include "events.h"
 #include <shellapi.h>
 #include <wtsapi32.h>
 #include <stdio.h>
@@ -306,6 +307,15 @@ static HRESULT queue_step(int i,Show *show)
     return S_OK;
 }
 
+static int appearance(void)
+{
+    if (!app.appearance) {
+        app.appearance=wd_system_theme();
+        if (!app.appearance) app.appearance=WD_LIGHT;
+    }
+    return app.appearance;
+}
+
 HRESULT wd_show_load(WdPlayback playing,int64_t asset,Show **out)
 {
     Show *show=calloc(1,sizeof(*show));
@@ -315,7 +325,14 @@ HRESULT wd_show_load(WdPlayback playing,int64_t asset,Show **out)
     if (FAILED(hr) || !info->count) { free(show); return FAILED(hr) ? hr : WD_E_LIST; }
     int start=-1;
     show->direction=1;
-    if (info->mode==WD_DAILY) {
+    if (info->trigger==WD_ON_THEME) {
+        show->marker=appearance();
+        // A manual override lasts until the next theme transition. Reloading
+        // the library or reattaching a display is not a transition.
+        if (playing.marker==show->marker && playing.revision==info->revision)
+            start=playing.position;
+        else start=app.appearance==WD_DARK && info->count>1 ? 1 : 0;
+    } else if (info->mode==WD_DAILY) {
         unsigned wait;
         start=show->daily=wd_schedule(show->list.steps,info->count,local_ms(),&wait);
     } else if (playing.revision==info->revision) start=playing.position;
@@ -324,6 +341,12 @@ HRESULT wd_show_load(WdPlayback playing,int64_t asset,Show **out)
             start=(int)j;
             break;
         }
+    }
+    if (info->trigger==WD_ON_SIGNIN) {
+        if (!app.signin) app.signin=wd_signin_time();
+        show->marker=app.signin ? app.signin : playing.marker;
+        if (start>=0 && playing.marker>WD_DARK && app.signin && playing.marker!=app.signin)
+            start=(start+1)%(int)info->count;
     }
     uint32_t seed=playing.revision ? playing.seed : (uint32_t)wd_clock();
     if (!wd_sequence(&show->sequence,info->count,info->mode,seed,start)) {
@@ -399,7 +422,12 @@ static void playlist_tick(int i,uint64_t now)
         return;
     }
     HRESULT hr=S_OK;
-    if (show->list.info.mode==WD_DAILY) {
+    if (show->list.info.trigger==WD_ON_SIGNIN) return;
+    if (show->list.info.trigger==WD_ON_THEME) {
+        if (show->marker==appearance()) return;
+        show->marker=app.appearance;
+        hr=begin_list(i,(WdPlayback){.id=show->list.info.id});
+    } else if (show->list.info.mode==WD_DAILY) {
         unsigned wait;
         int target=wd_schedule(show->list.steps,show->list.info.count,local_ms(),&wait);
         if (target<0) { show->ended=true; s->error=WD_E_LIST; return; }
@@ -573,7 +601,7 @@ static HRESULT execute(const WdCommand *c)
             else if (s->queued || (s->active && !s->pending)) {
                 Show *show=s->queued ? s->queued : s->active;
                 WdListInfo *info=&show->list.info;
-                WdPlayback p={info->id,info->revision,wd_current(&show->sequence),show->sequence.seed};
+                WdPlayback p={info->id,info->revision,wd_current(&show->sequence),show->sequence.seed,show->marker};
                 WdPlaylist check;
                 HRESULT hr=wd_list_load(app.db,p.id,&check);
                 if (FAILED(hr)) { wd_clear_stage(s); s->error=hr; }
@@ -750,9 +778,14 @@ static LRESULT CALLBACK controller_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp
     case WM_TIMECHANGE:
         app.refresh=true;
         return 0;
+    case WM_THEMECHANGED:
+    case WM_SYSCOLORCHANGE:
+    case WM_SETTINGCHANGE:
+        app.appearance=0;
+        SetTimer(window,TIMER_DISPLAY,180,nullptr);
+        return 0;
     case WM_DISPLAYCHANGE:
     case WM_DPICHANGED:
-    case WM_SETTINGCHANGE:
         SetTimer(window,TIMER_DISPLAY,180,nullptr);
         return 0;
     case WM_QUERYENDSESSION: return TRUE;

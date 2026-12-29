@@ -22,7 +22,7 @@ static int usage(int error)
           "  wdctl key list | delete ID\n"
           "  wdctl key add|edit [ID] CHORD toggle|pause|auto|unload|open|status|mute|quieter|louder\n"
           "  wdctl key add|edit [ID] CHORD next|previous [SCREEN] | profile ID\n"
-          "  wdctl playlist list | create NAME [loop|shuffle|once|daily] | show ID\n"
+          "  wdctl playlist list | create NAME [loop|shuffle|once|daily|signin|theme] | show ID\n"
           "  wdctl playlist import NAME FILE.wdlist | export ID FILE.wdlist\n"
           "  wdctl playlist rename ID NAME | mode ID MODE | delete ID\n"
           "  wdctl playlist add ID ASSET [SECONDS [FIT [HH:MM]]]\n"
@@ -198,7 +198,16 @@ static int catalog(int argc,WCHAR **args)
     return rc;
 }
 
-static const WCHAR *orders[]={L"loop",L"shuffle",L"once",L"daily"};
+static const WCHAR *orders[]={L"loop",L"shuffle",L"once",L"daily",L"signin",L"theme"};
+
+static bool set_order(WdListInfo *info,const WCHAR *text)
+{
+    int m=index_of(text,orders,WD_LEN(orders));
+    if (m<0) return false;
+    info->mode=m<WD_ORDER_COUNT ? (WdOrder)m : WD_LOOP;
+    info->trigger=m<WD_ORDER_COUNT ? WD_TIMED : (WdTrigger)(m-WD_ORDER_COUNT+1);
+    return true;
+}
 static const WCHAR *fits[]={L"cover",L"contain",L"stretch",L"center"};
 
 static void print_info(const WdListInfo *info)
@@ -206,7 +215,7 @@ static void print_info(const WdListInfo *info)
     printf("\"id\":%lld,\"name\":",info->id);
     string(info->name);
     printf(",\"revision\":%lld,\"mode\":",info->revision);
-    string(orders[info->mode]);
+    string(orders[info->trigger ? WD_ORDER_COUNT+info->trigger-1 : info->mode]);
     printf(",\"count\":%u",info->count);
 }
 
@@ -250,9 +259,7 @@ static int playlist(WdStore *db,int argc,WCHAR **args)
     if (create) {
         if (argc>5 || !wd_copy(info->name,WD_SET_NAME,args[3])) return usage(2);
         if (argc==5) {
-            int m=index_of(args[4],orders,WD_ORDER_COUNT);
-            if (m<0) return usage(2);
-            info->mode=(WdOrder)m;
+            if (!set_order(info,args[4])) return usage(2);
         }
     } else {
         int64_t id=number(args[3]);
@@ -284,9 +291,7 @@ static int playlist(WdStore *db,int argc,WCHAR **args)
         if (!wcscmp(op,L"rename") && argc==5) {
             if (!wd_copy(info->name,WD_SET_NAME,args[4])) return usage(2);
         } else if (!wcscmp(op,L"mode") && argc==5) {
-            int m=index_of(args[4],orders,WD_ORDER_COUNT);
-            if (m<0) return usage(2);
-            info->mode=(WdOrder)m;
+            if (!set_order(info,args[4])) return usage(2);
         } else if ((!wcscmp(op,L"add") || !wcscmp(op,L"edit")) && argc<=8 && n>0) {
             WdStep *v;
             if (!wcscmp(op,L"add")) {

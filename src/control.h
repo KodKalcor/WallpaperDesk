@@ -11,6 +11,7 @@ typedef struct {
     WdSequence sequence;
     WdTimer timer;
     int daily, direction;
+    int64_t marker;
     unsigned tried;
     bool ended, preserve;
 } Show;
@@ -65,6 +66,8 @@ typedef struct {
     WdReaction reactions[WD_MAX_OUTPUTS];
     unsigned key_conflicts, registered;
     bool profile_failed, restore_base;
+    int64_t signin;
+    int appearance;
     bool covered[WD_MAX_OUTPUTS], fullscreen;
     int count, total;
     unsigned topology;

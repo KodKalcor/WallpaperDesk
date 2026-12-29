@@ -7,6 +7,7 @@ enum { WD_PLAN_LIMIT=4*1024*1024 };
 typedef struct {
     WdDeck deck;
     WdOrder mode;
+    WdTrigger trigger;
     char *paths[WD_STEPS];
 } WdPlan;
 
