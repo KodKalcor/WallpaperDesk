@@ -1,6 +1,7 @@
 #include "library.h"
 #include "com.h"
 #include <commdlg.h>
+#include <commctrl.h>
 #include <shobjidl.h>
 #include <shlobj.h>
 #include <dwmapi.h>
@@ -509,6 +510,35 @@ static void remove_item(Library *ui,WdItem *v)
     }
 }
 
+static HRESULT CALLBACK about_link(HWND window,UINT msg,WPARAM wp,LPARAM lp,LONG_PTR data)
+{
+    (void)wp; (void)data;
+    if (msg==TDN_HYPERLINK_CLICKED && lp) {
+        const WCHAR *url=(const WCHAR *)lp;
+        if (!wcscmp(url,L"https://varneth.ru/") || !wcscmp(url,L"https://github.com/KodKalcor"))
+            ShellExecuteW(window,L"open",url,nullptr,nullptr,SW_SHOW);
+    }
+    return S_OK;
+}
+
+static void about(Library *ui)
+{
+    TASKDIALOGCONFIG dialog={.cbSize=sizeof(dialog),.hwndParent=ui->window,
+        .hInstance=GetModuleHandleW(nullptr),.pszWindowTitle=L"О программе",
+        .dwFlags=TDF_ENABLE_HYPERLINKS|TDF_POSITION_RELATIVE_TO_WINDOW,
+        .dwCommonButtons=TDCBF_CLOSE_BUTTON,.pszMainInstruction=WD_PRODUCT,
+        .pszMainIcon=MAKEINTRESOURCEW(101),.pfCallback=about_link,
+        .pszContent=L"Разработчик — <a href=\"https://github.com/KodKalcor\">KodKalcor</a>\n"
+            L"Издатель — <a href=\"https://varneth.ru/\">VARNETH INTERACTIVE</a>\n\n"
+            L"© 2026 KodKalcor   ·   Лицензия MIT",
+        .pszExpandedInformation=L"Ctrl+O    Добавить файлы\nCtrl+F    Поиск\nПробел    Предпросмотр\n"
+            L"Enter    Применить обои\nF    Избранное\nDel    Убрать из библиотеки\n"
+            L"Ctrl+P    Общая пауза\nF5    Обновить\n\n"
+            L"Закрытие окна оставляет значок в трее.\nДля завершения выберите «Выйти из WallpaperDesk».",
+        .pszCollapsedControlText=L"Клавиши управления",.pszExpandedControlText=L"Скрыть клавиши"};
+    TaskDialogIndirect(&dialog,nullptr,nullptr,nullptr);
+}
+
 void ui_activate(Library *ui,int id)
 {
     WdItem *v=wd_selected(ui);
@@ -598,14 +628,7 @@ void ui_activate(Library *ui,int id)
     case UI_MINIMIZE: ShowWindow(ui->window,SW_MINIMIZE); break;
     case UI_MAXIMIZE: ShowWindow(ui->window,IsZoomed(ui->window) ? SW_RESTORE : SW_MAXIMIZE); break;
     case UI_CLOSE: PostMessageW(ui->window,WM_CLOSE,0,0); break;
-    case UI_INFO:
-        MessageBoxW(ui->window,WD_PRODUCT L"\n© 2026 KodKalcor   ·   MIT\n\n"
-            L"Ctrl+O    Добавить файлы\nCtrl+F    Поиск\nПробел    Предпросмотр\n"
-            L"Enter    Применить обои\nF    Избранное\nDel    Убрать из библиотеки\n"
-            L"Ctrl+P    Общая пауза\nF5    Обновить\n\n"
-            L"Закрытие окна оставляет значок в трее.\nДля завершения выберите «Выйти из WallpaperDesk».",
-            WD_ID,MB_OK|MB_ICONINFORMATION);
-        break;
+    case UI_INFO: about(ui); break;
     }
     if (filter) { ui->scroll=0; wd_sort(ui); }
     ui_redraw(ui);

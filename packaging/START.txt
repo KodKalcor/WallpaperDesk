@@ -14,6 +14,9 @@ WallpaperDesk для Windows 11 x64
 Перед обновлением или удалением выберите «Выйти из WallpaperDesk» в трее.
 Личные файлы и библиотека хранятся отдельно от программы.
 
+Разработчик — KodKalcor
+Издатель — VARNETH INTERACTIVE, https://varneth.ru/
+
 Справка и исходный код
 https://github.com/KodKalcor/WallpaperDesk
 

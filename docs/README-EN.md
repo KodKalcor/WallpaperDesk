@@ -76,6 +76,11 @@ Settings and the catalog live in `%LOCALAPPDATA%\WallpaperDesk`. The library ref
 
 Run `WallpaperDesk.exe --safe` to remove a problematic assignment without starting playback. **Сохранить отчёт** exports a local diagnostic report without wallpaper file names or paths.
 
+## About WallpaperDesk
+
+Developed by [KodKalcor](https://github.com/KodKalcor)<br>
+Published by [VARNETH INTERACTIVE](https://varneth.ru/)
+
 ## Command line
 
 `wdctl.exe` ships alongside the application. Screen numbers start at 1. Use the ID returned by `add` or `list` in place of the second 1 in the example.

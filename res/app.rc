@@ -12,7 +12,8 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "KodKalcor\0"
+            VALUE "CompanyName", "VARNETH INTERACTIVE\0"
+            VALUE "Comments", "Developer: KodKalcor | Publisher: VARNETH INTERACTIVE | https://varneth.ru/\0"
             VALUE "FileDescription", "WallpaperDesk\0"
             VALUE "ProductName", "WallpaperDesk\0"
             VALUE "FileVersion", "0.1.0\0"

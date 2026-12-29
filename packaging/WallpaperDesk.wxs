@@ -1,13 +1,14 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="WallpaperDesk" Manufacturer="KodKalcor" Version="$(var.Version)"
+  <Package Name="WallpaperDesk" Manufacturer="VARNETH INTERACTIVE" Version="$(var.Version)"
            Scope="perUser" UpgradeCode="0AF9B430-DC40-41D6-981A-4E27B605D723"
            InstallerVersion="500" Language="1049" Codepage="1251" Compressed="yes">
-    <SummaryInformation Description="WallpaperDesk $(var.Version) (Windows x64)" Manufacturer="KodKalcor" Codepage="1251"/>
+    <SummaryInformation Description="WallpaperDesk $(var.Version) (Windows x64)" Manufacturer="VARNETH INTERACTIVE" Codepage="1251"/>
     <MajorUpgrade DowngradeErrorMessage="Уже установлена более новая версия WallpaperDesk." Schedule="afterInstallInitialize"/>
     <MediaTemplate EmbedCab="yes" CompressionLevel="medium"/>
     <Icon Id="AppIcon" SourceFile="res\app.ico"/>
     <Property Id="ARPPRODUCTICON" Value="AppIcon"/>
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/KodKalcor/WallpaperDesk"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://varneth.ru/"/>
+    <Property Id="ARPHELPLINK" Value="https://github.com/KodKalcor/WallpaperDesk"/>
     <Property Id="ARPNOMODIFY" Value="1"/>
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="Programs" Name="Programs">
