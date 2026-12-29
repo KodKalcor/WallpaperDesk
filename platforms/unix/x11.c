@@ -76,7 +76,10 @@ static bool load_screens(void)
 
 static bool load_images(void)
 {
-    void *lib=library("libImlib2.so.1","libImlib2.so");
+    // Older format modules (e.g. Alpine's Imlib2 1.12.4 png.so) resolve
+    // __imlib_* from the process scope and have no DT_NEEDED for libImlib2.
+    void *lib=wd_shared_scope("libImlib2.so.1",RTLD_GLOBAL);
+    if (!lib) lib=wd_shared_scope("libImlib2.so",RTLD_GLOBAL);
     if (!lib) return false;
     IMAGE_API(LOAD)
     return true;
