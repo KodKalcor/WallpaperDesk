@@ -67,6 +67,8 @@ def package(binary, arch, dest, deb):
         system = "netbsd"
     elif b"/usr/libexec/ld.so\0" in code and (code[7] == 12 or b".note.openbsd.ident" in code) and b"libc.so" in code:
         system = "openbsd"
+    elif b"/libexec/ld-elf.so.2\0" in code and b"libc.so.8\0" in code and b"DragonFly\0" in code:
+        system = "dragonfly"
     elif musl or b"GLIBC_" in code:
         system = "linux"
     else:
