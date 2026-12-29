@@ -9,7 +9,7 @@
 #include <mfobjects.h>
 #include <stdio.h>
 
-static_assert(sizeof(void *) == 8, "64-bit target required");
+static_assert(sizeof(void *) == 4 || sizeof(void *) == 8);
 
 int wmain(void)
 {

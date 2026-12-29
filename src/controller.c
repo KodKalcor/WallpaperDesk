@@ -84,9 +84,10 @@ static void tray(DWORD mode)
 static HWND library_window(void)
 {
     if (!app.library) return nullptr;
-    HWND w=FindWindowW(WD_LIBRARY,nullptr);
-    DWORD pid;
-    if (w && GetWindowThreadProcessId(w,&pid) && pid==GetProcessId(app.library)) return w;
+    HWND w=nullptr;
+    DWORD pid,owner=GetProcessId(app.library);
+    while ((w=FindWindowExW(nullptr,w,WD_LIBRARY,nullptr)))
+        if (GetWindowThreadProcessId(w,&pid) && pid==owner) return w;
     return nullptr;
 }
 

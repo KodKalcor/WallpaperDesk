@@ -74,8 +74,8 @@ HRESULT wd_child_open(WdChild *c,HANDLE job,const WdSource *s,WdLaunch o)
     ch->gpu=o.gpu;
     ch->source=*s;
     WCHAR args[160];
-    swprintf(args,WD_LEN(args),L"--channel %llu %llu %llu",(uintptr_t)mapping,
-             (uintptr_t)c->control,(uintptr_t)c->status);
+    swprintf(args,WD_LEN(args),L"--channel %llu %llu %llu",(unsigned long long)(uintptr_t)mapping,
+             (unsigned long long)(uintptr_t)c->control,(unsigned long long)(uintptr_t)c->status);
     HANDLE list[]={mapping,c->control,c->status};
     const WCHAR *exe=s->kind==WD_VIDEO ? L"DeskVideo.exe" : L"DeskPhoto.exe";
     if (!wd_spawn(exe,args,job,list,WD_LEN(list),&c->process)) goto fail;

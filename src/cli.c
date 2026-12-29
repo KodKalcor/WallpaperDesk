@@ -8,7 +8,7 @@
 static int usage(int error)
 {
     FILE *f=error ? stderr : stdout;
-    fputs("WallpaperDesk " WD_VERSION " | Windows\n"
+    fputs("WallpaperDesk " WD_VERSION " | Windows " WD_ARCH "\n"
           "  wdctl start | open | safe | status | quit\n"
           "  wdctl add FILE [FILE ...] | list | favorite ID on|off | remove ID\n"
           "  wdctl apply SCREEN ID [cover|contain|stretch|center] [RRGGBB]\n"

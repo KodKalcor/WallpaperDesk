@@ -228,7 +228,7 @@ static LRESULT CALLBACK proxy_proc(HWND w,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR 
     if (msg==WM_ERASEBKGND) return TRUE;
     if (msg==WM_SETFOCUS && !ui->changing) {
         int i=GetDlgCtrlID(w)-PROXY;
-        if (i>=0 && i<ui->action_count) ui->focus=ui->actions[i].id;
+        if (i>=0 && i<UI_ACTIONS) ui->focus=ui->binding[i];
         ui_redraw(ui);
     }
     return DefSubclassProc(w,msg,wp,lp);
@@ -243,14 +243,34 @@ static void controls(Library *ui)
             pixel(ui,search.w),pixel(ui,search.h),SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_NOCOPYBITS);
         InvalidateRect(ui->edit,nullptr,TRUE);
     } else if (IsWindowVisible(ui->edit)) ShowWindow(ui->edit,SW_HIDE);
-    for (int i=0;i<UI_ACTIONS;i++) {
-        HWND button=ui->buttons[i];
-        if (i>=ui->action_count || ui->actions[i].bounds.h<=0 ||
-            (ui->actions[i].id==UI_SEARCH && IsWindowVisible(ui->edit))) {
-            if (button && IsWindowVisible(button)) ShowWindow(button,SW_HIDE);
-            continue;
+    // Retain a control's identity when filtering adds or removes other actions.
+    // The accessible window and the action behind it must change together.
+    bool used[UI_ACTIONS]={};
+    for (int n=0;n<ui->action_count;n++) {
+        Action *a=&ui->actions[n];
+        a->proxy=-1;
+        if (a->bounds.h<=0 || (a->id==UI_SEARCH && IsWindowVisible(ui->edit))) continue;
+        for (int i=0;i<UI_ACTIONS && ui->buttons[i];i++) if (!used[i] && ui->binding[i]==a->id) {
+            used[i]=true;
+            a->proxy=i;
+            break;
         }
-        Action *a=&ui->actions[i];
+    }
+    for (int i=0;i<UI_ACTIONS;i++) if (!used[i] && ui->binding[i]) {
+        ui->binding[i]=0;
+        if (ui->buttons[i]) ShowWindow(ui->buttons[i],SW_HIDE);
+    }
+    int next=0;
+    for (int n=0;n<ui->action_count;n++) {
+        Action *a=&ui->actions[n];
+        if (a->bounds.h<=0 || (a->id==UI_SEARCH && IsWindowVisible(ui->edit))) continue;
+        if (a->proxy<0) {
+            while (next<UI_ACTIONS && used[next]) next++;
+            if (next==UI_ACTIONS) break;
+            a->proxy=next++;
+        }
+        int i=a->proxy;
+        HWND button=ui->buttons[i];
         if (!button) {
             button=CreateWindowExW(WS_EX_TRANSPARENT,L"BUTTON",a->name,WS_CHILD|BS_OWNERDRAW|WS_TABSTOP,
                 0,0,0,0,ui->window,(HMENU)(INT_PTR)(PROXY+i),GetModuleHandleW(nullptr),nullptr);
@@ -263,8 +283,13 @@ static void controls(Library *ui)
             if (wcscmp(text,a->name)) SetWindowTextW(button,a->name);
         }
         WdRect r=a->bounds;
-        SetWindowPos(button,nullptr,pixel(ui,r.x),pixel(ui,r.y),pixel(ui,r.w),pixel(ui,r.h),
-                     SWP_NOACTIVATE|SWP_NOZORDER|SWP_SHOWWINDOW|SWP_NOREDRAW);
+        WdRect pos={pixel(ui,r.x),pixel(ui,r.y),pixel(ui,r.w),pixel(ui,r.h)};
+        if (ui->binding[i]!=a->id || memcmp(&pos,&ui->placement[i],sizeof(pos))) {
+            ui->binding[i]=a->id;
+            ui->placement[i]=pos;
+            SetWindowPos(button,nullptr,pos.x,pos.y,pos.w,pos.h,
+                         SWP_NOACTIVATE|SWP_NOZORDER|SWP_SHOWWINDOW|SWP_NOREDRAW);
+        }
     }
     ui->changing=false;
 }
@@ -336,7 +361,7 @@ static void tab(Library *ui,bool backwards)
         if (a->bounds.h<=0 || (a->id>=UI_TILE && a->id!=UI_TILE+ui->active)) continue;
         ui->focus=a->id;
         if (a->id==UI_SEARCH) ui_activate(ui,UI_SEARCH);
-        else if (ui->buttons[pos]) SetFocus(ui->buttons[pos]);
+        else if (a->proxy>=0 && ui->buttons[a->proxy]) SetFocus(ui->buttons[a->proxy]);
         break;
     }
     ui_redraw(ui);
@@ -548,7 +573,10 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp)
         }
         if (LOWORD(wp)>=PROXY && HIWORD(wp)==BN_CLICKED) {
             int i=LOWORD(wp)-PROXY;
-            if (i<ui->action_count) ui_activate(ui,ui->actions[i].id);
+            if (i<UI_ACTIONS && ui->binding[i] && ui->buttons[i]==(HWND)lp) {
+                if (ui->changing) PostMessageW(window,ACTIVATE,ui->binding[i],0);
+                else ui_activate(ui,ui->binding[i]);
+            }
             return 0;
         }
         break;

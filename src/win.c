@@ -83,8 +83,23 @@ bool wd_instance(WCHAR *dst, size_t cap, const WCHAR *prefix, const WCHAR *suffi
 {
     DWORD session = 0;
     if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return false;
-    const WCHAR *mode = GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR", nullptr, 0)
-                      ? L".Test" : L"";
+    WCHAR mode[32]={};
+    DWORD size=GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0);
+    if (size) {
+        if (size>WD_PATH) return false;
+        WCHAR *dir=calloc(size,sizeof(WCHAR));
+        if (!dir) return false;
+        if (GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",dir,size)!=size-1) {
+            free(dir);
+            return false;
+        }
+        // Each test profile needs an independent mutex and named pipe, including
+        // when testing multiple architectures in the same interactive session.
+        uint64_t tag=14695981039346656037ULL;
+        for (const WCHAR *p=dir;*p;p++) tag=(tag^*p)*1099511628211ULL;
+        swprintf(mode,WD_LEN(mode),L".Test.%016llx",(unsigned long long)tag);
+        free(dir);
+    }
     int n = swprintf(dst, cap, L"%lsWallpaperDesk.v1.%lx.%lx.%lx%ls.%ls", prefix, session,
                      (DWORD)authentication.HighPart, authentication.LowPart, mode, suffix);
     return n > 0 && (size_t)n < cap;

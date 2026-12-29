@@ -63,7 +63,7 @@ typedef struct {
     unsigned last, serial;
     WdTexture *texture;
 } Poster;
-typedef struct { int id; WdRect bounds; WCHAR name[128]; } Action;
+typedef struct { int id, proxy; WdRect bounds; WCHAR name[128]; } Action;
 typedef struct {
     unsigned paper, panel, ink, muted, faint, line, soft, hover, blue, tint, ok, danger, on_blue;
     bool dark, contrast;
@@ -94,6 +94,8 @@ typedef struct {
     int64_t selected, after_load;
     unsigned serial, use, request, writing_prefs;
     Action actions[UI_ACTIONS];
+    int binding[UI_ACTIONS];
+    WdRect placement[UI_ACTIONS];
     int action_count;
     WdFit fit;
     COLORREF matte, custom[16];

@@ -213,17 +213,18 @@ static void report(Library *ui)
     }
     const WdStatus *s=&ui->status;
     char data[4096];
-    int n=snprintf(data,sizeof(data),"WallpaperDesk " WD_VERSION " x64\r\n"
+    int n=snprintf(data,sizeof(data),"WallpaperDesk " WD_VERSION " " WD_ARCH "\r\n"
         "mode=%d safe=%d displays=%d battery=%d locked=%d\r\n"
-        "preset=%d fps=%d pause_covered=%d pause_battery=%d\r\n",
+        "preset=%d fps=%d pause_covered=%d pause_battery=%d gpu=%d sound=%d volume=%u speaker=%u\r\n",
         s->manual,s->safe,s->total,s->battery,s->locked,s->prefs.preset,wd_limit(s->prefs),
-        s->prefs.pause_covered,s->prefs.pause_battery);
+        s->prefs.pause_covered,s->prefs.pause_battery,s->prefs.gpu,s->prefs.sound,s->prefs.volume,s->prefs.speaker+1);
     for (int i=0;i<s->count;i++) {
         const WdScreen *a=&s->screen[i];
         n+=snprintf(data+n,sizeof(data)-(size_t)n,
             "screen=%d size=%dx%d active=%d reason=%d error=0x%08lX covered=%d "
-            "frames=%lld requests=%lld first_us=%lld\r\n",i+1,a->bounds.w,a->bounds.h,
-            a->pid!=0,a->reason,(DWORD)a->error,a->covered,a->frames,a->requests,a->first_us);
+            "frames=%lld requests=%lld first_us=%lld vendor=%u device=%u playlist_step=%u/%u audio=%d audio_error=0x%08lX\r\n",i+1,a->bounds.w,a->bounds.h,
+            a->pid!=0,a->reason,(DWORD)a->error,a->covered,a->frames,a->requests,a->first_us,a->vendor,a->device,
+            a->position,a->steps,a->sound,(DWORD)a->sound_error);
     }
     DWORD written=0;
     bool ok=WriteFile(file,data,(DWORD)n,&written,nullptr) && written==(DWORD)n;
@@ -612,10 +613,14 @@ void ui_activate(Library *ui,int id)
     case UI_CLEAR_SEARCH: SetWindowTextW(ui->edit,L""); break;
     case UI_PICK:
     case UI_ADD: select_media(ui,0); break;
-    case UI_RELINK: if (v) select_media(ui,v->id); break;
+    case UI_RELINK:
+        if (v) select_media(ui,v->id);
+        break;
     case UI_DELETE: remove_item(ui,v); break;
     case UI_FAVORITE: favorite(ui,v); break;
-    case UI_OPEN_FOLDER: if (v) show_file(ui,v); break;
+    case UI_OPEN_FOLDER:
+        if (v) show_file(ui,v);
+        break;
     case UI_EXAMPLES:
     case MENU_EXAMPLES: examples(ui); break;
     case UI_STOP_IMPORT: if (ui->batch) SetEvent(ui->batch->stop); break;

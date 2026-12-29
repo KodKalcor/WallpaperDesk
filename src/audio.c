@@ -15,7 +15,7 @@ struct WdAudio {
     HANDLE source, notify, change, ready, thread;
     WdChannel *shared;
     volatile LONG requested, stopping;
-    volatile LONG64 origin;
+    alignas(8) volatile LONG64 origin;
 };
 
 typedef struct {

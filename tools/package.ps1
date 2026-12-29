@@ -3,6 +3,7 @@
 param(
     [string]$Build='out\release',
     [string]$Wix='out\wix\wix.exe',
+    [ValidateSet('x64','x86','arm64')][string]$Arch='x64',
     [switch]$ZipOnly
 )
 $ErrorActionPreference='Stop'
@@ -14,19 +15,35 @@ try {
     $cache=Get-Content -LiteralPath (Join-Path $buildDir 'CMakeCache.txt')
     $version=($cache | Where-Object { $_ -match '^CMAKE_PROJECT_VERSION:STATIC=' }) -replace '^.*=',''
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Configure CMake first' }
-    $name="WallpaperDesk-$version-win64"
+    $name="WallpaperDesk-$version-windows-$Arch"
+    $machine=@{x64=0x8664;arm64=0xaa64;x86=0x014c}[$Arch]
     $temp=Join-Path $root ('out\package-'+[Guid]::NewGuid().ToString('N'))
     $stage=Join-Path $temp 'files'
     $dist=Join-Path $root 'dist'
     New-Item -ItemType Directory -Force -Path $stage,$dist | Out-Null
     & cmake --build $buildDir --config Release
     if ($LASTEXITCODE) { throw 'Build failed' }
-    & ctest --test-dir $buildDir -C Release --output-on-failure --no-tests=error
-    if ($LASTEXITCODE) { throw 'Tests failed' }
+    $system=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    if ($Arch -eq $system -or ($Arch -eq 'x86' -and $system -eq 'x64')) {
+        & ctest --test-dir $buildDir -C Release --output-on-failure --no-tests=error
+        if ($LASTEXITCODE) { throw 'Tests failed' }
+    } else {
+        Write-Warning "Cross-build $Arch on $system. Native execution tests are outstanding."
+    }
     & cmake --install $buildDir --config Release --prefix $stage
     if ($LASTEXITCODE) { throw 'Install layout failed' }
-    $exe=Get-Item -LiteralPath (Join-Path $stage 'WallpaperDesk.exe')
-    if ($exe.VersionInfo.ProductVersion -ne $version) { throw 'Product version mismatch' }
+    foreach ($program in 'WallpaperDesk','DeskLibrary','DeskPhoto','DeskVideo','wdctl') {
+        $exe=Get-Item -LiteralPath (Join-Path $stage "$program.exe")
+        if ($exe.VersionInfo.ProductVersion -ne $version) { throw "Product version mismatch $program" }
+        if ($exe.VersionInfo.CompanyName -ne 'VARNETH INTERACTIVE') { throw "Publisher mismatch $program" }
+        $bytes=[IO.File]::ReadAllBytes($exe.FullName)
+        $header=[BitConverter]::ToInt32($bytes,60)
+        if ([BitConverter]::ToUInt32($bytes,$header) -ne 0x4550 -or
+            [BitConverter]::ToUInt16($bytes,$header+4) -ne $machine) {throw "Wrong PE target $program"}
+        if ($program -eq 'DeskLibrary' -and ![Text.Encoding]::Unicode.GetString($bytes).Contains('Шаг плейлиста')) {
+            throw 'Russian dialog resource encoding mismatch'
+        }
+    }
 
     $zip=Join-Path $temp "$name.zip"
     [System.IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip,
@@ -38,7 +55,7 @@ try {
         $msi=Join-Path $temp "$name.msi"
         $decompiled=Join-Path $temp 'contents.wxs'
         $extracted=Join-Path $temp 'msi'
-        & $Wix build packaging\WallpaperDesk.wxs -arch x64 -d "Version=$version" -d "Stage=$stage" `
+        & $Wix build packaging\WallpaperDesk.wxs -arch $Arch -d "Target=$Arch" -d "Version=$version" -d "Stage=$stage" `
             -intermediateFolder (Join-Path $temp 'wix') -pdbtype none -o $msi
         if ($LASTEXITCODE) { throw 'MSI build failed' }
         & $Wix msi decompile $msi -o $decompiled -x $extracted
@@ -67,7 +84,11 @@ try {
         $sum=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         "$sum  $($file.Name)"
     }
-    $lines | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
+    Get-ChildItem -LiteralPath $dist -File -Filter "WallpaperDesk-$version-*" |
+        Sort-Object Name | ForEach-Object {
+            $sum=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$sum  $($_.Name)"
+        } | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ascii
     $lines
 } finally {
     Set-Location -LiteralPath $start.Path

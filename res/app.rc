@@ -1,9 +1,10 @@
 #include <windows.h>
+#include "version.h"
 101 ICON "app.ico"
 1 RT_MANIFEST "app.manifest"
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION WD_FILE_VERSION
+PRODUCTVERSION WD_FILE_VERSION
 FILEFLAGSMASK 0x3fL
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
@@ -16,8 +17,8 @@ BEGIN
             VALUE "Comments", "Developer: KodKalcor | Publisher: VARNETH INTERACTIVE | https://varneth.ru/\0"
             VALUE "FileDescription", "WallpaperDesk\0"
             VALUE "ProductName", "WallpaperDesk\0"
-            VALUE "FileVersion", "0.1.0\0"
-            VALUE "ProductVersion", "0.1.0\0"
+            VALUE "FileVersion", WD_FILE_VERSION_STRING
+            VALUE "ProductVersion", WD_FILE_VERSION_STRING
             VALUE "LegalCopyright", "Copyright (c) 2026 KodKalcor\0"
         END
     END

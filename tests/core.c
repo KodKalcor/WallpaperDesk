@@ -3,7 +3,11 @@
 #include <limits.h>
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "%s:%d %s\n",__FILE__,__LINE__,#test); return 1; } } while (0)
+#ifdef _WIN32
 int wmain(void)
+#else
+int main(void)
+#endif
 {
     WdBlit r = wd_fit(1600, 1200, 1920, 1080, WD_COVER);
     CHECK(r.source.y == 150 && r.source.h == 900 && r.target.w == 1920);

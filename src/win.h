@@ -8,6 +8,15 @@
 #define WD_MS_100NS 10000LL
 #define WD_SECOND 10000000LL
 #define WD_ID L"WallpaperDesk"
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define WD_ARCH "arm64"
+#elif defined(__arm__) || defined(_M_ARM)
+#define WD_ARCH "arm"
+#elif defined(_WIN64)
+#define WD_ARCH "x64"
+#else
+#define WD_ARCH "x86"
+#endif
 #define WD_PRODUCT WD_ID L" " WD_WIDEN(WD_VERSION)
 #define WD_WIDE_IMPL(s) L##s
 #define WD_WIDEN(s) WD_WIDE_IMPL(s)

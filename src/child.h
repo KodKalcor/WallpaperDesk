@@ -18,11 +18,12 @@ typedef struct {
     // Private parent/child channel. Only the producer writes each field.
     volatile LONG control, fps, volume;
     volatile LONG sound, sound_error;
-    volatile LONG64 audio_frames;
+    alignas(8) volatile LONG64 audio_frames;
     volatile LONG state, result;
     volatile LONG64 frames, requests, last_pts, first_us;
     WdSource source;
 } WdChannel;
+static_assert(offsetof(WdChannel,frames)%8==0 && offsetof(WdChannel,audio_frames)%8==0);
 
 typedef struct {
     WdChannel *shared;

@@ -62,11 +62,12 @@ static HWND modal(const WCHAR *name)
 
 static bool status(WdStatus *s,int id,int fps,int mode)
 {
-    for (int i=0;i<100;i++) {
+    uint64_t deadline=GetTickCount64()+6000;
+    do {
         if (SUCCEEDED(wd_call((WdCommand){},s)) && s->screen[0].asset.id==id && s->prefs.fps==fps &&
             (int)s->manual==mode && !s->screen[0].pending) return true;
         Sleep(20);
-    }
+    } while (GetTickCount64()<deadline);
     fprintf(stderr,"State %lld pending %lld mode %d fps %d error %08lx\n",s->screen[0].asset.id,
             s->screen[0].pending,s->manual,s->prefs.fps,(DWORD)s->screen[0].error);
     return false;
