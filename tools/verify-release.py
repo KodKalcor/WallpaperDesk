@@ -26,6 +26,9 @@ required = {
                             "WallpaperDesk.app/Contents/_CodeSignature/CodeResources"},
     "chromeos.zip": {"manifest.json", "WallpaperDesk.html", "chromeos.js", "LICENSE"},
     "web.zip": {"WallpaperDesk.html", "LICENSE"},
+    "plasma6.zip": {"metadata.json", "contents/ui/main.qml", "contents/ui/DesktopView.qml",
+                    "contents/ui/VideoLayer.qml", "contents/ui/PhotoLayer.qml", "contents/images/idle.png",
+                    "README.md", "LICENSE"},
     "examples.zip": {"LICENSE", "README.md"},
 }
 for target in ("x64", "x86", "arm64"):
@@ -50,6 +53,17 @@ def verify_zip(file, names, samples):
                          p.suffix.lower() in {".pfx", ".p12", ".pem", ".key", ".jks", ".keystore", ".pdb"}),
                     f"{file.name}: unexpected file {name}")
         require(z.testzip() is None, f"{file.name}: CRC failure")
+        if file.name.endswith("-plasma6.zip"):
+            manifest = json.loads(z.read("metadata.json"))
+            require(manifest["KPackageStructure"] == "Plasma/Wallpaper" and
+                    manifest["KPlugin"]["Id"] == "io.github.kodkalcor.wallpaperdesk" and
+                    manifest["KPlugin"]["Version"] == version, "Incorrect Plasma package metadata")
+            require(z.read("contents/images/idle.png") == samples["examples/Горное озеро.png"],
+                    "Incorrect Plasma fallback image")
+            for name in names:
+                if name.endswith(".qml"):
+                    require(z.read(name) == (root / "platforms" / "plasma" / name).read_bytes(),
+                            f"Outdated Plasma component {name}")
         if file.name.endswith("-chromeos.zip"):
             manifest = json.loads(z.read("manifest.json"))
             require(manifest["version"] == version and manifest["permissions"] == ["wallpaper"] and

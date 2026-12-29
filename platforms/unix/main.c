@@ -3,6 +3,7 @@
 #include "gui.h"
 #include <sys/socket.h>
 #include "player.h"
+#include "plasma.h"
 #include "x11.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -50,13 +51,13 @@ static bool choose(WdOptions *o)
         bool wayland=(session && !strcmp(session,"wayland")) || (!session && getenv("WAYLAND_DISPLAY"));
         if (wayland && desktop && (strstr(desktop,"GNOME") || strstr(desktop,"KDE"))) {
             fputs("Choose --backend gnome or kde for system photos (persistent), "
-                  "or --backend preview for a video window.\n",stderr);
+                  "--backend plasma with the WallpaperDesk plug-in, or --backend preview for a window.\n",stderr);
             return false;
         }
         o->backend=wayland ? WD_WAYLAND : WD_X11;
     }
-    if (o->backend!=WD_WAYLAND && strcmp(o->output,"*")) {
-        fputs("--output requires Wayland.\n",stderr);
+    if (o->backend!=WD_WAYLAND && o->backend!=WD_PLASMA && strcmp(o->output,"*")) {
+        fputs("--output requires Wayland or Plasma.\n",stderr);
         return false;
     }
     if (o->backend!=WD_X11 && o->screen) {
@@ -76,7 +77,7 @@ static int delay_ms(const WdDeck *deck,const WdPlayer *next,uint64_t now)
 {
     if (next->index>=0) {
         if (next->deadline<=now || next->ready || next->failed) return 0;
-        return (int)(next->deadline-now);
+        return next->deadline==UINT64_MAX ? -1 : (int)(next->deadline-now);
     }
     int delay=wd_deck_wait(deck,now);
     // Daily schedules should notice DST and manual clock changes.
@@ -117,7 +118,15 @@ static int display(WdOptions *o,int channel,int x)
     WdPlayer current=WD_IDLE_PLAYER,next=WD_IDLE_PLAYER;
     WdDeck *deck=&o->plan.deck;
     bool covered=false,manual=false,previous=false;
-    int appearance=-1;
+    int appearance=-1,plasma=-1;
+    if (o->backend==WD_PLASMA) {
+        plasma=wd_plasma_open(o);
+        if (plasma<0) {
+            fputs("Plasma requires a session bus, libdbus-1 and a single WallpaperDesk controller.\n",stderr);
+            return 1;
+        }
+        fputs("Select the WallpaperDesk wallpaper in Plasma Desktop Settings.\n",stderr);
+    }
     if (o->plan.trigger==WD_ON_THEME && deck->count>1) {
         appearance=wd_appearance_open(&deck->dark);
         if (o->verbose) fprintf(stderr,"theme=%s monitor=%s\n",deck->dark ? "dark" : "light",
@@ -159,7 +168,8 @@ static int display(WdOptions *o,int channel,int x)
             wd_player_close(&next);
             requested=wd_deck_skip(deck);
         }
-        bool paused=manual || (o->auto_pause && (covered || wd_layer_hidden(current.wayland,now)));
+        bool paused=manual || wd_plasma_hidden() || (o->auto_pause && (covered || wd_layer_hidden(current.wayland,now)));
+        if (plasma>=0) wd_plasma_set(paused,o->volume);
         if (next.ready) {
             wd_player_pause(&current,true);
             wd_player_activate(&next,o);
@@ -178,7 +188,10 @@ static int display(WdOptions *o,int channel,int x)
         wd_player_pause(&current,paused);
         bool held=paused || current.stopped;
         if (held!=previous && o->verbose) fprintf(stderr,"%s\n",held ? "paused" : "resumed");
-        if (held!=previous) report(o,held ? WD_HELD : WD_RESUME,current.index);
+        if (held!=previous) {
+            bool waiting=plasma>=0 && current.index<0 && wd_plasma_hidden();
+            report(o,waiting ? WD_PLASMA_WAIT : held ? WD_HELD : WD_RESUME,current.index);
+        }
         previous=held;
         if (requested==WD_STAY && next.index<0)
             requested=wd_deck_tick(deck,now,wd_local_ms(),!held);
@@ -198,10 +211,16 @@ static int display(WdOptions *o,int channel,int x)
                               {wd_layer_fd(current.wayland),POLLIN,0},{o->control,POLLIN,0},
                               {wd_layer_movie_fd(current.wayland),POLLIN,0},
                               {wd_layer_fd(next.wayland),POLLIN,0},{wd_layer_movie_fd(next.wayland),POLLIN,0},
+                              {plasma,wd_plasma_pending() ? POLLIN|POLLOUT : POLLIN,0},
                               {appearance,POLLIN,0}};
         int timeout=held && next.index<0 ? -1 : delay_ms(deck,&next,wd_now_ms());
         size_t handles=sizeof(work)/sizeof(*work);
         int count=poll(work,handles,timeout);
+        if (count>0 && work[handles-2].revents &&
+            ((work[handles-2].revents&(POLLHUP|POLLNVAL|POLLERR)) || !wd_plasma_dispatch())) {
+            rc=1;
+            break;
+        }
         if (count>0 && work[handles-1].revents) {
             if ((work[handles-1].revents&(POLLHUP|POLLNVAL|POLLERR)) || !wd_appearance_read(&deck->dark)) {
                 wd_appearance_close();
@@ -214,6 +233,7 @@ static int display(WdOptions *o,int channel,int x)
     wd_appearance_close();
     wd_player_close(&next);
     wd_player_close(&current);
+    wd_plasma_close();
     return rc;
 }
 

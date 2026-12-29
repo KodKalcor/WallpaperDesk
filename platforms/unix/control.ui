@@ -196,7 +196,7 @@
                     <child>
                       <object class="GtkComboBoxText" id="backend">
                         <property name="active">0</property><property name="hexpand">1</property>
-                        <items><item>Автоматически</item><item>X11</item><item>Wayland</item><item>GNOME · фото</item><item>KDE · фото</item><item>Окно просмотра</item></items>
+                        <items><item>Автоматически</item><item>X11</item><item>Wayland</item><item>GNOME · фото</item><item>KDE · фото</item><item>Окно просмотра</item><item>Plasma 6</item></items>
                       </object>
                     </child>
                   </object>
@@ -212,7 +212,7 @@
                     </child>
                     <child>
                       <object class="GtkEntry" id="screen">
-                        <property name="width-chars">11</property><property name="max-width-chars">20</property><property name="placeholder-text">Все</property><property name="tooltip-text">В X11 — номер, в Wayland — имя выхода</property>
+                        <property name="width-chars">11</property><property name="max-width-chars">20</property><property name="placeholder-text">Все</property><property name="tooltip-text">В X11 — номер, в Wayland и Plasma — имя выхода</property>
                       </object>
                     </child>
                   </object>

@@ -63,7 +63,7 @@ if(NOT WIN32)
         find_path(WD_IMLIB_INCLUDE Imlib2.h REQUIRED)
         add_executable(wallpaperdesk platforms/posix/options.c platforms/unix/main.c
             platforms/unix/player.c platforms/unix/x11.c platforms/unix/wayland.c platforms/unix/movie.c
-            platforms/unix/appearance.c)
+            platforms/unix/appearance.c platforms/unix/session.c platforms/unix/plasma.c)
         target_link_libraries(wallpaperdesk PRIVATE wd_core ${CMAKE_DL_LIBS})
         target_include_directories(wallpaperdesk PRIVATE platforms/posix)
         target_include_directories(wallpaperdesk SYSTEM PRIVATE
@@ -119,7 +119,7 @@ if(NOT WIN32)
             if(WD_DBUS AND DBUS1_FOUND)
                 find_program(WD_DBUS_RUN dbus-run-session)
                 if(WD_DBUS_RUN)
-                    add_executable(wd_appearance_test tests/appearance.c platforms/unix/appearance.c)
+                    add_executable(wd_appearance_test tests/appearance.c platforms/unix/appearance.c platforms/unix/session.c)
                     target_compile_definitions(wd_appearance_test PRIVATE WD_DBUS=1
                         WD_PORTAL_NAME="io.github.kodkalcor.WallpaperDesk.TestPortal")
                     target_include_directories(wd_appearance_test PRIVATE platforms/unix)

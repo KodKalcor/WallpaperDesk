@@ -7,6 +7,7 @@ typedef struct {
     pid_t pid;
     int socket,index;
     unsigned long layer;
+    unsigned plasma;
     WdLayer *wayland;
     uint64_t deadline,duration;
     size_t used;

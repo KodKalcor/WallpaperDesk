@@ -1,4 +1,5 @@
 #include "player.h"
+#include "plasma.h"
 #include "x11.h"
 #include <ctype.h>
 #include <errno.h>
@@ -150,6 +151,11 @@ bool wd_player_open(WdPlayer *p,const WdOptions *o,int index)
     const char *path=o->plan.paths[index];
     if (!path) return false;
     WdFit fit=o->plan.deck.steps[index].fit;
+    if (o->backend==WD_PLASMA) {
+        p->deadline=UINT64_MAX;
+        p->plasma=wd_plasma_prepare(index);
+        return p->plasma!=0;
+    }
     if (o->backend==WD_GNOME || o->backend==WD_KDE) {
         if (o->video[index] || !wd_set_photo(o->backend,path,fit)) return false;
         p->ready=true;
@@ -211,6 +217,8 @@ static void event(WdPlayer *p)
 void wd_player_update(WdPlayer *p,const WdOptions *o,uint64_t now)
 {
     if (p->index<0 || p->failed) return;
+    if (p->plasma && !wd_plasma_update(p->plasma,&p->ready,&p->duration,&p->deadline,now))
+        p->failed=true;
     if (p->wayland && !wd_layer_update(p->wayland,&p->ready,&p->duration)) p->failed=true;
     if (p->socket>=0) {
         char bytes[4096];
@@ -239,6 +247,7 @@ void wd_player_update(WdPlayer *p,const WdOptions *o,uint64_t now)
 
 void wd_player_activate(WdPlayer *p,const WdOptions *o)
 {
+    if (p->plasma) wd_plasma_activate(p->plasma);
     if (p->layer) wd_x_raise(p->layer);
     if (p->wayland && o->volume) wd_layer_volume(p->wayland,o->volume);
     if (o->volume && o->video[p->index] && p->socket>=0) {
@@ -283,6 +292,7 @@ void wd_player_close(WdPlayer *p)
         }
     }
     if (p->socket>=0) close(p->socket);
+    if (p->plasma) wd_plasma_drop(p->plasma);
     wd_layer_close(p->wayland);
     if (p->layer) wd_x_drop(p->layer);
     *p=WD_IDLE_PLAYER;

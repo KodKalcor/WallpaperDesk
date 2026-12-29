@@ -1,0 +1,22 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Id": "io.github.kodkalcor.wallpaperdesk",
+        "Name": "WallpaperDesk",
+        "Description": "Local photo and video playlists controlled by WallpaperDesk",
+        "Description[ru]": "Плейлисты из локальных фото и видео под управлением WallpaperDesk",
+        "Icon": "preferences-desktop-wallpaper",
+        "Authors": [
+            {
+                "Name": "KodKalcor",
+                "Website": "https://github.com/KodKalcor"
+            }
+        ],
+        "License": "MIT",
+        "Website": "https://github.com/KodKalcor/WallpaperDesk",
+        "Version": "0.4.0"
+    },
+    "X-KDE-ParentApp": "org.kde.plasmashell",
+    "X-WallpaperDesk-Publisher": "VARNETH INTERACTIVE",
+    "X-WallpaperDesk-PublisherUrl": "https://varneth.ru/"
+}
