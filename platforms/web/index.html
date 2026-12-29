@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>WallpaperDesk</title>
+  <link rel="icon" href="@MARK@">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <div class="page bar">
+      <div class="brand"><img src="@MARK@" width="38" height="38" alt="">WallpaperDesk</div>
+      <nav aria-label="Разделы">
+        <button id="playerTab" aria-pressed="true" data-icon="screen">Просмотр</button>
+        <button id="libraryTab" aria-pressed="false" data-icon="grid">Библиотека</button>
+      </nav>
+      <div class="tools">
+        <button id="open" class="outline" data-icon="open" title="Открыть плейлист" aria-label="Открыть плейлист"><span>Открыть</span></button>
+        <button id="export" class="outline" data-icon="download" title="Экспортировать плейлист" aria-label="Экспортировать плейлист"><span>Экспорт</span></button>
+        <button id="preferences" class="square" data-icon="settings" title="Настройки" aria-label="Настройки"></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <section id="player" aria-label="Просмотр">
+      <div class="left">
+        <div class="card monitor">
+          <div id="canvas">
+            <div id="display"></div>
+            <div id="placeholder">
+              <strong>WallpaperDesk</strong><span>Загрузка…</span>
+            </div>
+            <span id="counter"></span>
+            <div class="floats">
+              <button id="fullPlay" data-icon="play" aria-label="Пуск"></button>
+              <button id="full" data-icon="expand" title="На весь экран (F)" aria-label="На весь экран"></button>
+            </div>
+          </div>
+          <div class="now">
+            <div class="name">
+              <h1 id="current">Выберите обои</h1>
+              <p id="details"></p>
+            </div>
+            <div class="playerBtns">
+              <button id="prev" data-icon="prev" aria-label="Предыдущий шаг" title="Предыдущий шаг (←)"></button>
+              <button id="play" class="primary" data-icon="play" title="Пуск (пробел)" aria-label="Пуск"></button>
+              <button id="next" data-icon="next" aria-label="Следующий шаг" title="Следующий шаг (→)"></button>
+            </div>
+          </div>
+          <div class="mediaTools">
+            <div class="volume">
+              <button id="mute" class="square" data-icon="mute" title="Включить звук" aria-label="Включить звук"></button>
+              <input id="volume" aria-label="Громкость" type="range" min="0" max="100" step="1" value="0">
+              <output for="volume" id="level">0%</output>
+            </div>
+            <div class="actions">
+              <button id="frame" aria-label="Сохранить кадр" data-icon="camera" class="outline" title="Сохранить кадр"><span>Сохранить кадр</span></button>
+              <button id="desktop" data-icon="screen" class="outline" hidden>На рабочий стол</button>
+            </div>
+          </div>
+        </div>
+        <div class="card settings">
+          <div class="section"><h2>Параметры шага</h2><span id="step"></span></div>
+          <div class="fields">
+            <label for="fit">Масштаб
+              <select id="fit">
+                <option value="0">Заполнить</option><option value="1">Целиком</option>
+                <option value="2">Растянуть</option><option value="3">По центру</option>
+              </select>
+            </label>
+            <label id="lengthGroup" for="duration">Длительность, с
+              <input type="number" id="duration" min="0" max="86400" step="1" value="10" inputmode="numeric">
+            </label>
+            <label id="clockGroup" for="clock" hidden>Начало показа
+              <input type="time" id="clock" step="60" value="00:00">
+            </label>
+          </div>
+          <p class="hint" id="durationHint"></p>
+        </div>
+      </div>
+
+      <aside class="card queue">
+        <div class="section">
+          <h2>Плейлист <span class="badge" id="count">0</span></h2>
+          <button id="add" class="primary" data-icon="plus">Добавить</button>
+        </div>
+        <div id="order" class="segmented" role="group" aria-label="Порядок показа">
+          <button data-order="0" aria-pressed="true">Цикл</button>
+          <button data-order="1" aria-pressed="false">Случайно</button>
+          <button data-order="2" aria-pressed="false">Один раз</button>
+          <button data-order="3" aria-pressed="false">По часам</button>
+        </div>
+        <div id="rows" aria-label="Шаги плейлиста"></div>
+        <div class="reorder">
+          <button id="up" class="square" data-icon="up" aria-label="Поднять шаг" title="Поднять шаг"></button>
+          <button id="down" class="square" data-icon="down" aria-label="Опустить шаг" title="Опустить шаг"></button>
+          <button id="repeat" aria-label="Дублировать шаг" data-icon="copy" title="Дублировать шаг">Дублировать</button>
+          <button id="remove" class="square danger" data-icon="trash" aria-label="Удалить шаг" title="Удалить шаг"></button>
+          <button id="clear" class="square" data-icon="clear" aria-label="Очистить плейлист" title="Очистить плейлист"></button>
+        </div>
+      </aside>
+    </section>
+    <section id="library" hidden aria-label="Библиотека">
+      <div class="section collection">
+        <h1>Мои обои <span class="badge" id="total"></span></h1>
+        <input id="search" type="search" placeholder="Поиск обоев" aria-label="Поиск обоев">
+        <button id="import" class="primary" data-icon="plus">Добавить</button>
+      </div>
+      <div class="filters">
+        <div class="segmented" id="filter" role="group" aria-label="Тип обоев">
+          <button data-kind="all" aria-pressed="true">Все</button>
+          <button data-kind="photo" aria-pressed="false">Фото</button>
+          <button data-kind="video" aria-pressed="false">Видео</button>
+        </div>
+        <button id="examples" class="outline" data-icon="list">Плейлист примеров</button>
+      </div>
+      <div id="tiles"></div>
+    </section>
+    <noscript>Для работы проигрывателя требуется JavaScript и WebAssembly.</noscript>
+  </main>
+
+  <footer class="page">
+    <span>Разработчик — <a href="https://github.com/KodKalcor" target="_blank" rel="noopener noreferrer">KodKalcor</a></span>
+    <span>Издатель — <a href="https://varneth.ru/" target="_blank" rel="noopener noreferrer">VARNETH INTERACTIVE</a></span>
+    <span class="version">WallpaperDesk @VERSION@</span>
+  </footer>
+  <input id="mediaInput" type="file" accept="image/*,video/*,.mp4,.webm,.mov,.m4v,.mkv,.avif,.heic,.heif" multiple hidden>
+  <input id="planInput" type="file" accept=".wdlist,image/*,video/*,.mp4,.mov,.m4v,.webm,.mkv" multiple hidden>
+  <div id="drop" hidden>Перетащите фото, видео или плейлист с файлами</div>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="prefs" aria-labelledby="prefsLabel">
+    <div class="section">
+      <h2 id="prefsLabel">Настройки</h2>
+      <button id="close" class="square" data-icon="close" aria-label="Закрыть"></button>
+    </div>
+    <div class="option">
+      <label for="theme">Оформление</label>
+      <select id="theme"><option value="auto">Системное</option><option value="light">Светлое</option><option value="dark">Тёмное</option></select>
+    </div>
+    <label class="check"><input type="checkbox" id="saveLocal"> Запомнить на этом устройстве</label>
+    <p>Плейлист, громкость и копии добавленных файлов сохранятся в этом браузере. Снимите отметку, чтобы удалить локальную копию. Исходные файлы останутся на месте.</p>
+    <p id="saved" role="status"></p>
+    <h3>Перенос плейлиста</h3>
+    <p>Экспорт создаёт файл .wdlist. При открытии выберите его вместе с медиафайлами или заранее добавьте их в библиотеку.</p>
+    <h3>Управление</h3>
+    <p>Пробел — пуск или пауза. Стрелки переключают шаги. Клавиша F открывает полноэкранный режим. При скрытии вкладки воспроизведение приостанавливается.</p>
+    <p class="platform">Для установки обоев сохраните кадр и выберите его в настройках устройства.</p>
+  </dialog>
+  <script src="payload.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
