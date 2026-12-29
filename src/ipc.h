@@ -8,7 +8,7 @@
 typedef enum {
     WD_STATUS, WD_OPEN, WD_SET, WD_CLEAR, WD_GLOBAL, WD_PREFS, WD_NEXT,
     WD_REFRESH, WD_QUIT, WD_SAFE, WD_CANCEL, WD_PLAY_LIST, WD_STOP_LIST, WD_PREVIOUS,
-    WD_LIST_CHANGED, WD_CLEAR_ALL
+    WD_LIST_CHANGED, WD_CLEAR_ALL, WD_GROUP, WD_PROFILE
 } WdOperation;
 
 typedef struct {
@@ -18,6 +18,9 @@ typedef struct {
     WdAssignment asset;
     WdSettings prefs;
     WdManual manual;
+    WdLayout layout;
+    unsigned members;
+    bool list;
 } WdCommand;
 
 typedef struct {
@@ -38,6 +41,8 @@ typedef struct {
     uint64_t audio_frames;
     int64_t frames, requests, first_us;
     bool covered, primary, available;
+    WdLayout layout;
+    unsigned members;
 } WdScreen;
 
 typedef struct {
@@ -48,6 +53,8 @@ typedef struct {
     unsigned topology;
     int count, total;
     bool safe, battery, locked;
+    unsigned switching;
+    int64_t temporary;
     WdScreen screen[WD_MAX_OUTPUTS];
 } WdStatus;
 

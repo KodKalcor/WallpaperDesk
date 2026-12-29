@@ -217,6 +217,22 @@ static BOOL CALLBACK add_monitor(HMONITOR mon, HDC dc, LPRECT rect, LPARAM param
 
 int wd_outputs(WdOutput *out)
 {
+    // The isolated test profile can exercise topology changes without changing
+    // system settings or relying on a particular set of physical monitors.
+    WCHAR count[4];
+    if (GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0) &&
+        GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_OUTPUTS",count,WD_LEN(count))==1 &&
+        count[0]>=L'1' && count[0]<=L'0'+WD_MAX_OUTPUTS) {
+        int n=count[0]-L'0';
+        for (int i=0;i<n;i++) {
+            WdRect r=i==1 ? (WdRect){-640,0,640,360} : i==2 ? (WdRect){640,-140,360,640} :
+                    (WdRect){i ? 1000+(i-3)*640 : 0,0,640,360};
+            out[i]=(WdOutput){.bounds=r,.work=r,.primary=i==0};
+            swprintf(out[i].key,WD_DISPLAY,L"Test-%d",i+1);
+            swprintf(out[i].label,WD_LEN(out[i].label),L"Test monitor %d",i+1);
+        }
+        return n;
+    }
     Outputs list = {out,0};
     EnumDisplayMonitors(nullptr,nullptr,add_monitor,(LPARAM)&list);
     int n = list.count < WD_MAX_OUTPUTS ? list.count : WD_MAX_OUTPUTS;
@@ -249,7 +265,7 @@ const WCHAR *wd_error(HRESULT hr)
     case WD_E_DESKTOP: return L"Не найден подходящий слой рабочего стола Windows.";
     case WD_E_DISPLAY: return L"Не удалось определить монитор. Проверьте подключение.";
     case WD_E_STORE: return L"Не удалось сохранить данные библиотеки.";
-    case WD_E_ACTIVE: return L"Сначала остановите показ и удалите ссылки из плейлистов.";
+    case WD_E_ACTIVE: return L"Элемент используется. Проверьте экраны, плейлисты и сохранённые раскладки.";
     case WD_E_STALE: return L"Плейлист уже изменён. Откройте его заново.";
     case WD_E_LIST_NAME: return L"Укажите уникальное название плейлиста.";
     case WD_E_LIST: return L"Проверьте список файлов, длительности и время показа.";

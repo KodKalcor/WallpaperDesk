@@ -1,6 +1,4 @@
-#include "child.h"
-#include "desktop.h"
-#include "ipc.h"
+#include "control.h"
 #include <shellapi.h>
 #include <wtsapi32.h>
 #include <stdio.h>
@@ -10,47 +8,7 @@ enum { TRAY_MESSAGE=WM_APP+1, REFRESH=WM_APP+2, ID_TRAY=1, TIMER_WINDOWS=2,
        TIMER_CLOSE=3, TIMER_DISPLAY=4, TIMER_EXPLORER=5, SHELL_ICON=101,
        MENU_OPEN=1, MENU_NEXT, MENU_HOLD, MENU_AUTO, MENU_UNLOAD, MENU_EXIT, MENU_SOUND };
 
-typedef struct {
-    WdPlaylist list;
-    WdSequence sequence;
-    WdTimer timer;
-    int daily, direction;
-    unsigned tried;
-    bool ended, preserve;
-} Show;
-
-typedef struct {
-    Show *active, *queued;
-    WdAssignment saved, wanted;
-    WdKind kind, next_kind;
-    WdChild player, stage;
-    WdDecision decision;
-    uint64_t retry_at;
-    unsigned failures;
-    HRESULT error;
-    bool broken, pending;
-} Slot;
-
-typedef struct {
-    HWND window;
-    HANDLE job, library;
-    WdServer *server;
-    WdStore *db;
-    WdSettings prefs;
-    WdManual manual;
-    WdOutput displays[WD_MAX_OUTPUTS];
-    Slot slots[WD_MAX_OUTPUTS];
-    bool covered[WD_MAX_OUTPUTS], fullscreen;
-    int count, total;
-    unsigned topology;
-    bool headless, safe, locked, disconnected, sleeping, display_off, battery, saver;
-    bool ending, refresh, rescan, hook_pending, reveal_library;
-    UINT taskbar;
-    HPOWERNOTIFY power[3];
-    HWINEVENTHOOK hooks[6];
-    HICON icon;
-} Controller;
-static Controller app;
+Controller app;
 
 static const GUID savings={0xe00958c0,0xc213,0x4ace,{0xac,0x77,0xfe,0xcc,0xed,0x2e,0xee,0xa5}};
 
@@ -111,7 +69,7 @@ static HRESULT library(void)
     return S_OK;
 }
 
-static void clear_stage(Slot *s)
+void wd_clear_stage(Slot *s)
 {
     wd_child_close(&s->stage,false);
     free(s->queued);
@@ -120,9 +78,9 @@ static void clear_stage(Slot *s)
     s->wanted=(WdAssignment){};
 }
 
-static void reset_slot(Slot *s)
+void wd_reset_slot(Slot *s)
 {
-    clear_stage(s);
+    wd_clear_stage(s);
     wd_child_close(&s->player,false);
     free(s->active);
     *s=(Slot){};
@@ -139,7 +97,7 @@ static void failure(Slot *s,HRESULT hr,bool changing)
         reject_step(s,hr);
         return;
     }
-    clear_stage(s);
+    wd_clear_stage(s);
     s->error=FAILED(hr) ? hr : WD_E_CRASH;
     if (changing) return; // A rejected replacement cannot invalidate the previous assignment.
     wd_child_close(&s->player,false);
@@ -151,7 +109,7 @@ static void failure(Slot *s,HRESULT hr,bool changing)
 static void restore(int index)
 {
     Slot *s=&app.slots[index];
-    reset_slot(s);
+    wd_reset_slot(s);
     s->saved=wd_store_assignment(app.db,app.displays[index].key);
     if (s->saved.id) {
         WdSource *source=calloc(1,sizeof(*source));
@@ -173,39 +131,26 @@ static void topology(bool force)
     int count=total<WD_MAX_OUTPUTS ? total : WD_MAX_OUTPUTS;
     bool changed=total!=app.total || memcmp(fresh,app.displays,sizeof(fresh));
     if (changed || force) {
-        for (int i=0;i<app.count;i++) reset_slot(&app.slots[i]);
+        wd_layout_cancel(S_OK);
+        app.temporary=0;
+        for (int i=0;i<app.count;i++) wd_reset_slot(&app.slots[i]);
         app.total=total;
         app.count=count;
         app.topology++;
         memcpy(app.displays,fresh,sizeof(fresh));
-        for (int i=0;i<count;i++) restore(i);
+        WdBinding rows[WD_MAX_OUTPUTS]={};
+        unsigned mask=0;
+        HRESULT hr=count ? wd_layout_read(app.db,app.displays,count,0,rows,&mask) : S_OK;
+        wd_links(app.links,rows,count);
+        for (int i=0;i<count;i++) if (owner(i)) {
+            if (FAILED(hr)) app.slots[i].error=hr;
+            else restore(i);
+        }
     }
     app.rescan=true;
 }
 
-static HRESULT launch(int i,Slot *s,WdAssignment a)
-{
-    WdSource *source=calloc(1,sizeof(*source));
-    if (!source) return E_OUTOFMEMORY;
-    HRESULT hr=wd_store_get(app.db,a.id,source);
-    if (SUCCEEDED(hr)) {
-        WdLaunch o={.mode=app.headless ? WD_MODE_TEST : WD_MODE_DESKTOP,
-            .bounds=app.displays[i].bounds,.fit=a.fit,.matte=a.matte,.fps=wd_limit(app.prefs),.gpu=app.prefs.gpu};
-        hr=wd_child_open(&s->stage,app.job,source,o);
-    }
-    free(source);
-    return hr;
-}
-
-static WdDecision decide(int i,WdKind kind,bool assigned,uint64_t now,uint64_t deadline)
-{
-    WdFacts facts={.kind=kind,.manual=app.manual,.assigned=assigned,.online=app.displays[i].key[0]!=0,
-        .locked=inactive() || app.safe,.covered=app.covered[i],.battery=app.battery,
-        .saver=app.saver,.fullscreen=app.fullscreen,.prefs=app.prefs};
-    return wd_decide(&facts,now,deadline);
-}
-
-static bool failed(WdChild *c,HRESULT *hr)
+bool wd_failed(WdChild *c,HRESULT *hr)
 {
     if (!c->process) return false;
     LONG state=c->shared->state;
@@ -220,27 +165,23 @@ static bool failed(WdChild *c,HRESULT *hr)
     return true;
 }
 
-static unsigned volume_for(int i)
-{
-    return app.prefs.sound && app.prefs.speaker==(unsigned)i ? app.prefs.volume : 0;
-}
-
 static void reconcile(int i,uint64_t now)
 {
     Slot *s=&app.slots[i];
     int fps=wd_limit(app.prefs);
-    WdDecision old=decide(i,s->kind,s->saved.id!=0,now,s->decision.deadline);
-    WdDecision goal=s->pending ? decide(i,s->next_kind,true,now,0) : old;
+    Route current=wd_route_for(app.links,i,s->kind,s->saved.id!=0,now,true);
+    Route next_route=s->pending ? wd_route_for(app.links,i,s->next_kind,true,now,false) : current;
+    WdDecision old=current.choice,goal=next_route.choice;
     s->decision=old;
     HRESULT hr;
     if (s->player.process) {
         if (old.action==WD_RELEASE) wd_child_close(&s->player,false);
-        else if (failed(&s->player,&hr)) {
+        else if (wd_failed(&s->player,&hr)) {
             if (s->pending) wd_child_close(&s->player,false);
             else failure(s,hr,false);
         } else {
-            if (s->kind==WD_VIDEO) wd_child_volume(&s->player,old.action==WD_RUN ? volume_for(i) : 0);
-            wd_child_control(&s->player,old.action==WD_RUN ? WD_SHOW : WD_FREEZE,fps);
+            if (s->kind==WD_VIDEO) wd_child_volume(&s->player,wd_group_volume(current.run));
+            wd_child_route(&s->player,current.run,current.retain,fps);
             if (now-s->player.started>60000) s->failures=0;
         }
     }
@@ -254,26 +195,21 @@ static void reconcile(int i,uint64_t now)
     }
     if (!s->stage.process) {
         s->retry_at=0;
-        hr=launch(i,s,s->pending ? s->wanted : s->saved);
+        hr=wd_stage(i,s,app.links,s->pending ? s->wanted : s->saved,next_route.run);
         if (FAILED(hr)) failure(s,hr,s->pending);
         else s->decision.reason=WD_STARTING;
         return;
     }
-    if (failed(&s->stage,&hr)) { failure(s,hr,s->pending); return; }
+    if (wd_failed(&s->stage,&hr)) { failure(s,hr,s->pending); return; }
     if (now-s->stage.started>WD_READY_MS) { failure(s,WD_E_TIMEOUT,s->pending); return; }
-    if (s->stage.shared->state==WD_PREPARED) wd_child_control(&s->stage,WD_SHOW,fps);
+    if (s->stage.shared->state==WD_PREPARED) wd_child_route(&s->stage,next_route.run,next_route.retain,fps);
     if (s->stage.shared->state!=WD_PLAYING) {
         s->decision.reason=WD_STARTING;
         return;
     }
     if (s->pending) {
         Show *next=s->queued;
-        if (next) {
-            WdListInfo *info=&next->list.info;
-            int pos=wd_current(&next->sequence);
-            WdPlayback play={info->id,info->revision,pos,next->sequence.seed};
-            hr=wd_list_play(app.db,app.displays[i].key,s->wanted,play);
-        } else hr=wd_store_assign(app.db,app.displays[i].key,s->wanted);
+        hr=wd_group_write(i,s->wanted,next);
         if (FAILED(hr)) { failure(s,hr,true); return; }
         free(s->active);
         s->active=next;
@@ -285,16 +221,10 @@ static void reconcile(int i,uint64_t now)
     }
     wd_child_close(&s->player,false);
     s->player=s->stage;
-    if (s->kind==WD_VIDEO) wd_child_volume(&s->player,volume_for(i));
+    if (s->kind==WD_VIDEO) wd_child_volume(&s->player,wd_group_volume(next_route.run));
     s->stage=(WdChild){};
-    if (s->active && s->active->preserve) s->active->preserve=false;
-    else if (s->active && !s->active->timer.left && !s->active->timer.running) {
-        Show *show=s->active;
-        const WdStep *step=&show->list.steps[wd_current(&show->sequence)];
-        uint64_t media=(uint64_t)s->player.shared->source.duration/WD_MS_100NS;
-        wd_timer_set(&show->timer,wd_step_ms(step->seconds,s->kind==WD_VIDEO,media));
-    }
-    s->decision=goal;
+    wd_show_start(s);
+    s->decision=wd_route_for(app.links,i,s->kind,true,now,true).choice;
     s->broken=false;
     s->error=S_OK;
 }
@@ -306,11 +236,15 @@ static void refresh(void)
     app.rescan=false;
     uint64_t now=GetTickCount64();
     for (int i=0;i<app.count;i++) {
-        playlist_tick(i,now);
+        if (!owner(i)) continue;
+        bool switching=app.change && (app.change->mask&(1u<<i));
+        if (!switching) playlist_tick(i,now);
+        else if (app.slots[i].active) wd_timer_due(&app.slots[i].active->timer,now,false);
         reconcile(i,now);
-        if (!app.slots[i].pending) playlist_tick(i,now);
+        if (!switching && !app.slots[i].pending) playlist_tick(i,now);
     }
     app.refresh=false;
+    wd_layout_pump(now);
     notify();
 }
 
@@ -319,15 +253,20 @@ static HRESULT assign(int i,WdAssignment a)
     if (!app.displays[i].key[0]) return WD_E_DISPLAY;
     Slot *s=&app.slots[i];
     if (!a.id) {
-        HRESULT hr=wd_store_assign(app.db,app.displays[i].key,(WdAssignment){});
-        if (SUCCEEDED(hr)) reset_slot(s);
+        HRESULT hr=wd_group_write(i,(WdAssignment){},nullptr);
+        if (SUCCEEDED(hr)) {
+            unsigned members=app.links[i].members;
+            wd_reset_slot(s);
+            for (int j=0;j<app.count;j++) if (members&(1u<<j))
+                app.links[j]=(Link){.owner=j,.members=1u<<j};
+        }
         return hr;
     }
     WdSource *source=calloc(1,sizeof(*source));
     if (!source) return E_OUTOFMEMORY;
     HRESULT hr=wd_store_get(app.db,a.id,source);
     if (SUCCEEDED(hr)) {
-        clear_stage(s);
+        wd_clear_stage(s);
         s->next_kind=source->kind;
         s->wanted=a;
         s->pending=true;
@@ -357,7 +296,7 @@ static HRESULT queue_step(int i,Show *show)
     return S_OK;
 }
 
-static HRESULT begin_list(int i,WdPlayback playing)
+HRESULT wd_show_load(WdPlayback playing,int64_t asset,Show **out)
 {
     Show *show=calloc(1,sizeof(*show));
     if (!show) return E_OUTOFMEMORY;
@@ -371,7 +310,6 @@ static HRESULT begin_list(int i,WdPlayback playing)
         start=show->daily=wd_schedule(show->list.steps,info->count,local_ms(),&wait);
     } else if (playing.revision==info->revision) start=playing.position;
     else if (playing.revision) {
-        int64_t asset=app.slots[i].saved.id;
         for (unsigned j=0;j<info->count;j++) if (show->list.steps[j].asset==asset) {
             start=(int)j;
             break;
@@ -382,7 +320,15 @@ static HRESULT begin_list(int i,WdPlayback playing)
         free(show);
         return WD_E_LIST;
     }
-    return queue_step(i,show);
+    *out=show;
+    return S_OK;
+}
+
+static HRESULT begin_list(int i,WdPlayback playing)
+{
+    Show *show=nullptr;
+    HRESULT hr=wd_show_load(playing,app.slots[i].saved.id,&show);
+    return FAILED(hr) ? hr : queue_step(i,show);
 }
 
 static HRESULT move_list(int i,int direction)
@@ -410,7 +356,7 @@ static void reject_step(Slot *s,HRESULT hr)
 {
     Show *show=s->queued;
     s->queued=nullptr;
-    clear_stage(s);
+    wd_clear_stage(s);
     s->error=hr;
     if (!show->preserve && hr!=WD_E_STALE && hr!=WD_E_STORE && hr!=E_OUTOFMEMORY &&
         ++show->tried<show->list.info.count && wd_advance(&show->sequence,show->direction)) {
@@ -437,7 +383,7 @@ static void playlist_tick(int i,uint64_t now)
         return;
     }
     bool running=!s->pending && s->player.process && s->player.shared->state==WD_PLAYING &&
-                 decide(i,WD_VIDEO,true,now,0).action==WD_RUN;
+                 wd_route_for(app.links,i,WD_VIDEO,true,now,false).run!=0;
     if (!running) {
         wd_timer_due(&show->timer,now,false);
         return;
@@ -470,9 +416,11 @@ static void status(WdStatus *r,HRESULT result)
 {
     *r=(WdStatus){.result=result,.manual=app.manual,.prefs=app.prefs,.pid=GetCurrentProcessId(),
         .topology=app.topology,.count=app.count,.total=app.total,.safe=app.safe,
-        .battery=app.battery,.locked=inactive()};
+        .battery=app.battery,.locked=inactive(),.switching=app.change ? app.change->mask : 0,
+        .temporary=app.temporary};
     for (int i=0;i<app.count;i++) {
-        Slot *s=&app.slots[i];
+        Link *link=&app.links[i];
+        Slot *s=&app.slots[link->owner];
         WdChild *c=&s->player;
         WdScreen *a=&r->screen[i];
         *a=(WdScreen){.bounds=app.displays[i].bounds,.asset=s->saved,
@@ -486,17 +434,26 @@ static void status(WdStatus *r,HRESULT result)
             a->ended=s->active->ended;
         }
         if (s->queued) a->queued_list=s->queued->list.info.id;
+        a->members=link->members;
+        a->layout=link->mode;
+        if (app.change && (app.change->mask&(1u<<i))) {
+            a->pending=app.change->rows[i].asset.id;
+            a->queued_list=app.change->rows[i].playing.id;
+            a->reason=WD_STARTING;
+        } else if (a->reason!=WD_STARTING && !s->pending) a->reason=link->decision.reason;
         if (!a->available) a->reason=WD_OFFLINE;
         else if (!c->process && FAILED(s->error) && !s->pending &&
                  s->decision.action==WD_RUN) a->reason=WD_FAILURE;
-        if (c->process) {
+        if (c->process && ((unsigned)c->shared->attached&(1u<<i))) {
             a->pid=GetProcessId(c->process);
             a->vendor=c->shared->vendor;
             a->device=c->shared->device;
-            a->sound=(WdSound)c->shared->sound;
-            a->sound_error=(HRESULT)c->shared->sound_error;
-            a->audio_frames=(uint64_t)InterlockedCompareExchange64(&c->shared->audio_frames,0,0);
-            a->frames=InterlockedCompareExchange64(&c->shared->frames,0,0);
+            if ((unsigned)i==app.prefs.speaker) {
+                a->sound=(WdSound)c->shared->sound;
+                a->sound_error=(HRESULT)c->shared->sound_error;
+                a->audio_frames=(uint64_t)InterlockedCompareExchange64(&c->shared->audio_frames,0,0);
+            }
+            a->frames=InterlockedCompareExchange64(&c->shared->displayed[i],0,0);
             a->requests=InterlockedCompareExchange64(&c->shared->requests,0,0);
             a->first_us=InterlockedCompareExchange64(&c->shared->first_us,0,0);
         }
@@ -510,14 +467,17 @@ static HRESULT execute(const WdCommand *c)
     if (c->op==WD_SET || c->op==WD_CLEAR || c->op==WD_NEXT || c->op==WD_CANCEL ||
         c->op==WD_PLAY_LIST || c->op==WD_STOP_LIST || c->op==WD_PREVIOUS) {
         if (i>=app.count || (c->topology && c->topology!=app.topology)) return WD_E_DISPLAY;
+        if (app.change && (app.change->mask&(1u<<i))) wd_layout_cancel(S_OK);
+        i=app.links[i].owner;
     }
     switch (c->op) {
     case WD_STATUS: return S_OK;
+    case WD_GROUP: case WD_PROFILE: return wd_layout_request(c,false);
     case WD_OPEN: return library();
     case WD_SET: return assign(i,c->asset);
     case WD_CLEAR: return assign(i,(WdAssignment){});
     case WD_CANCEL:
-        clear_stage(&app.slots[i]);
+        wd_clear_stage(&app.slots[i]);
         app.slots[i].error=S_OK;
         return S_OK;
     case WD_GLOBAL:
@@ -544,9 +504,10 @@ static HRESULT execute(const WdCommand *c)
             bool migrate=c->prefs.gpu!=app.prefs.gpu;
             if (app.prefs.sound && (!c->prefs.sound || app.prefs.speaker!=c->prefs.speaker) &&
                 app.prefs.speaker<(unsigned)app.count)
-                wd_child_volume(&app.slots[app.prefs.speaker].player,0);
+                wd_child_volume(&app.slots[app.links[app.prefs.speaker].owner].player,0);
             app.prefs=c->prefs;
             if (migrate) for (int j=0;j<app.count;j++) {
+                if (!owner(j)) continue;
                 Slot *slot=&app.slots[j];
                 if (slot->pending && slot->next_kind==WD_VIDEO) wd_child_close(&slot->stage,false);
                 if (!slot->pending && slot->saved.id && slot->kind==WD_VIDEO)
@@ -560,9 +521,9 @@ static HRESULT execute(const WdCommand *c)
     case WD_STOP_LIST: {
         Slot *s=&app.slots[i];
         if (!s->active && !s->queued) return WD_E_REJECT;
-        HRESULT hr=wd_store_assign(app.db,app.displays[i].key,s->saved);
+        HRESULT hr=wd_group_write(i,s->saved,nullptr);
         if (SUCCEEDED(hr)) {
-            clear_stage(s);
+            wd_clear_stage(s);
             free(s->active);
             s->active=nullptr;
             s->error=S_OK;
@@ -582,6 +543,7 @@ static HRESULT execute(const WdCommand *c)
         HWND w=library_window();
         if (w && c->op==WD_REFRESH) PostMessageW(w,WD_NOTIFY,2,0);
         for (int j=0;j<app.count;j++) {
+            if (!owner(j)) continue;
             Slot *s=&app.slots[j];
             if (c->asset.id && s->saved.id==c->asset.id) restore(j);
             else if (s->queued || (s->active && !s->pending)) {
@@ -590,7 +552,7 @@ static HRESULT execute(const WdCommand *c)
                 WdPlayback p={info->id,info->revision,wd_current(&show->sequence),show->sequence.seed};
                 WdPlaylist check;
                 HRESULT hr=wd_list_load(app.db,p.id,&check);
-                if (FAILED(hr)) { clear_stage(s); s->error=hr; }
+                if (FAILED(hr)) { wd_clear_stage(s); s->error=hr; }
                 else if (check.info.revision!=p.revision) {
                     hr=begin_list(j,p);
                     if (FAILED(hr)) s->error=hr;
@@ -605,7 +567,9 @@ static HRESULT execute(const WdCommand *c)
         tray(NIM_MODIFY);
         return library();
     case WD_CLEAR_ALL:
+        wd_layout_cancel(S_OK);
         for (int j=0;j<app.count;j++) {
+            if (!owner(j)) continue;
             HRESULT hr=assign(j,(WdAssignment){});
             if (FAILED(hr)) return hr;
         }
@@ -778,16 +742,25 @@ static void loop(void)
 {
     while (!app.ending) {
         if (app.refresh) refresh();
-        HANDLE events[2+4*WD_MAX_OUTPUTS]={wd_server_event(app.server)};
+        if (app.refresh) continue;
+        HANDLE events[2+6*WD_MAX_OUTPUTS]={wd_server_event(app.server)};
         DWORD n=1;
         if (app.library) events[n++]=app.library;
         uint64_t deadline=wd_server_timeout(app.server);
         for (int i=0;i<app.count;i++) {
+            if (app.change) {
+                WdChild *stage=&app.change->slots[i].stage;
+                if (stage->process) {
+                    events[n++]=stage->process;
+                    events[n++]=stage->status;
+                    sooner(&deadline,stage->started+WD_READY_MS+1);
+                }
+            }
             Slot *s=&app.slots[i];
             if (s->player.process) {
                 events[n++]=s->player.process;
                 events[n++]=s->player.status;
-                if (s->decision.action==WD_HOLD) sooner(&deadline,s->decision.deadline);
+                sooner(&deadline,s->decision.deadline);
             }
             if (s->stage.process) {
                 events[n++]=s->stage.process;
@@ -853,7 +826,8 @@ static int start(HINSTANCE instance,bool silent,bool safe)
     wd_server_close(app.server);
     HWND ui=library_window();
     if (ui) PostMessageW(ui,WM_CLOSE,0,0);
-    for (int i=0;i<app.count;i++) reset_slot(&app.slots[i]);
+    wd_layout_cancel(S_OK);
+    for (int i=0;i<app.count;i++) wd_reset_slot(&app.slots[i]);
     wd_store_close(app.db);
     if (app.library) {
         WaitForSingleObject(app.library,550);

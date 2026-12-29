@@ -3,7 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-enum { VERSION=0x57440104, HEADER=16, FIELDS=28, LABEL_WORDS=32,
+enum { VERSION=0x57440105, HEADER=16, FIELDS=30, LABEL_WORDS=32,
        ROW=FIELDS+LABEL_WORDS, REPLY=HEADER+ROW*WD_MAX_OUTPUTS, TIMEOUT=2000 };
 typedef uint64_t Word;
 typedef enum { CONNECT, READ_REQUEST, WRITE_REPLY, ACK, RESET } Phase;
@@ -20,11 +20,16 @@ struct WdServer {
 
 bool wd_command_valid(const WdCommand *c)
 {
-    if ((unsigned)c->op>WD_CLEAR_ALL || c->index<0 || c->index>=WD_MAX_OUTPUTS ||
+    if ((unsigned)c->op>WD_PROFILE || c->index<0 || c->index>=WD_MAX_OUTPUTS ||
         (unsigned)c->manual>WD_UNLOAD || (unsigned)c->asset.fit>=WD_FIT_COUNT ||
         c->asset.matte>0xffffff || (unsigned)c->prefs.preset>WD_CUSTOM ||
         (unsigned)c->prefs.gpu>WD_GPU_SPEED || c->prefs.volume>100 || c->prefs.speaker>=WD_MAX_OUTPUTS) return false;
-    if ((c->op==WD_SET || c->op==WD_PLAY_LIST) && c->asset.id<=0) return false;
+    if ((c->op==WD_SET || c->op==WD_PLAY_LIST || c->op==WD_PROFILE) && c->asset.id<=0) return false;
+    if (c->op==WD_GROUP) {
+        if ((unsigned)c->layout>WD_SPAN || !c->members || c->members>=(1u<<WD_MAX_OUTPUTS) ||
+            !(c->members&(1u<<c->index)) || c->asset.id<0 || (c->list && !c->asset.id) ||
+            (c->layout!=WD_SINGLE && !(c->members&(c->members-1)))) return false;
+    } else if (c->layout || c->members || c->list) return false;
     if (c->op==WD_PREFS && !wd_fps_valid(c->prefs.fps)) return false;
     return true;
 }
@@ -44,12 +49,14 @@ static WdSettings settings(Word value)
 
 static bool decode(const Word *w,WdCommand *c)
 {
-    if (w[0]!=VERSION || w[1]>WD_CLEAR_ALL || w[2]>=WD_MAX_OUTPUTS || w[3]>UINT_MAX ||
+    if (w[0]!=VERSION || w[1]>WD_PROFILE || w[2]>=WD_MAX_OUTPUTS || w[3]>UINT_MAX ||
         w[4]>INT64_MAX || w[5]>=WD_FIT_COUNT || w[6]>0xffffff || w[7]>UINT32_MAX || w[8]>WD_UNLOAD)
         return false;
-    for (int i=9;i<HEADER;i++) if (w[i]) return false;
+    if (w[9]>WD_SPAN || w[10]>=(1u<<WD_MAX_OUTPUTS) || w[11]>1) return false;
+    for (int i=12;i<HEADER;i++) if (w[i]) return false;
     *c=(WdCommand){.op=(WdOperation)w[1],.index=(int)w[2],.topology=(unsigned)w[3],
-        .asset={(int64_t)w[4],(WdFit)w[5],(COLORREF)w[6]},.prefs=settings(w[7]),.manual=(WdManual)w[8]};
+        .asset={(int64_t)w[4],(WdFit)w[5],(COLORREF)w[6]},.prefs=settings(w[7]),.manual=(WdManual)w[8],
+        .layout=(WdLayout)w[9],.members=(unsigned)w[10],.list=w[11]!=0};
     return wd_command_valid(c);
 }
 
@@ -67,6 +74,8 @@ static void encode(Word *w,const WdStatus *s)
     w[8]=s->safe;
     w[9]=s->battery;
     w[10]=s->locked;
+    w[11]=s->switching;
+    w[12]=s->temporary;
     for (int i=0;i<s->count && i<WD_MAX_OUTPUTS;i++) {
         const WdScreen *a=&s->screen[i];
         Word *row=w+HEADER+i*ROW;
@@ -98,6 +107,8 @@ static void encode(Word *w,const WdStatus *s)
         row[25]=a->sound;
         row[26]=(DWORD)a->sound_error;
         row[27]=a->audio_frames;
+        row[28]=a->layout;
+        row[29]=a->members;
         static_assert(sizeof(a->label)==LABEL_WORDS*sizeof(Word));
         memcpy(row+FIELDS,a->label,sizeof(a->label));
     }
@@ -110,11 +121,12 @@ static HRESULT unpack(const Word *w,WdStatus *s)
     if (!s) return (HRESULT)w[1];
     *s=(WdStatus){.result=(HRESULT)w[1],.manual=(WdManual)w[2],.prefs=settings(w[3]),
         .pid=(DWORD)w[4],.topology=(unsigned)w[5],.count=(int)w[6],.total=(int)w[7],
-        .safe=w[8]!=0,.battery=w[9]!=0,.locked=w[10]!=0};
+        .safe=w[8]!=0,.battery=w[9]!=0,.locked=w[10]!=0,.switching=(unsigned)w[11],.temporary=w[12]};
     for (int i=0;i<s->count;i++) {
         WdScreen *a=&s->screen[i];
         const Word *r=w+HEADER+i*ROW;
-        if (r[2]>INT_MAX || r[3]>INT_MAX || r[5]>=WD_FIT_COUNT || r[8]>WD_STARTING)
+        if (r[2]>INT_MAX || r[3]>INT_MAX || r[5]>=WD_FIT_COUNT || r[8]>WD_STARTING ||
+            r[28]>WD_SPAN || r[29]>=(1u<<WD_MAX_OUTPUTS))
             return WD_E_REJECT;
         *a=(WdScreen){.bounds={(int)r[0],(int)r[1],(int)r[2],(int)r[3]},
             .asset={(int64_t)r[4],(WdFit)r[5],(COLORREF)r[6]},.pending=(int64_t)r[7],
@@ -122,7 +134,8 @@ static HRESULT unpack(const Word *w,WdStatus *s)
             .requests=r[12],.first_us=r[13],.covered=r[14]!=0,.primary=r[15]!=0,.available=r[16]!=0,
             .vendor=(unsigned)r[17],.device=(unsigned)r[18],.playlist=r[19],.queued_list=r[20],
             .position=(unsigned)r[21],.steps=(unsigned)r[22],.remaining=r[23],.ended=r[24]!=0,
-            .sound=(WdSound)r[25],.sound_error=(HRESULT)r[26],.audio_frames=r[27]};
+            .sound=(WdSound)r[25],.sound_error=(HRESULT)r[26],.audio_frames=r[27],
+            .layout=(WdLayout)r[28],.members=(unsigned)r[29]};
         memcpy(a->label,r+FIELDS,sizeof(a->label));
         a->label[WD_LEN(a->label)-1]=0;
     }
@@ -198,7 +211,7 @@ HRESULT wd_call(WdCommand c,WdStatus *reply)
     }
     HANDLE event=CreateEventW(nullptr,TRUE,FALSE,nullptr);
     Word request[HEADER]={VERSION,c.op,c.index,c.topology,c.asset.id,c.asset.fit,c.asset.matte,
-                          options(c.prefs),c.manual};
+                          options(c.prefs),c.manual,c.layout,c.members,c.list};
     Word response[REPLY];
     HRESULT hr=WD_E_TIMEOUT;
     if (event && SetNamedPipeHandleState(pipe,&mode,nullptr,nullptr) &&

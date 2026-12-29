@@ -224,7 +224,7 @@ endif()
 
 add_library(wd_ipc STATIC src/ipc.c)
 target_link_libraries(wd_ipc PUBLIC wd_core)
-add_executable(WallpaperDesk WIN32 src/controller.c)
+add_executable(WallpaperDesk WIN32 src/controller.c src/layout.c)
 target_link_libraries(WallpaperDesk PRIVATE wd_ipc wd_child wd_desktop wd_store wtsapi32)
 add_dependencies(WallpaperDesk DeskPhoto DeskVideo)
 

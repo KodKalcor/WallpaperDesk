@@ -14,6 +14,8 @@ static int usage(int error)
           "  wdctl add FILE [FILE ...] | list | favorite ID on|off | remove ID\n"
           "  wdctl apply SCREEN ID [cover|contain|stretch|center] [RRGGBB]\n"
           "  wdctl clear SCREEN | cancel SCREEN | next SCREEN | previous SCREEN\n"
+          "  wdctl group single|duplicate|span 1,2|all [ID [FIT [RRGGBB]] | playlist ID]\n"
+          "  wdctl profile list | save NAME | apply ID | delete ID\n"
           "  wdctl playlist list | create NAME [loop|shuffle|once|daily] | show ID\n"
           "  wdctl playlist import NAME FILE.wdlist | export ID FILE.wdlist\n"
           "  wdctl playlist rename ID NAME | mode ID MODE | delete ID\n"
@@ -54,18 +56,19 @@ static void status(const WdStatus *s)
 {
     const char *reasons[]={"running","system","offline","session","unloaded","game",
                            "manual","power","covered","error","starting"};
+    const char *layouts[]={"single","duplicate","span"};
     const char *audio[]={"off","opening","playing","no_track","error"};
     const char *modes[]={"auto","pause","unload"};
     const char *presets[]={"balanced","eco","game","custom"};
     printf("{\"version\":\"%s\",\"pid\":%lu,\"mode\":\"%s\",\"safe\":%d,\"locked\":%d,"
            "\"battery\":%d,\"preset\":\"%s\",\"fps\":%d,\"limit\":%d,\"pause_covered\":%d,"
            "\"pause_battery\":%d,\"autostart\":%d,\"gpu\":\"%s\",\"detected\":%d,"
-           "\"sound\":%d,\"volume\":%u,\"speaker\":%u,\"screens\":[",
+           "\"sound\":%d,\"volume\":%u,\"speaker\":%u,\"switching\":%u,\"temporary_profile\":%lld,\"screens\":[",
         WD_VERSION,s->pid,modes[s->manual],s->safe,s->locked,s->battery,
         (unsigned)s->prefs.preset<WD_LEN(presets) ? presets[s->prefs.preset] : "unknown",
         s->prefs.fps,wd_limit(s->prefs),s->prefs.pause_covered,s->prefs.pause_battery,
         s->prefs.autostart,(unsigned)s->prefs.gpu<WD_LEN(policies) ? policies[s->prefs.gpu] : "unknown",s->total,
-        s->prefs.sound,s->prefs.volume,s->prefs.speaker+1);
+        s->prefs.sound,s->prefs.volume,s->prefs.speaker+1,s->switching,s->temporary);
     for (int i=0;i<s->count;i++) {
         const WdScreen *a=&s->screen[i];
         if (i) putchar(',');
@@ -74,12 +77,14 @@ static void status(const WdStatus *s)
             "\"covered\":%d,\"pid\":%lu,\"frames\":%lld,\"requests\":%lld,\"first_us\":%lld,"
             "\"vendor\":%u,\"device\":%u,\"playlist\":%lld,\"queued_list\":%lld,"
             "\"position\":%u,\"steps\":%u,\"remaining_ms\":%llu,\"ended\":%d,"
-            "\"audio\":\"%s\",\"audio_frames\":%llu,\"audio_error\":\"0x%08lX\"}",
+            "\"audio\":\"%s\",\"audio_frames\":%llu,\"audio_error\":\"0x%08lX\","
+            "\"x\":%d,\"y\":%d,\"layout\":\"%s\",\"members\":%u}",
             i+1,a->primary,a->bounds.w,a->bounds.h,a->available,a->asset.id,a->pending,
             reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us,a->vendor,a->device,
             a->playlist,a->queued_list,a->position,a->steps,a->remaining,a->ended,
             (unsigned)a->sound<WD_LEN(audio) ? audio[a->sound] : "error",
-            (unsigned long long)a->audio_frames,(DWORD)a->sound_error);
+            (unsigned long long)a->audio_frames,(DWORD)a->sound_error,
+            a->bounds.x,a->bounds.y,layouts[a->layout],a->members);
     }
     puts("]}");
 }
@@ -335,11 +340,114 @@ static int playlist_command(int argc,WCHAR **args)
     return rc;
 }
 
+static bool parse_assignment(int count,WCHAR **args,WdAssignment *asset)
+{
+    if (count<1 || count>3 || (asset->id=number(args[0]))<=0) return false;
+    if (count>=2) {
+        int f=index_of(args[1],fits,WD_LEN(fits));
+        if (f<0) return false;
+        asset->fit=(WdFit)f;
+    }
+    if (count==3) {
+        if (wcslen(args[2])!=6 || wcsspn(args[2],L"0123456789abcdefABCDEF")!=6) return false;
+        DWORD color=wcstoul(args[2],nullptr,16);
+        asset->matte=RGB(color>>16,color>>8,color);
+    }
+    return true;
+}
+
+static int group_command(int argc,WCHAR **args)
+{
+    const WCHAR *modes[]={L"single",L"duplicate",L"span"};
+    if (argc<4) return usage(2);
+    int layout=index_of(args[2],modes,WD_LEN(modes));
+    if (layout<0) return usage(2);
+    WdCommand c={.op=WD_GROUP,.layout=(WdLayout)layout};
+    bool all=!wcscmp(args[3],L"all");
+    if (!all) {
+        const WCHAR *p=args[3];
+        while (*p) {
+            if (*p<L'1' || *p>L'0'+WD_MAX_OUTPUTS) return usage(2);
+            int i=*p++-L'1';
+            if (!c.members) c.index=i;
+            if (c.members&(1u<<i)) return usage(2);
+            c.members|=1u<<i;
+            if (*p && (*p++!=L',' || !*p)) return usage(2);
+        }
+        if (!c.members) return usage(2);
+    }
+    if (argc==6 && !wcscmp(args[4],L"playlist")) {
+        c.list=true;
+        if ((c.asset.id=number(args[5]))<=0) return usage(2);
+    } else if (argc>4 && !parse_assignment(argc-4,args+4,&c.asset)) return usage(2);
+    WdStatus s;
+    HRESULT hr=wd_call((WdCommand){},&s);
+    if (FAILED(hr)) return error_code(hr);
+    if (all) c.members=(1u<<s.count)-1;
+    c.topology=s.topology;
+    if (!wd_command_valid(&c)) return usage(2);
+    hr=wd_call(c,&s);
+    if (FAILED(hr)) return error_code(hr);
+    status(&s);
+    return 0;
+}
+
+static int profile_command(int argc,WCHAR **args)
+{
+    if (argc<3 || argc>4) return usage(2);
+    bool save=!wcscmp(args[2],L"save"),list=!wcscmp(args[2],L"list");
+    bool apply=!wcscmp(args[2],L"apply"),remove=!wcscmp(args[2],L"delete");
+    if (!(save || list || apply || remove) || argc!=(list ? 3 : 4)) return usage(2);
+    int64_t id=0;
+    if ((remove || apply) && (id=number(args[3]))<=0) return usage(2);
+    WdStatus s;
+    if (apply) {
+        HRESULT hr=wd_call((WdCommand){.op=WD_PROFILE,.asset={.id=id}},&s);
+        if (FAILED(hr)) return error_code(hr);
+        status(&s);
+        return 0;
+    }
+    WdStore *db=wd_store_open();
+    if (!db) return error_code(WD_E_STORE);
+    HRESULT hr=S_OK;
+    if (save) {
+        if (SUCCEEDED(wd_call((WdCommand){},&s))) {
+            if (s.switching || s.temporary) hr=WD_E_BUSY;
+            for (int i=0;i<s.count;i++) if (s.screen[i].pending) hr=WD_E_BUSY;
+        }
+        WdOutput outputs[WD_MAX_OUTPUTS]={};
+        int count=wd_outputs(outputs);
+        if (SUCCEEDED(hr)) hr=wd_profile_save(db,args[3],outputs,count>WD_MAX_OUTPUTS ? WD_MAX_OUTPUTS : count,&id);
+        if (SUCCEEDED(hr)) printf("{\"id\":%lld}\n",id);
+    } else if (remove) {
+        hr=wd_profile_delete(db,id);
+        if (SUCCEEDED(hr)) puts("{\"ok\":true}");
+    } else {
+        WdProfiles all={};
+        hr=wd_profiles(db,&all);
+        if (SUCCEEDED(hr)) {
+            putchar('[');
+            for (unsigned i=0;i<all.count;i++) {
+                WdProfile *p=&all.items[i];
+                printf("%s{\"id\":%lld,\"name\":",i ? "," : "",p->id);
+                string(p->name);
+                printf(",\"screens\":%u}",p->screens);
+            }
+            puts("]");
+        }
+        wd_profiles_free(&all);
+    }
+    wd_store_close(db);
+    return error_code(hr);
+}
+
 static int run(int argc,WCHAR **args)
 {
     if (argc<2 || !wcscmp(args[1],L"help") || !wcscmp(args[1],L"--help")) return usage(0);
     const WCHAR *op=args[1];
     if (!wcscmp(op,L"gpu")) return adapters(argc,args);
+    if (!wcscmp(op,L"group")) return group_command(argc,args);
+    if (!wcscmp(op,L"profile")) return profile_command(argc,args);
     if (!wcscmp(op,L"playlist")) return playlist_command(argc,args);
     if (argc==2 && !wcscmp(op,L"--remove-startup"))
         return wd_autostart_enabled() && !wd_autostart(false);
@@ -419,17 +527,7 @@ static int run(int argc,WCHAR **args)
         else if (argc==3 && !wcscmp(op,L"previous")) c.op=WD_PREVIOUS;
         else if (argc>=4 && argc<=6 && !wcscmp(op,L"apply")) {
             c.op=WD_SET;
-            c.asset.id=number(args[3]);
-            if (argc>=5) {
-                int fit=index_of(args[4],fits,WD_LEN(fits));
-                if (fit<0) return usage(2);
-                c.asset.fit=(WdFit)fit;
-            }
-            if (argc==6) {
-                if (wcslen(args[5])!=6 || wcsspn(args[5],L"0123456789abcdefABCDEF")!=6) return usage(2);
-                DWORD color=wcstoul(args[5],nullptr,16);
-                c.asset.matte=RGB(color>>16,color>>8,color);
-            }
+            if (!parse_assignment(argc-3,args+3,&c.asset)) return usage(2);
         } else return usage(2);
     }
     if (!wd_command_valid(&c)) return usage(2);
