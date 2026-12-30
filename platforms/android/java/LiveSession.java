@@ -17,10 +17,17 @@ import android.view.Surface;
 
 import java.io.IOException;
 
-// Confined to a single Looper, including all SurfaceTexture and EGL operations.
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+// All MediaPlayer, SurfaceTexture and EGL calls run on the engine's looper.
+// Only still-image decoding runs elsewhere, so a slow document provider
+// cannot stall the outgoing movie while the next scene is being prepared.
 final class LiveSession {
     private static final AudioAttributes MEDIA = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build();
+    private static final int UNITY = 65536;
     private static LiveSession owner;
     private final Context context;
     private final Handler work;
@@ -30,19 +37,204 @@ final class LiveSession {
     private final float[] matrix = new float[16];
     private final Runnable advance = this::resume;
     private final Runnable unload = this::dropSurface;
-    private final Runnable timeout = this::failed;
+    private final Runnable dissolve = this::blend;
+    private final ThreadPoolExecutor photos = new ThreadPoolExecutor(0, 1, 1, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>());
 
     private Show show;
     private boolean dark;
     private Runnable unavailable;
     void onUnavailable(Runnable listener) { unavailable = listener; }
-    private long deck, graphics;
+    private long deck, graphics, nextFrame;
     private Surface surface;
-    private int index = -1, width, height, imageWidth, imageHeight, offset, rate;
-    private boolean visible, manual, accepted, shown, playing, prepared, seeking, closed, granted;
-    private MediaPlayer player;
-    private SurfaceTexture texture;
+    private int index = -1, width, height, rate, weight = -1;
+    private boolean visible, manual, accepted, shown, closed, granted;
+    private Layer front, back;
     private AudioFocusRequest focus;
+    private int requestId;
+
+    private final class Layer {
+        final int slot, item;
+        final Show.Step step;
+        final Runnable timeout = () -> failed(this);
+        MediaPlayer player;
+        SurfaceTexture texture;
+        int w, h, offset;
+        boolean loading, prepared, playing, seeking, ready, hasSound;
+        volatile int generation;
+
+        Layer(int slot, int item) {
+            this.slot = slot;
+            this.item = item;
+            step = show.steps.get(item);
+        }
+
+        boolean current() { return this == front || this == back; }
+
+        void arm() {
+            work.removeCallbacks(timeout);
+            if (!ready && active()) work.postDelayed(timeout, 15000);
+        }
+
+        void load() {
+            if (loading || ready || !active()) return;
+            loading = true;
+            arm();
+            try {
+                if (step.video) movie();
+                else {
+                    final int id = generation, outW = width, outH = height;
+                    photos.execute(() -> {
+                        if (generation != id) return;
+                        Bitmap decoded = null;
+                        try { decoded = Pictures.decode(context, step, outW, outH, false); }
+                        catch (IOException | RuntimeException | OutOfMemoryError ignored) {}
+                        final Bitmap image = decoded;
+                        if (generation != id || !work.post(() -> {
+                            try {
+                                if (generation != id || !current() || closed) return;
+                                if (image != null && Native.photo(graphics, slot, image, step.fit)) available();
+                                else failed(this);
+                            } finally { if (image != null) image.recycle(); }
+                        })) {
+                            if (image != null) image.recycle();
+                        }
+                    });
+                }
+            } catch (IOException | RuntimeException | OutOfMemoryError problem) { failed(this); }
+        }
+
+        void movie() throws IOException {
+            int id = Native.texture(graphics, slot);
+            if (id == 0) throw new IOException("texture");
+            texture = new SurfaceTexture(id);
+            texture.setOnFrameAvailableListener(this::frame, work);
+            player = new MediaPlayer();
+            Surface output = new Surface(texture);
+            try { player.setSurface(output); } finally { output.release(); }
+            player.setAudioAttributes(MEDIA);
+            player.setVolume(0, 0);
+            player.setScreenOnWhilePlaying(false);
+            try (AssetFileDescriptor fd = step.descriptor(context)) { player.setDataSource(fd); }
+            player.setOnErrorListener((p, what, extra) -> {
+                if (player == p) failed(this);
+                return true;
+            });
+            player.setOnVideoSizeChangedListener((p, width, height) -> {
+                if (player == p && width > 0 && height > 0) { w = width; h = height; }
+            });
+            player.setOnPreparedListener(p -> {
+                if (player != p) return;
+                prepared = true;
+                try {
+                    p.setLooping(true);
+                    w = p.getVideoWidth();
+                    h = p.getVideoHeight();
+                    for (MediaPlayer.TrackInfo track : p.getTrackInfo())
+                        if (track.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) hasSound = true;
+                } catch (RuntimeException ignored) {}
+                if (active()) play();
+            });
+            player.setOnSeekCompleteListener(p -> {
+                if (player != p || !seeking) return;
+                seeking = false;
+                offset = 0;
+                if (active()) play();
+            });
+            player.prepareAsync();
+        }
+
+        void play() {
+            if (!prepared || seeking || playing || !active()) return;
+            if (ready && (manual || (this == back && weight < 0))) return;
+            try {
+                if (offset > 0) {
+                    seeking = true;
+                    try {
+                        player.seekTo((long)offset, MediaPlayer.SEEK_CLOSEST);
+                        return;
+                    } catch (IllegalArgumentException | UnsupportedOperationException unsupported) {
+                        seeking = false;
+                        offset = 0;
+                    }
+                }
+                player.start();
+                playing = true;
+            } catch (RuntimeException e) { failed(this); }
+        }
+
+        void frame(SurfaceTexture input) {
+            if (texture != input || !active() || !playing) return;
+            try {
+                input.updateTexImage();
+                if (w <= 0 || h <= 0) return;
+                input.getTransformMatrix(matrix);
+                int result = Native.frame(graphics, slot, matrix, w, h, step.fit, rate, input.getTimestamp(), !ready);
+                if (result < 0) failed(this);
+                else if (result == 1) {
+                    if (!ready) available();
+                    else if (this == front && shown && weight < 0 && !Native.present(graphics, slot, 0))
+                        failed(this);
+                }
+            } catch (RuntimeException e) { failed(this); }
+        }
+
+        void available() {
+            work.removeCallbacks(timeout);
+            loading = false;
+            ready = true;
+            // Keep the first decoded frame in its original external texture.
+            // Never play the incoming sound or advance its time in preroll.
+            if (this == back || !visible || (back != null && !shown)) pause();
+            if (this == back) Native.stage(deck, step.video, duration(), now(), !front.step.video);
+            if (active()) resume();
+        }
+
+        void pause() {
+            work.removeCallbacks(timeout);
+            if (playing && player != null) {
+                try { player.pause(); } catch (IllegalStateException ignored) {}
+                playing = false;
+            }
+        }
+
+        void volume(float value) {
+            if (prepared && hasSound) {
+                try { player.setVolume(value, value); } catch (IllegalStateException ignored) {}
+            }
+        }
+
+        int duration() {
+            if (prepared) try { return Math.max(0, player.getDuration()); } catch (RuntimeException ignored) {}
+            return 0;
+        }
+
+        int position() {
+            if (prepared && !seeking) {
+                try { return Math.max(0, player.getCurrentPosition()); }
+                catch (RuntimeException ignored) {}
+            }
+            return offset;
+        }
+
+        void release() {
+            ++generation;
+            work.removeCallbacks(timeout);
+            offset = position();
+            if (player != null) {
+                MediaPlayer old = player;
+                player = null;
+                old.release();
+            }
+            if (texture != null) {
+                texture.setOnFrameAvailableListener(null);
+                texture.release();
+                texture = null;
+            }
+            if (graphics != 0) Native.discard(graphics, slot);
+            loading = prepared = seeking = playing = ready = hasSound = false;
+        }
+    }
 
     LiveSession(Context application, Handler handler, boolean inPreview) {
         context = application;
@@ -57,6 +249,8 @@ final class LiveSession {
         int mode = context.getResources().getConfiguration().uiMode;
         return (mode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
+
+    static long now() { return SystemClock.elapsedRealtime(); }
 
     void appearance(boolean darkNow) {
         if (closed || dark == darkNow) return;
@@ -73,32 +267,24 @@ final class LiveSession {
 
     void configure(Show snapshot) {
         if (closed) return;
-        // A preferences-only save must not recreate the decoder, replay the
-        // first playlist step or restart its countdown.
         if (show != null && index >= 0 && show.samePlaylist(snapshot)) {
-            int previous = show.volume;
             boolean changed = show.unloadSeconds != snapshot.unloadSeconds;
+            if (show.fadeMs != snapshot.fadeMs && back != null && weight < 0) cancel();
             show = snapshot;
             if (changed && !visible) scheduleUnload();
-            if (active()) {
-                if (previous != show.volume && playing) {
-                    if (show.volume == 0) dropAudio();
-                    else if (focus == null) audio();
-                    else gain(granted);
-                }
-                resume();
-            }
+            if (show.volume == 0) dropAudio();
+            if (active()) resume();
             return;
         }
-        work.removeCallbacks(unload);
         stopMedia();
+        front = back = null;
         Native.dispose(deck);
         show = snapshot;
         deck = show.createDeck();
         Native.appearance(deck, dark);
         index = Native.start(deck, show.mode, (int)System.nanoTime(), -1, Show.local());
         accepted = false;
-        offset = 0;
+        weight = -1;
         resume();
         if (!visible) scheduleUnload();
     }
@@ -113,7 +299,7 @@ final class LiveSession {
     }
 
     void detach() {
-        if (deck != 0) Native.tick(deck, SystemClock.elapsedRealtime(), Show.local(), false);
+        if (deck != 0) Native.tick(deck, now(), Show.local(), false, show.fadeMs);
         dropSurface();
         surface = null;
     }
@@ -123,8 +309,7 @@ final class LiveSession {
     void manualPause() { setVisibility(false, true); }
 
     private void setVisibility(boolean active, boolean hold) {
-        if (closed) return;
-        if (visible == active && manual == hold) return;
+        if (closed || (visible == active && manual == hold)) return;
         visible = active;
         manual = hold;
         work.removeCallbacks(unload);
@@ -133,19 +318,16 @@ final class LiveSession {
             return;
         }
         work.removeCallbacks(advance);
-        work.removeCallbacks(timeout);
-        Native.tick(deck, SystemClock.elapsedRealtime(), Show.local(), false);
+        work.removeCallbacks(dissolve);
+        if (deck != 0) Native.tick(deck, now(), Show.local(), false, show.fadeMs);
         dropAudio();
-        freeze();
+        if (front != null) front.pause();
+        if (back != null) {
+            back.pause();
+            if (show.mode == Show.DAILY && !manual) cancel();
+        }
         if (manual && !shown) resume();
         else scheduleUnload();
-    }
-
-    private void freeze() {
-        if (playing) {
-            try { player.pause(); } catch (IllegalStateException e) { stopMedia(); }
-            playing = false;
-        }
     }
 
     private void scheduleUnload() {
@@ -157,10 +339,16 @@ final class LiveSession {
     void next() { if (show != null && show.gestures) move(1); }
 
     void move(int direction) {
-        if (active() && show.steps.size() > 1) {
-            int target = Native.move(deck, direction);
-            if (target >= 0) change(target);
+        if (!active() || !shown || show.steps.size() <= 1) return;
+        if (back != null) {
+            if (weight >= UNITY / 2 && back.ready) {
+                if (!Native.present(graphics, front.slot, UNITY)) { failed(back); return; }
+                promote();
+            } else cancel();
         }
+        int target = Native.move(deck, direction, now(), show.fadeMs);
+        if (target >= 0) stage(target);
+        else schedule();
     }
 
     private boolean active() {
@@ -180,186 +368,168 @@ final class LiveSession {
             if (unavailable != null) unavailable.run();
             return;
         }
-        long now = SystemClock.elapsedRealtime();
-        // A restored video needs another asynchronous prepare and seek.
-        // Keep elapsed-time playlists frozen until a new frame is visible.
-        boolean advanceNow = !manual && (!accepted || shown || show.mode == Show.DAILY || show.mode == Show.THEME);
-        int target = Native.tick(deck, now, Show.local(), advanceNow);
-        if (target >= 0) {
-            change(target);
+        if (front == null) front = new Layer(0, index);
+        if (!front.ready || (!shown && back != null && !back.ready)) {
+            // A recreated surface needs both decoded frames and both seeks
+            // before a paused dissolve can resume from its original point.
+            for (Layer layer : new Layer[]{front, back}) {
+                if (layer == null || !layer.current() || layer.ready) continue;
+                if (!layer.loading) layer.load();
+                else { layer.arm(); layer.play(); }
+            }
             return;
         }
-        if (!shown && player == null) {
-            load();
-        } else if (player != null && !playing) {
-            armTimeout();
-            if (prepared) play();
+        if (!shown) {
+            if (!Native.present(graphics, front.slot, Math.max(0, weight))) { failed(front); return; }
+            shown = true;
+            if (!accepted) {
+                Native.ready(deck, front.step.video, front.duration(), now(), Show.local());
+                accepted = true;
+            }
+            // A lone photo never needs another swap while its surface survives.
+            if (!front.step.video && show.steps.size() == 1) Native.discard(graphics, front.slot);
         }
-        schedule();
+        if (manual) {
+            Native.tick(deck, now(), Show.local(), false, show.fadeMs);
+            front.pause();
+            if (back != null) back.pause();
+            return;
+        }
+        int target = Native.tick(deck, now(), Show.local(), true, show.fadeMs);
+        front.play();
+        if (front == null) return;
+        audio();
+        if (target >= 0) stage(target);
+        else if (back == null) schedule();
+        else if (back.ready) blend();
+        else {
+            if (!back.loading) back.load();
+            else { back.arm(); back.play(); }
+        }
     }
 
     private void schedule() {
         work.removeCallbacks(advance);
         if (!active() || !shown) return;
-        int delay = Native.delay(deck, SystemClock.elapsedRealtime());
+        int delay = Native.delay(deck, now(), show.fadeMs);
         if (delay >= 0) work.postDelayed(advance, delay);
     }
 
-    private void change(int target) {
-        stopMedia();
-        accepted = false;
-        offset = 0;
-        index = target;
-        if (index >= 0 && active()) load();
+    private void stage(int target) {
+        work.removeCallbacks(advance);
+        weight = -1;
+        back = new Layer(1 - front.slot, target);
+        back.load();
     }
 
-    private void failed() {
-        stopMedia();
-        if (!active()) return;
-        Log.w("WallpaperDesk", "Cannot display step " + (index + 1));
-        index = Native.skip(deck);
-        accepted = false;
-        offset = 0;
-        // Never recurse for a long sequence of unavailable documents.
+    private void blend() {
+        work.removeCallbacks(dissolve);
+        if (!active() || !shown || back == null || !back.ready) return;
+        long time = now();
+        int at = Native.weight(deck, time);
+        if (at < 0) { schedule(); return; }
+        boolean beginning = weight < 0;
+        weight = at;
+        if (beginning || !back.playing && back.step.video) {
+            nextFrame = time;
+            back.play();
+            if (back == null) return;
+            audio();
+        }
+        if (granted) gain(true);
+        if (at == UNITY || time >= nextFrame) {
+            if (at > 0 && !Native.present(graphics, front.slot, at)) { failed(back); return; }
+            nextFrame = time + (1000 + rate / 2) / rate;
+        }
+        if (at == UNITY) {
+            promote();
+            schedule();
+            return;
+        }
+        long wait = Math.max(1, nextFrame - now());
+        if (granted) wait = Math.min(16, wait);
+        int left = Native.delay(deck, now(), show.fadeMs);
+        work.postDelayed(dissolve, Math.min(wait, Math.max(1, left)));
+    }
+
+    private void promote() {
+        work.removeCallbacks(dissolve);
+        Native.commit(deck, now(), Show.local());
+        Layer old = front;
+        front = back;
+        back = null;
+        weight = -1;
+        index = front.item;
+        old.release();
+        audio();
+    }
+
+    private void cancel() {
+        work.removeCallbacks(dissolve);
+        if (back == null) return;
+        Native.cancel(deck);
+        Layer old = back;
+        back = null;
+        weight = -1;
+        old.release();
+        if (shown && active() && front.ready) Native.present(graphics, front.slot, 0);
+        audio();
+    }
+
+    private void failed(Layer bad) {
+        if (!bad.current() || closed) return;
+        Log.w("WallpaperDesk", "Cannot display step " + (bad.item + 1));
+        work.removeCallbacks(dissolve);
+        if (bad == back) {
+            back = null;
+            weight = -1;
+            bad.release();
+            int target = Native.skip(deck, now());
+            if (target >= 0) back = new Layer(1 - front.slot, target);
+            if (active() && shown && front.ready) Native.present(graphics, front.slot, 0);
+            audio();
+        } else {
+            if (back != null && back.ready && active() && Native.present(graphics, front.slot, UNITY)) {
+                promote();
+                shown = true;
+            } else {
+                cancel();
+                dropAudio();
+                front = null;
+                bad.release();
+                index = Native.skip(deck, now());
+                accepted = shown = false;
+            }
+        }
+        // Never recurse through a long sequence of unavailable documents.
         if (index >= 0) work.post(advance);
         else if (unavailable != null) unavailable.run();
     }
 
-    private void displayed(long duration) {
-        work.removeCallbacks(timeout);
-        shown = true;
-        if (!accepted) {
-            Native.ready(deck, player != null, duration, SystemClock.elapsedRealtime(), Show.local());
-            accepted = true;
-        }
-        if (manual) {
-            Native.tick(deck, SystemClock.elapsedRealtime(), Show.local(), false);
-            freeze();
-            return;
-        }
-        if (active()) {
-            int target = Native.tick(deck, SystemClock.elapsedRealtime(), Show.local(), true);
-            if (target >= 0) { change(target); return; }
-        }
-        schedule();
-    }
-
-    private void armTimeout() {
-        work.removeCallbacks(timeout);
-        if (!shown && active()) work.postDelayed(timeout, 15000);
-    }
-
-    private void load() {
-        Show.Step step = show.steps.get(index);
-        try {
-            if (step.video) {
-                movie(step);
-                return;
-            }
-            Bitmap image = Pictures.decode(context, step, width, height, false);
-            boolean ok;
-            try { ok = Native.photo(graphics, image, step.fit); }
-            finally { image.recycle(); }
-            if (ok) displayed(0); else failed();
-        } catch (IOException | RuntimeException | OutOfMemoryError problem) {
-            failed();
-        }
-    }
-
-    private void movie(Show.Step step) throws IOException {
-        int id = Native.texture(graphics);
-        if (id == 0) throw new IOException("texture");
-        texture = new SurfaceTexture(id);
-        texture.setOnFrameAvailableListener(this::frame, work);
-        player = new MediaPlayer();
-        Surface output = new Surface(texture);
-        try { player.setSurface(output); } finally { output.release(); }
-        player.setAudioAttributes(MEDIA);
-        player.setVolume(0, 0);
-        player.setScreenOnWhilePlaying(false);
-        try (AssetFileDescriptor fd = step.descriptor(context)) { player.setDataSource(fd); }
-        player.setOnErrorListener((p, what, extra) -> {
-            if (player == p) failed();
-            return true;
-        });
-        player.setOnVideoSizeChangedListener((p, w, h) -> {
-            if (player == p && w > 0 && h > 0) { imageWidth = w; imageHeight = h; }
-        });
-        player.setOnPreparedListener(p -> {
-            if (player != p) return;
-            prepared = true;
-            if (active()) play();
-        });
-        player.setOnSeekCompleteListener(p -> {
-            if (player != p || !seeking) return;
-            seeking = false;
-            offset = 0;
-            if (active()) play();
-        });
-        armTimeout();
-        player.prepareAsync();
-    }
-
-    private void play() {
-        if (seeking || playing || !prepared || !active()) return;
-        try {
-            player.setLooping(true);
-            imageWidth = player.getVideoWidth();
-            imageHeight = player.getVideoHeight();
-            if (offset > 0) {
-                seeking = true;
-                try {
-                    player.seekTo((long)offset, MediaPlayer.SEEK_CLOSEST);
-                    return;
-                } catch (IllegalArgumentException | UnsupportedOperationException unsupported) {
-                    seeking = false;
-                    offset = 0;
-                }
-            }
-            if (!manual) audio();
-            player.start();
-            playing = true;
-        } catch (RuntimeException e) { failed(); }
-    }
-
-    private void frame(SurfaceTexture input) {
-        if (texture != input || !active() || !playing) return;
-        try {
-            input.updateTexImage();
-            if (imageWidth <= 0 || imageHeight <= 0) return;
-            input.getTransformMatrix(matrix);
-            int result = Native.frame(graphics, matrix, imageWidth, imageHeight,
-                    show.steps.get(index).fit, rate, input.getTimestamp(), !shown);
-            if (result < 0) failed();
-            else if (result == 1 && !shown) displayed(player.getDuration());
-        } catch (RuntimeException e) { failed(); }
-    }
-
     private void gain(boolean allowed) {
         granted = allowed;
-        if (player == null) return;
-        float value = granted && active() ? show.volume * 0.01f : 0;
-        try { player.setVolume(value, value); } catch (IllegalStateException ignored) {}
+        float value = granted && active() && !manual ? show.volume * 0.01f : 0;
+        float incoming = Math.max(0, weight) / (float)UNITY;
+        if (front != null) front.volume(value * (1 - incoming));
+        if (back != null) back.volume(value * incoming);
     }
 
     private void audio() {
-        if (preview || manual || show.volume == 0 || sound == null) return;
-        boolean hasTrack = false;
-        try {
-            for (MediaPlayer.TrackInfo track : player.getTrackInfo()) {
-                if (track.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) hasTrack = true;
-            }
-        } catch (RuntimeException ignored) { return; }
-        if (!hasTrack) return;
+        boolean hasTrack = (front != null && front.hasSound) || (back != null && weight >= 0 && back.hasSound);
+        if (!hasTrack || preview || !visible || manual || show.volume == 0 || sound == null) {
+            dropAudio();
+            return;
+        }
+        if (focus != null) { gain(granted); return; }
         synchronized (LiveSession.class) {
             if (owner != null && owner != this) return;
             owner = this;
         }
-        final MediaPlayer source = player;
+        final int request = ++requestId;
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(MEDIA).setWillPauseWhenDucked(true)
                 .setOnAudioFocusChangeListener(change -> {
-                    if (source != player || focus == null) return;
+                    if (requestId != request || focus == null) return;
                     if (change == AudioManager.AUDIOFOCUS_LOSS) dropAudio();
                     else gain(change == AudioManager.AUDIOFOCUS_GAIN);
                 }, work).build();
@@ -378,35 +548,22 @@ final class LiveSession {
     }
 
     private void stopMedia() {
+        work.removeCallbacks(unload);
         work.removeCallbacks(advance);
-        work.removeCallbacks(timeout);
+        work.removeCallbacks(dissolve);
         dropAudio();
-        if (player != null) {
-            MediaPlayer old = player;
-            player = null;
-            old.release();
-        }
-        if (texture != null) {
-            texture.setOnFrameAvailableListener(null);
-            texture.release();
-            texture = null;
-        }
-        prepared = seeking = playing = shown = false;
+        if (front != null) front.release();
+        if (back != null) back.release();
+        shown = false;
     }
 
     boolean resident() { return graphics != 0; }
-
-    int position() {
-        if (prepared && player != null && !seeking) {
-            try { return Math.max(0, player.getCurrentPosition()); }
-            catch (RuntimeException ignored) {}
-        }
-        return offset;
-    }
+    int position() { return front == null ? 0 : front.position(); }
+    int incomingPosition() { return back == null ? 0 : back.position(); }
+    int opacity() { return weight; }
+    int selected() { return index; }
 
     private void dropSurface() {
-        work.removeCallbacks(unload);
-        offset = position();
         stopMedia();
         Native.release(graphics);
         graphics = 0;
@@ -415,6 +572,8 @@ final class LiveSession {
     void close() {
         closed = true;
         dropSurface();
+        photos.shutdownNow();
+        front = back = null;
         Native.dispose(deck);
         deck = 0;
     }

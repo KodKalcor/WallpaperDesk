@@ -12,13 +12,22 @@
 #define GRAPHICS ((Graphics *)(intptr_t)handle)
 
 typedef struct {
+    GLuint texture;
+    int width,height;
+    WdFit fit;
+    bool movie;
+    float transform[16];
+    WdCadence cadence;
+    int64_t last_pts;
+} Layer;
+
+typedef struct {
     ANativeWindow *window;
     EGLDisplay display;
     EGLSurface surface;
     EGLContext context;
-    GLuint photo,video,external;
-    WdCadence cadence;
-    int64_t last_pts;
+    GLuint photo,video;
+    Layer layer[2];
 } Graphics;
 
 // The actual wallpaper and a system preview can coexist in one process.
@@ -140,28 +149,41 @@ JNIEXPORT void JNICALL ENTRY(release)(JNIEnv *env,jclass type,jlong handle)
     destroy(GRAPHICS);
 }
 
-JNIEXPORT jint JNICALL ENTRY(texture)(JNIEnv *env,jclass type,jlong handle)
+static void discard(Layer *l)
+{
+    if (l->texture) glDeleteTextures(1,&l->texture);
+    *l=(Layer){};
+}
+
+JNIEXPORT void JNICALL ENTRY(discard)(JNIEnv *env,jclass type,jlong handle,jint slot)
 {
     (void)env; (void)type;
     Graphics *g=GRAPHICS;
-    if (!g) return 0;
-    if (g->external) glDeleteTextures(1,&g->external);
-    g->external=0;
-    if (!g->video) g->video=program(true);
-    if (!g->video) return 0;
-    g->last_pts=0;
-    g->cadence=(WdCadence){};
-    g->external=texture(GL_TEXTURE_EXTERNAL_OES);
-    return glGetError()==GL_NO_ERROR ? (jint)g->external : 0;
+    if (g && (unsigned)slot<2) discard(&g->layer[slot]);
 }
 
-static bool draw(Graphics *g,int width,int height,WdFit fit,bool movie,const float transform[16])
+JNIEXPORT jint JNICALL ENTRY(texture)(JNIEnv *env,jclass type,jlong handle,jint slot)
 {
-    EGLint w=0,h=0;
-    if (!eglQuerySurface(g->display,g->surface,EGL_WIDTH,&w) ||
-        !eglQuerySurface(g->display,g->surface,EGL_HEIGHT,&h) ||
-        w<=0 || h<=0 || width<=0 || height<=0) return false;
-    WdBlit r=wd_fit(width,height,w,h,fit);
+    (void)env; (void)type;
+    Graphics *g=GRAPHICS;
+    if (!g || (unsigned)slot>=2) return 0;
+    Layer *l=&g->layer[slot];
+    discard(l);
+    if (!g->video) g->video=program(true);
+    if (!g->video) return 0;
+    l->movie=true;
+    l->texture=texture(GL_TEXTURE_EXTERNAL_OES);
+    return glGetError()==GL_NO_ERROR ? (jint)l->texture : 0;
+}
+
+static bool draw(Graphics *g,const Layer *l,int w,int h)
+{
+    int width=l->width,height=l->height;
+    if (!l->texture || width<=0 || height<=0) return false;
+    bool movie=l->movie;
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(movie ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D,l->texture);
+    WdBlit r=wd_fit(width,height,w,h,l->fit);
     float left=(float)r.source.x/width,right=(float)(r.source.x+r.source.w)/width;
     float top=(float)r.source.y/height,bottom=(float)(r.source.y+r.source.h)/height;
     if (movie) { top=1-top; bottom=1-bottom; }
@@ -170,31 +192,60 @@ static bool draw(Graphics *g,int width,int height,WdFit fit,bool movie,const flo
     GLuint id=movie ? g->video : g->photo;
     glUseProgram(id);
     glUniform1i(glGetUniformLocation(id,"tex"),0);
-    glUniformMatrix4fv(glGetUniformLocation(id,"map"),1,GL_FALSE,transform);
+    glUniformMatrix4fv(glGetUniformLocation(id,"map"),1,GL_FALSE,l->transform);
     glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,positions);
     glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,0,uv);
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glViewport(r.target.x,h-r.target.y-r.target.h,r.target.w,r.target.h);
-    if (r.target.w!=w || r.target.h!=h) glClear(GL_COLOR_BUFFER_BIT);
     glDrawArrays(GL_TRIANGLE_STRIP,0,4);
     glDisableVertexAttribArray(0);
     glDisableVertexAttribArray(1);
-    return glGetError()==GL_NO_ERROR && eglSwapBuffers(g->display,g->surface);
+    return glGetError()==GL_NO_ERROR;
 }
 
-JNIEXPORT jboolean JNICALL ENTRY(photo)(JNIEnv *env,jclass type,jlong handle,jobject bitmap,jint fit)
+// Both layers sample the original GPU textures. Weighted addition on a black
+// surface also fades the uncovered letterbox regions without a third pass.
+JNIEXPORT jboolean JNICALL ENTRY(present)(JNIEnv *env,jclass type,jlong handle,jint slot,jint weight)
+{
+    (void)env; (void)type;
+    Graphics *g=GRAPHICS;
+    EGLint w=0,h=0;
+    if (!g || (unsigned)slot>=2 || (unsigned)weight>WD_UNITY ||
+        !eglQuerySurface(g->display,g->surface,EGL_WIDTH,&w) ||
+        !eglQuerySurface(g->display,g->surface,EGL_HEIGHT,&h) || w<=0 || h<=0) return false;
+    bool ok;
+    if (!weight || weight==WD_UNITY) {
+        const Layer *l=&g->layer[weight ? 1-slot : slot];
+        if (l->fit==WD_CONTAIN || l->fit==WD_CENTER) glClear(GL_COLOR_BUFFER_BIT);
+        ok=draw(g,l,w,h);
+    } else {
+        GLfloat mix=(GLfloat)weight/WD_UNITY;
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_CONSTANT_ALPHA,GL_ONE,GL_ZERO,GL_ONE);
+        glBlendColor(0,0,0,1.0f-mix);
+        ok=draw(g,&g->layer[slot],w,h);
+        glBlendColor(0,0,0,mix);
+        ok=ok && draw(g,&g->layer[1-slot],w,h);
+        glDisable(GL_BLEND);
+    }
+    return ok && eglSwapBuffers(g->display,g->surface);
+}
+
+JNIEXPORT jboolean JNICALL ENTRY(photo)(JNIEnv *env,jclass type,jlong handle,jint slot,jobject bitmap,jint fit)
 {
     (void)type;
     Graphics *g=GRAPHICS;
-    if (!g || !bitmap) return false;
+    if (!g || (unsigned)slot>=2 || !bitmap) return false;
     AndroidBitmapInfo info={};
     if (AndroidBitmap_getInfo(env,bitmap,&info)!=ANDROID_BITMAP_RESULT_SUCCESS ||
         !wd_valid_bitmap(info.width,info.height) || info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 ||
         info.stride<info.width*4u) return false;
     if (!g->photo) g->photo=program(false);
     if (!g->photo) return false;
-    if (g->external) { glDeleteTextures(1,&g->external); g->external=0; }
+    Layer *l=&g->layer[slot];
+    discard(l);
     void *pixels=nullptr;
     if (AndroidBitmap_lockPixels(env,bitmap,&pixels)!=ANDROID_BITMAP_RESULT_SUCCESS) return false;
     GLuint image=texture(GL_TEXTURE_2D);
@@ -206,28 +257,32 @@ JNIEXPORT jboolean JNICALL ENTRY(photo)(JNIEnv *env,jclass type,jlong handle,job
         glTexSubImage2D(GL_TEXTURE_2D,0,0,(int)y,(int)info.width,1,GL_RGBA,GL_UNSIGNED_BYTE,row);
     }
     AndroidBitmap_unlockPixels(env,bitmap);
-    const float identity[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-    bool ok=draw(g,(int)info.width,(int)info.height,(WdFit)fit,false,identity);
-    glDeleteTextures(1,&image);
-    return ok;
+    if (!image || glGetError()!=GL_NO_ERROR) {
+        glDeleteTextures(1,&image);
+        return false;
+    }
+    *l=(Layer){.texture=image,.width=(int)info.width,.height=(int)info.height,.fit=(WdFit)fit,
+               .transform={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}};
+    return true;
 }
 
-// 0 means the texture was drained but the frame did not meet the rate limit.
-// 1 is a presented frame, -1 asks the caller to recover the surface.
-JNIEXPORT jint JNICALL ENTRY(frame)(JNIEnv *env,jclass type,jlong handle,jfloatArray matrix,
+// Drain every SurfaceTexture callback. While dissolving, both streams share
+// one presentation clock instead of queuing two screen updates per frame.
+JNIEXPORT jint JNICALL ENTRY(frame)(JNIEnv *env,jclass type,jlong handle,jint slot,jfloatArray matrix,
                                      jint w,jint h,jint fit,jint fps,jlong ns,jboolean force)
 {
     (void)type;
     Graphics *g=GRAPHICS;
-    if (!g || !g->external || !matrix || (*env)->GetArrayLength(env,matrix)!=16) return -1;
-    int64_t pts=ns>0 ? ns/100 : 0;
-    if (force || pts<g->last_pts) g->cadence=(WdCadence){};
-    g->last_pts=pts;
-    if (!wd_frame_due(pts,fps,&g->cadence) && pts && !force) return 0;
-    float transform[16];
-    (*env)->GetFloatArrayRegion(env,matrix,0,16,transform);
+    if (!g || (unsigned)slot>=2 || !matrix || (*env)->GetArrayLength(env,matrix)!=16) return -1;
+    Layer *l=&g->layer[slot];
+    if (!l->movie || !l->texture || w<=0 || h<=0) return -1;
+    l->width=w;
+    l->height=h;
+    l->fit=(WdFit)fit;
+    (*env)->GetFloatArrayRegion(env,matrix,0,16,l->transform);
     if ((*env)->ExceptionCheck(env)) return -1;
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_EXTERNAL_OES,g->external);
-    return draw(g,w,h,(WdFit)fit,true,transform) ? 1 : -1;
+    int64_t pts=ns>0 ? ns/100 : 0;
+    if (force || pts<l->last_pts) l->cadence=(WdCadence){};
+    l->last_pts=pts;
+    return wd_frame_due(pts,fps,&l->cadence) || !pts || force ? 1 : 0;
 }

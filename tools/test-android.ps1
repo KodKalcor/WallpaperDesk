@@ -24,7 +24,7 @@ foreach ($target in $Abi) {
     $process=(Invoke-DeskTestDevice shell pidof $package).Trim()
     if ($process -notmatch '^\d+$') {throw 'Expected one test process'}
     $wait=[Diagnostics.Stopwatch]::StartNew()
-    while ($wait.Elapsed.TotalSeconds -lt 70) {
+    while ($wait.Elapsed.TotalSeconds -lt 110) {
         $state=Invoke-DeskTestDevice shell "logcat -d -t 1800 --pid=$process -s WdSessionTest:I WallpaperDesk:W AndroidRuntime:E | tail -n 16"
         if (($state -join ' ') -match 'WdSessionTest: (PASS|FAIL)|FATAL EXCEPTION') {break}
         Start-Sleep -Seconds 2

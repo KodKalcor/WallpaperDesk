@@ -13,16 +13,22 @@ final class Native {
     static native void appearance(long deck, boolean dark);
     static native int start(long deck, int mode, int seed, int index, int local);
     static native void ready(long deck, boolean video, long duration, long now, int local);
-    static native int tick(long deck, long now, int local, boolean active);
-    static native int delay(long deck, long now);
-    static native int move(long deck, int direction);
-    static native int skip(long deck);
+    static native int tick(long deck, long now, int local, boolean active, int fade);
+    static native int delay(long deck, long now, int fade);
+    static native int move(long deck, int direction, long now, int fade);
+    static native int skip(long deck, long now);
+    static native void stage(long deck, boolean video, long duration, long now, boolean outgoingPhoto);
+    static native int weight(long deck, long now);
+    static native void commit(long deck, long now, int local);
+    static native void cancel(long deck);
     static native byte[][] parse(byte[] source);
 
     static native long surface(Surface surface);
     static native void release(long graphics);
-    static native int texture(long graphics);
-    static native boolean photo(long graphics, Bitmap bitmap, int fit);
-    static native int frame(long graphics, float[] transform, int width, int height,
+    static native int texture(long graphics, int slot);
+    static native void discard(long graphics, int slot);
+    static native boolean present(long graphics, int slot, int weight);
+    static native boolean photo(long graphics, int slot, Bitmap bitmap, int fit);
+    static native int frame(long graphics, int slot, float[] transform, int width, int height,
                             int fit, int fps, long timestampNanos, boolean force);
 }

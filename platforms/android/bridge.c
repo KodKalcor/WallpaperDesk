@@ -5,13 +5,15 @@
 #include <string.h>
 
 #define ENTRY(name) Java_io_github_kodkalcor_wallpaperdesk_Native_##name
+typedef struct { WdDeck deck; WdTransition transition; } Session;
 #define DECK ((WdDeck *)(intptr_t)handle)
+#define MIX (&((Session *)(intptr_t)handle)->transition)
 #define UNUSED (void)env; (void)type
 
 JNIEXPORT jlong JNICALL ENTRY(allocate)(JNIEnv *env,jclass type)
 {
     UNUSED;
-    WdDeck *deck=calloc(1,sizeof(*deck));
+    WdDeck *deck=calloc(1,sizeof(Session));
     if (deck) wd_deck_reset(deck);
     return (jlong)(intptr_t)deck;
 }
@@ -48,28 +50,55 @@ JNIEXPORT void JNICALL ENTRY(ready)(JNIEnv *env,jclass type,jlong handle,jboolea
     if (DECK) wd_deck_ready(DECK,video,duration>0 ? (uint64_t)duration : 0,(uint64_t)now,(unsigned)local);
 }
 
-JNIEXPORT jint JNICALL ENTRY(tick)(JNIEnv *env,jclass type,jlong handle,jlong now,jint local,jboolean active)
+JNIEXPORT jint JNICALL ENTRY(tick)(JNIEnv *env,jclass type,jlong handle,jlong now,jint local,
+                                   jboolean active,jint fade)
 {
     UNUSED;
-    return DECK ? wd_deck_tick(DECK,(uint64_t)now,(unsigned)local,active) : WD_NO_MEDIA;
+    return DECK ? wd_transition_tick(MIX,DECK,(uint64_t)now,(unsigned)local,active,(unsigned)fade) : WD_NO_MEDIA;
 }
 
-JNIEXPORT jint JNICALL ENTRY(delay)(JNIEnv *env,jclass type,jlong handle,jlong now)
+JNIEXPORT jint JNICALL ENTRY(delay)(JNIEnv *env,jclass type,jlong handle,jlong now,jint fade)
 {
     UNUSED;
-    return DECK ? wd_deck_wait(DECK,(uint64_t)now) : WD_STAY;
+    return DECK ? wd_transition_delay(MIX,DECK,(uint64_t)now,(unsigned)fade) : WD_STAY;
 }
 
-JNIEXPORT jint JNICALL ENTRY(move)(JNIEnv *env,jclass type,jlong handle,jint direction)
+JNIEXPORT jint JNICALL ENTRY(move)(JNIEnv *env,jclass type,jlong handle,jint direction,jlong now,jint fade)
 {
     UNUSED;
-    return DECK ? wd_deck_move(DECK,direction) : WD_NO_MEDIA;
+    return DECK ? wd_transition_move(MIX,DECK,(uint64_t)now,direction,(unsigned)fade) : WD_NO_MEDIA;
 }
 
-JNIEXPORT jint JNICALL ENTRY(skip)(JNIEnv *env,jclass type,jlong handle)
+JNIEXPORT jint JNICALL ENTRY(skip)(JNIEnv *env,jclass type,jlong handle,jlong now)
 {
     UNUSED;
-    return DECK ? wd_deck_skip(DECK) : WD_NO_MEDIA;
+    if (!DECK) return WD_NO_MEDIA;
+    return MIX->active ? wd_transition_skip(MIX,DECK,(uint64_t)now) : wd_deck_skip(DECK);
+}
+
+JNIEXPORT void JNICALL ENTRY(stage)(JNIEnv *env,jclass type,jlong handle,jboolean video,
+                                    jlong duration,jlong now,jboolean still)
+{
+    UNUSED;
+    if (DECK) wd_transition_ready(MIX,DECK,(uint64_t)now,video,duration>0 ? (uint64_t)duration : 0,still);
+}
+
+JNIEXPORT jint JNICALL ENTRY(weight)(JNIEnv *env,jclass type,jlong handle,jlong now)
+{
+    UNUSED;
+    return DECK ? wd_transition_weight(MIX,(uint64_t)now) : WD_STAY;
+}
+
+JNIEXPORT void JNICALL ENTRY(commit)(JNIEnv *env,jclass type,jlong handle,jlong now,jint local)
+{
+    UNUSED;
+    if (DECK) wd_transition_commit(MIX,DECK,(uint64_t)now,(unsigned)local);
+}
+
+JNIEXPORT void JNICALL ENTRY(cancel)(JNIEnv *env,jclass type,jlong handle)
+{
+    UNUSED;
+    if (DECK) wd_transition_cancel(MIX,DECK);
 }
 
 static bool line(JNIEnv *env,jobjectArray result,unsigned i,const char *prefix,const char *path)

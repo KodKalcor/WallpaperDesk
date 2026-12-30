@@ -57,7 +57,7 @@ public final class MainActivity extends Activity {
     private Show show;
     private ListView list;
     private TextView title, hint, volume;
-    private Spinner order, speed, delay;
+    private Spinner order, speed, delay, transition;
     private Switch gestures;
     private SeekBar slider;
     private Button apply;
@@ -340,6 +340,9 @@ public final class MainActivity extends Activity {
             int seconds = Show.DELAYS[i];
             times[i] = seconds == 0 ? "Никогда" : seconds % 60 == 0 ? seconds / 60 + " мин" : seconds + " с";
         }
+        transition = spinner(new String[]{"Выкл.", "0,5 с", "1 с", "2 с", "3 с", "5 с", "8 с", "10 с"});
+        transition.setContentDescription("Наложение изображения и звука между сценами");
+        panel.addView(setting("Плавный переход", transition, dp(122)));
         delay = spinner(times);
         delay.setContentDescription("Время до выгрузки скрытых обоев");
         panel.addView(setting("Выгрузка при скрытии", delay, dp(122)));
@@ -360,6 +363,8 @@ public final class MainActivity extends Activity {
     private void audioLabel() { volume.setText(show.volume == 0 ? "Выкл." : show.volume + " %"); }
     private void sync() {
         show.rate = speed.getSelectedItemPosition();
+        int fadeIndex = transition.getSelectedItemPosition();
+        if (fadeIndex >= 0) show.fadeMs = Show.FADES[fadeIndex];
         int selected = delay.getSelectedItemPosition();
         if (selected >= 0) show.unloadSeconds = Show.DELAYS[selected];
         show.mode = order.getSelectedItemPosition();
@@ -370,6 +375,7 @@ public final class MainActivity extends Activity {
         order.setSelection(show.mode);
         speed.setSelection(show.rate);
         delay.setSelection(show.delayIndex());
+        transition.setSelection(show.fadeIndex());
         slider.setProgress(show.volume);
         gestures.setChecked(show.gestures);
         audioLabel();
@@ -619,6 +625,7 @@ public final class MainActivity extends Activity {
                         sync();
                         copy.rate = show.rate;
                         copy.unloadSeconds = show.unloadSeconds;
+                        copy.fadeMs = show.fadeMs;
                         copy.volume = show.volume;
                         copy.gestures = show.gestures;
                         if (request == ADD) copy.mode = show.mode;

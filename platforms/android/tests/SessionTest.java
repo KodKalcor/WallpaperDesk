@@ -22,7 +22,10 @@ public final class SessionTest extends Activity {
     private static final String TAG = "WdSessionTest";
     private HandlerThread thread;
     private LiveSession engine;
-    private Show themed, quick, retained;
+    private Show themed, quick, retained, dissolve;
+    private int[] before, middle;
+    private int fraction, intermediate, a = -1, b, directions;
+    private boolean held, advanced;
     private Handler worker;
     private ImageReader sink;
     private int frames, first, phase, pausedAt;
@@ -76,12 +79,25 @@ public final class SessionTest extends Activity {
         }
         check(tour.volume == 0 && !tour.gestures && tour.rate == 2 && tour.unloadSeconds == 30, "safe defaults");
         org.json.JSONObject legacy = new org.json.JSONObject(tour.serialize());
+        check(tour.fadeMs == 5000, "default overlap");
+        legacy.remove("fadeMs");
+        check(Show.load(this, legacy.toString()).fadeMs == 5000, "legacy overlap");
+        legacy.put("fadeMs", 2000000);
+        check(Show.load(this, legacy.toString()).fadeMs == 5000, "invalid overlap");
         legacy.remove("unloadSeconds");
         check(Show.load(this, legacy.toString()).unloadSeconds == 30, "legacy settings");
         legacy.put("unloadSeconds", -1);
         check(Show.load(this, legacy.toString()).unloadSeconds == 30, "invalid delay");
+        dissolve = new Show();
+        for (int i : new int[]{0, 2, 1, 3}) {
+            Show.Step step = new Show.Step(tour.steps.get(i));
+            step.seconds = 10;
+            dissolve.steps.add(step);
+        }
+        dissolve.validate();
         Show demo = new Show();
         demo.gestures = true;
+        demo.fadeMs = 0; // verify the instant-switch option before the overlap tests
         tour.steps.get(0).seconds = 2;
         tour.steps.get(1).seconds = 60;
         tour.steps.get(2).seconds = 60;
@@ -100,6 +116,7 @@ public final class SessionTest extends Activity {
                 quick.samePlaylist(retained) && !demo.samePlaylist(tour), "memory settings");
         themed = new Show();
         themed.mode = Show.THEME;
+        themed.fadeMs = 0;
         themed.steps.add(tour.steps.get(0));
         themed.steps.add(tour.steps.get(2));
         // The visible theme must outlast the nominal photo duration.
@@ -111,19 +128,24 @@ public final class SessionTest extends Activity {
         engine.configure(demo);
         engine.attach(sink.getSurface(), 320, 180);
         engine.visible(true);
-        worker.postDelayed(() -> finishTest(false, "timeout at phase " + phase), 55000);
+        worker.postDelayed(() -> finishTest(false, "timeout at phase " + phase), 90000);
     }
 
     private void frame(ImageReader reader) {
         if (done) return;
         int hash = 1;
+        int[] pixels = phase == 10 ? new int[260 * 3] : null;
         try (Image image = reader.acquireLatestImage()) {
             if (image == null) return;
             Image.Plane plane = image.getPlanes()[0];
             ByteBuffer data = plane.getBuffer();
+            int n = 0;
             for (int y = 8; y < 180; y += 14)
-                for (int x = 8; x < 320; x += 16)
-                    hash = hash * 31 + data.getInt(y * plane.getRowStride() + x * plane.getPixelStride());
+                for (int x = 8; x < 320; x += 16) {
+                    int base = y * plane.getRowStride() + x * plane.getPixelStride();
+                    hash = hash * 31 + data.getInt(base);
+                    if (pixels != null) for (int c = 0; c < 3; c++) pixels[n++] = data.get(base + c) & 255;
+                }
         }
         ++frames;
         if (phase == 0) {
@@ -201,6 +223,7 @@ public final class SessionTest extends Activity {
                 engine.next();
             }, 1400);
         } else if (phase == 4) {
+            if (engine.selected() != 3) return; // the outgoing movie stays live during decoding
             int currentPhoto = hash;
             phase = 5;
             worker.postDelayed(() -> {
@@ -244,7 +267,66 @@ public final class SessionTest extends Activity {
             phase = 9;
             engine.appearance(false);
         } else if (phase == 9) {
-            finishTest(hash == first, "light, hidden, dark and light again");
+            if (hash != first) { finishTest(false, "light item not restored"); return; }
+            Log.i(TAG, "Light, hidden, dark and light again");
+            phase = 10;
+            engine.configure(dissolve);
+        } else if (phase == 10) {
+            int alpha = engine.opacity();
+            if (engine.selected() == 0) {
+                if (before == null) {
+                    before = pixels;
+                    restored = SystemClock.elapsedRealtime();
+                }
+                if (alpha > 0) intermediate++;
+                if (middle == null && alpha > 30000 && alpha < 36000) {
+                    middle = pixels;
+                    fraction = alpha;
+                }
+            } else {
+                long elapsed = SystemClock.elapsedRealtime() - restored;
+                if (middle == null || intermediate < 25 || elapsed < 9400 || elapsed > 12000) {
+                    finishTest(false, "missing overlap, frames " + intermediate + ", elapsed " + elapsed); return;
+                }
+                int errors = 0, changes = 0;
+                for (int i = 0; i < pixels.length; ++i) {
+                    int expected = before[i] + ((pixels[i] - before[i]) * fraction + 32768) / 65536;
+                    if (Math.abs(middle[i] - expected) > 4) errors++;
+                    if (Math.abs(before[i] - pixels[i]) > 25) changes++;
+                }
+                if (errors > 20 || changes < 120) {
+                    finishTest(false, "blend errors " + errors + " changed channels " + changes); return;
+                }
+                Log.i(TAG, "Photo dissolve " + intermediate + " frames, " + elapsed + " ms, RGB errors " + errors);
+                phase = 11;
+            }
+        } else if (phase == 11) {
+            int current = engine.selected(), alpha = engine.opacity();
+            if (current == 0) {
+                finishTest(directions == 14 && held && advanced, "overlap mask " + directions
+                        + ", both streams advancing " + advanced + ", held " + held);
+                return;
+            }
+            if (alpha < 3000 || alpha > 63000) return;
+            directions |= 1 << current;
+            if (current != 2) return;
+            int out = engine.position(), in = engine.incomingPosition();
+            if (a < 0) { a = out; b = in; }
+            if (out > a + 450 && in > b + 450) advanced = true;
+            if (advanced && !held && alpha > 24000 && alpha < 52000) {
+                held = true;
+                engine.manualPause();
+                int frozen = frames;
+                worker.postDelayed(() -> {
+                    if (done) return;
+                    if (frames > frozen + 1 || engine.opacity() != alpha ||
+                            Math.abs(engine.position() - out) > 300 || Math.abs(engine.incomingPosition() - in) > 300) {
+                        finishTest(false, "dual pause drift"); return;
+                    }
+                    Log.i(TAG, "Two live movies at " + out + " / " + in + " ms, held at " + alpha);
+                    engine.visible(true);
+                }, 1100);
+            }
         }
     }
 

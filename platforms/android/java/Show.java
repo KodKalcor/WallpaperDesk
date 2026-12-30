@@ -33,9 +33,16 @@ final class Show {
     static final int[] RATES = {15, 24, 30, 60};
     static final int[] DELAYS = {1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600, 0};
 
-    int mode, volume, rate = 2, unloadSeconds = 30;
+    static final int[] FADES = {0, 500, 1000, 2000, 3000, 5000, 8000, 10000};
+
+    int mode, volume, rate = 2, unloadSeconds = 30, fadeMs = 5000;
     boolean gestures;
     final ArrayList<Step> steps = new ArrayList<>();
+
+    int fadeIndex() {
+        for (int i = 0; i < FADES.length; ++i) if (FADES[i] == fadeMs) return i;
+        return 5;
+    }
 
     int delayIndex() {
         for (int i = 0; i < DELAYS.length; ++i) if (DELAYS[i] == unloadSeconds) return i;
@@ -123,7 +130,8 @@ final class Show {
                     .put(s.seconds).put(s.minute).put(s.fit));
         }
         return new JSONObject().put("steps", data).put("mode", mode).put("volume", volume)
-                .put("rate", rate).put("gestures", gestures).put("unloadSeconds", unloadSeconds).toString();
+                .put("rate", rate).put("gestures", gestures).put("unloadSeconds", unloadSeconds)
+                .put("fadeMs", fadeMs).toString();
     }
 
     static Show load(Context context, String saved) {
@@ -136,6 +144,8 @@ final class Show {
                 result.volume = json.getInt("volume");
                 result.rate = json.getInt("rate");
                 result.gestures = json.optBoolean("gestures");
+                result.fadeMs = json.optInt("fadeMs", 5000);
+                result.fadeMs = FADES[result.fadeIndex()];
                 result.unloadSeconds = json.optInt("unloadSeconds", 30);
                 result.unloadSeconds = DELAYS[result.delayIndex()];
                 if (result.rate < 0 || result.rate >= RATES.length ||
