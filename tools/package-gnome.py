@@ -1,6 +1,6 @@
 """Build the optional GNOME Shell extension for the native Wayland player."""
 import json
-from release_zip import files, package, root, version
+from release_zip import desktop_guide, files, package, root, version
 
 src = root / "platforms" / "gnome"
 meta = json.loads((src / "metadata.json").read_text(encoding="utf-8"))
@@ -11,5 +11,5 @@ if meta["version-name"] != version:
 data = files("LICENSE")
 for name in ("metadata.json", "extension.js"):
     data[name] = (src / name).read_bytes()
-data["README.md"] = (root / "docs" / "27-gnome.md").read_bytes()
+data["README.md"] = desktop_guide("27-gnome.md")
 package("gnome-shell", data)

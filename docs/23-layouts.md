@@ -1,6 +1,6 @@
 # Раскладки экранов в Windows
 
-Ветка 0.4.0 · Windows 10/11 · [К оглавлению](README.md)
+Начиная с 0.4.0 · Windows 10/11 · [К оглавлению](README.md)
 
 ![Схема двух мониторов в WallpaperDesk](../res/windows-layouts.png)
 

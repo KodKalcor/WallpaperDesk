@@ -2,7 +2,7 @@
 
 # Сборка для Windows
 
-Версия 0.4.0 собирается на C23. Проигрыватель использует Win32, WIC, Direct3D 11, DXGI, Media Foundation и WASAPI. В окне библиотеки работают Direct2D и DirectWrite. Для хранения каталога применяется SQLite. Выпуск собран с LLVM-MinGW и статически подключённой SQLite. Отдельная установка Visual C++ Runtime или SQLite не требуется.
+Версия 0.5.0 собирается на C23. Проигрыватель использует Win32, WIC, Direct3D 11, DXGI, Media Foundation и WASAPI. В окне библиотеки работают Direct2D и DirectWrite. Для хранения каталога применяется SQLite. Выпуск собран с LLVM-MinGW и статически подключённой SQLite. Отдельная установка Visual C++ Runtime или SQLite не требуется.
 
 | Архитектура | Цель Clang | Что проверено на Windows 11 x64 |
 |---|---|---|

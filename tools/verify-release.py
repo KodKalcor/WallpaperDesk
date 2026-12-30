@@ -8,7 +8,7 @@ import stat
 import tarfile
 from zipfile import ZipFile
 
-from release_zip import examples, root, version
+from release_zip import desktop_guide, examples, root, version
 from release_targets import linux, validate_linux, windows
 
 prefix = f"WallpaperDesk-{version}-"
@@ -46,6 +46,10 @@ def verify_zip(file, names, samples):
                          p.suffix.lower() in {".pfx", ".p12", ".pem", ".key", ".jks", ".keystore", ".pdb"}),
                     f"{file.name}: unexpected file {name}")
         require(z.testzip() is None, f"{file.name}: CRC failure")
+        for suffix, guide in (("-gnome-shell.zip", "27-gnome.md"), ("-plasma6.zip", "26-plasma.md")):
+            if file.name.endswith(suffix):
+                require(z.read("README.md") == desktop_guide(guide), f"Outdated guide in {file.name}")
+                require(z.read("LICENSE") == (root / "LICENSE").read_bytes(), f"Outdated license in {file.name}")
         if file.name.endswith("-gnome-shell.zip"):
             manifest = json.loads(z.read("metadata.json"))
             require(manifest["uuid"] == "wallpaperdesk@kodkalcor.github.io" and
