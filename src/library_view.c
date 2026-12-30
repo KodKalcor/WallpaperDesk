@@ -312,7 +312,7 @@ static void empty(Library *ui,WdRect r)
     if (!ui->ready) headline=L"Загрузка библиотеки…";
     wd_text(c,BOX(r.x,y,r.w,40),headline,21,WD_BOLD,WD_MIDDLE,p.ink);
     if (!ui->ready) return;
-    wd_text(c,BOX(r.x,y+40,r.w,26),blank ? L"JPG, PNG или MP4 с видео H.264" :
+    wd_text(c,BOX(r.x,y+40,r.w,26),blank ? L"Фото или видео MP4, MOV, M4V, WebM, MKV" :
             L"Измените запрос или выберите другой фильтр",14,WD_NORMAL,WD_MIDDLE,p.muted);
     button(ui,blank ? UI_PICK : UI_RESET,BOX(x-95,y+86,190,40),0,
            blank ? L"Выбрать файлы" : L"Сбросить фильтры",true);
@@ -398,11 +398,10 @@ static void inspector(Library *ui,int left,int bottom)
     wd_text(c,BOX(x+gap,start,w-42-gap,32),title,21,WD_BOLD,WD_LEFT,p.ink);
     icon(ui,UI_MORE,BOX(x+w-33,start,33,32),MORE,18,L"Действия с файлом",false);
     if (v->kind==WD_VIDEO)
-        swprintf(meta,WD_LEN(meta),L"MP4   ·   %d × %d   ·   %d кадр/с",v->width,v->height,
+        swprintf(meta,WD_LEN(meta),L"%ls   ·   %d × %d   ·   %d кадр/с",wd_file_label(v->path),v->width,v->height,
                  (v->fps1000+500)/1000);
     else swprintf(meta,WD_LEN(meta),L"%ls   ·   %d × %d   ·   %.1f МБ",
-          !_wcsicmp(wcsrchr(v->path,L'.') ? wcsrchr(v->path,L'.') : L"",L".png") ? L"PNG" : L"JPEG",
-          v->width,v->height,v->stamp.bytes/1048576.);
+          wd_file_label(v->path),v->width,v->height,v->stamp.bytes/1048576.);
     wd_text(c,BOX(x+gap,start+33,w-gap,25),v->missing ? L"Файл недоступен" : meta,13,
             WD_NORMAL,WD_LEFT,v->missing ? p.danger : p.muted);
     int pw=w,ph=s && s->bounds.w ? MulDiv(pw,s->bounds.h,s->bounds.w) : w*9/16;

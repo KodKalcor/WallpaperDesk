@@ -4,8 +4,14 @@
 #include <dxgi1_6.h>
 
 typedef struct {
-    unsigned vendor, device, outputs, configs;
-    bool attached, nv12, processor;
+    WdCodec codec;
+    UINT width,height;
+} WdDecode;
+
+typedef struct {
+    unsigned vendor, device, outputs, configs[WD_CODEC_COUNT];
+    bool attached, nv12[WD_CODEC_COUNT], processor;
+    WdCodec codec;
     WCHAR name[128];
 } WdGpuInfo;
 
@@ -17,7 +23,7 @@ typedef struct {
     WdGpuInfo info;
 } WdGpu;
 
-HRESULT wd_gpu_create(WdGpu *gpu,WdGpuMode mode,HMONITOR monitor,UINT w,UINT h);
+HRESULT wd_gpu_create(WdGpu *gpu,WdGpuMode mode,HMONITOR monitor,WdDecode need);
 int wd_gpu_inspect(WdGpuInfo *info,int capacity,UINT width,UINT height);
 void wd_gpu_close(WdGpu *gpu);
-bool wd_gpu_support(ID3D11VideoDevice *video,UINT w,UINT h,WdGpuInfo *info);
+bool wd_gpu_support(ID3D11VideoDevice *video,WdDecode need,WdGpuInfo *info);

@@ -63,6 +63,8 @@ static void status(const WdStatus *s)
 {
     const char *reasons[]={"running","system","offline","session","unloaded","game",
                            "manual","power","covered","error","starting","application"};
+    const char *codecs[]={"","h264","hevc","vp9","av1"};
+    static_assert(WD_LEN(codecs)==WD_CODEC_COUNT);
     const char *layouts[]={"single","duplicate","span"};
     const char *audio[]={"off","opening","playing","no_track","error"};
     const char *modes[]={"auto","pause","unload"};
@@ -84,13 +86,13 @@ static void status(const WdStatus *s)
         printf("{\"number\":%d,\"primary\":%d,\"width\":%d,\"height\":%d,\"available\":%d,"
             "\"asset\":%lld,\"pending\":%lld,\"reason\":\"%s\",\"error\":\"0x%08lX\","
             "\"covered\":%d,\"pid\":%lu,\"frames\":%lld,\"requests\":%lld,\"first_us\":%lld,"
-            "\"vendor\":%u,\"device\":%u,\"playlist\":%lld,\"queued_list\":%lld,"
+            "\"vendor\":%u,\"device\":%u,\"codec\":\"%s\",\"playlist\":%lld,\"queued_list\":%lld,"
             "\"position\":%u,\"steps\":%u,\"remaining_ms\":%llu,\"ended\":%d,"
             "\"audio\":\"%s\",\"audio_frames\":%llu,\"audio_error\":\"0x%08lX\","
             "\"x\":%d,\"y\":%d,\"layout\":\"%s\",\"members\":%u,\"rule\":",
             i+1,a->primary,a->bounds.w,a->bounds.h,a->available,a->asset.id,a->pending,
             reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us,a->vendor,a->device,
-            a->playlist,a->queued_list,a->position,a->steps,a->remaining,a->ended,
+            codecs[a->codec],a->playlist,a->queued_list,a->position,a->steps,a->remaining,a->ended,
             (unsigned)a->sound<WD_LEN(audio) ? audio[a->sound] : "error",
             (unsigned long long)a->audio_frames,(DWORD)a->sound_error,
             a->bounds.x,a->bounds.y,layouts[a->layout],a->members);
@@ -133,8 +135,10 @@ static int adapters(int argc,WCHAR **args)
         if (i) putchar(',');
         printf("{\"vendor\":%u,\"device\":%u,\"name\":",g->vendor,g->device);
         string(g->name);
-        printf(",\"outputs\":%u,\"nv12\":%d,\"h264_configs\":%u,\"processor\":%d,\"usable\":%d}",
-               g->outputs,g->nv12,g->configs,g->processor,g->nv12 && g->configs && g->processor);
+        printf(",\"outputs\":%u,\"nv12\":%d,\"h264_configs\":%u,\"hevc_configs\":%u,"
+               "\"vp9_configs\":%u,\"av1_configs\":%u,\"processor\":%d,\"usable\":%d}",
+               g->outputs,g->nv12[WD_H264],g->configs[WD_H264],g->configs[WD_HEVC],
+               g->configs[WD_VP9],g->configs[WD_AV1],g->processor,g->processor && g->configs[WD_H264]);
     }
     puts("]}");
     return 0;
@@ -153,8 +157,9 @@ static int add(WdStore *db,int argc,WCHAR **argv)
         HRESULT hr=n && n<WD_PATH ? wd_probe_source(job,s,p,nullptr) : WD_E_MOVED;
         if (SUCCEEDED(hr)) hr=wd_store_add(db,s,p,0);
         if (SUCCEEDED(hr) || hr==WD_E_DUPLICATE)
-            printf("{\"id\":%lld,\"duplicate\":%d,\"width\":%d,\"height\":%d}\n",
-                   s->id,hr==WD_E_DUPLICATE,s->width,s->height);
+            printf("{\"id\":%lld,\"duplicate\":%d,\"width\":%d,\"height\":%d,"
+                   "\"fps1000\":%d,\"duration_ms\":%lld}\n",
+                   s->id,hr==WD_E_DUPLICATE,s->width,s->height,s->fps1000,s->duration/WD_MS_100NS);
         else errors+=error_code(hr);
     }
     CloseHandle(job);

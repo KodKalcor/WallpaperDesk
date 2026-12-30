@@ -1,4 +1,5 @@
 #include "video.h"
+#include "stream.h"
 #include "com.h"
 #include <d3d11_4.h>
 #include <mfapi.h>
@@ -6,8 +7,6 @@
 #include <mfreadwrite.h>
 #include <mferror.h>
 #include <stdlib.h>
-
-HRESULT wd_stream(HANDLE file, IMFByteStream **out);
 
 typedef struct {
     IMFSourceReaderCallback iface;
@@ -40,9 +39,11 @@ struct WdVideo {
     Callback *callback;
     VideoPanel panels[WD_MAX_OUTPUTS];
     UINT width, height, numerator, denominator, rotation, matrix, range;
+    WdRect visible;
+    WdCodec codec;
     unsigned blanks, frames;
     int64_t frame_time, first_time, last_time, epoch;
-    bool pending, startup;
+    bool pending, startup, matroska;
 };
 
 static ULONG STDMETHODCALLTYPE retain(IMFSourceReaderCallback *self)
@@ -114,10 +115,10 @@ void wd_video_close(WdVideo *v)
     free(v);
 }
 
-static HRESULT init_gpu(WdVideo *v,WdGpuMode mode,HMONITOR monitor,UINT w,UINT h,WdGpuInfo *info)
+static HRESULT init_gpu(WdVideo *v,WdGpuMode mode,HMONITOR monitor,WdDecode need,WdGpuInfo *info)
 {
     WdGpu gpu;
-    HRESULT hr=wd_gpu_create(&gpu,mode,monitor,w,h);
+    HRESULT hr=wd_gpu_create(&gpu,mode,monitor,need);
     if (FAILED(hr)) return hr;
     v->device=gpu.device;
     v->context=gpu.context;
@@ -136,12 +137,37 @@ static UINT number(IMFMediaType *type, REFGUID key, UINT fallback)
     return SUCCEEDED(IMFMediaType_GetUINT32(type,key,&n)) ? n : fallback;
 }
 
+static WdCodec codec_for(REFGUID subtype,UINT profile)
+{
+    if (IsEqualGUID(subtype,&MFVideoFormat_H264) &&
+        (!profile || profile==66 || profile==77 || profile==100 || profile==256)) return WD_H264;
+    if (IsEqualGUID(subtype,&MFVideoFormat_HEVC) && profile<=1) return WD_HEVC;
+    if (IsEqualGUID(subtype,&MFVideoFormat_VP90) && !profile) return WD_VP9;
+    if (IsEqualGUID(subtype,&MFVideoFormat_AV1) && !profile) return WD_AV1;
+    return WD_CODEC_UNKNOWN;
+}
+
+// An encoded frame may include alignment rows or columns outside the picture.
+// Keep the coded size for DXVA, but crop in the original coordinates before rotation.
+static bool aperture(IMFMediaType *type,UINT w,UINT h,WdRect *out)
+{
+    MFVideoArea area={};
+    UINT size=0;
+    HRESULT hr=IMFMediaType_GetBlob(type,&MF_MT_MINIMUM_DISPLAY_APERTURE,(BYTE *)&area,sizeof(area),&size);
+    if (hr==MF_E_ATTRIBUTENOTFOUND) return true;
+    if (FAILED(hr) || size!=sizeof(area) || area.OffsetX.fract || area.OffsetY.fract) return false;
+    WdRect r={area.OffsetX.value,area.OffsetY.value,area.Area.cx,area.Area.cy};
+    if (r.x<0 || r.y<0 || r.w<=0 || r.h<=0 || ((r.x|r.y|r.w|r.h)&1) ||
+        (UINT)r.w>w || (UINT)r.h>h || (UINT)r.x>w-(UINT)r.w || (UINT)r.y>h-(UINT)r.h) return false;
+    *out=r;
+    return true;
+}
+
 static HRESULT inspect(WdVideo *v, WdSource *s, IMFMediaType *type)
 {
     GUID codec;
     UINT64 size, rate, par;
     if (FAILED(IMFMediaType_GetGUID(type,&MF_MT_SUBTYPE,&codec)) ||
-        !IsEqualGUID(&codec,&MFVideoFormat_H264) ||
         FAILED(IMFMediaType_GetUINT64(type,&MF_MT_FRAME_SIZE,&size)) ||
         FAILED(IMFMediaType_GetUINT64(type,&MF_MT_FRAME_RATE,&rate))) return WD_E_VIDEO;
     v->width=(UINT)(size>>32);
@@ -158,9 +184,10 @@ static HRESULT inspect(WdVideo *v, WdSource *s, IMFMediaType *type)
     v->range=number(type,&MF_MT_VIDEO_NOMINAL_RANGE,0);
     UINT mode=number(type,&MF_MT_INTERLACE_MODE,0);
     UINT transfer=number(type,&MF_MT_TRANSFER_FUNCTION,0);
-    UINT profile=number(type,&MF_MT_MPEG2_PROFILE,0);
+    v->codec=codec_for(&codec,number(type,&MF_MT_MPEG2_PROFILE,0));
+    v->visible=(WdRect){0,0,(int)v->width,(int)v->height};
     if ((mode && mode!=MFVideoInterlace_Progressive && mode!=MFVideoInterlace_MixedInterlaceOrProgressive) ||
-        (profile && profile!=66 && profile!=77 && profile!=100 && profile!=256) ||
+        !v->codec || !aperture(type,v->width,v->height,&v->visible) ||
         v->rotation%90 || v->rotation>270 ||
         number(type,&MF_MT_VIDEO_PRIMARIES,0)==MFVideoPrimaries_BT2020 ||
         transfer==MFVideoTransFunc_2084 || transfer==MFVideoTransFunc_HLG) return WD_E_VIDEO;
@@ -168,8 +195,8 @@ static HRESULT inspect(WdVideo *v, WdSource *s, IMFMediaType *type)
     if (fps1000<1000 || fps1000>60500) return WD_E_VIDEO;
     v->frame_time=(WD_SECOND*v->denominator+v->numerator/2)/v->numerator;
     s->fps1000=(int)fps1000;
-    s->width=(int)(v->rotation%180 ? v->height : v->width);
-    s->height=(int)(v->rotation%180 ? v->width : v->height);
+    s->width=v->rotation%180 ? v->visible.h : v->visible.w;
+    s->height=v->rotation%180 ? v->visible.w : v->visible.h;
     return S_OK;
 }
 
@@ -180,7 +207,7 @@ HRESULT wd_video_open(WdVideo **out,HANDLE file,WdSource *s)
 }
 
 static HRESULT open_on(WdVideo **out,HANDLE file,WdSource *s,WdGpuMode mode,
-                       HMONITOR monitor,WdGpuInfo *info,UINT w,UINT h,UINT *retry_w,UINT *retry_h)
+                       HMONITOR monitor,WdGpuInfo *info,WdDecode need,WdDecode *retry)
 {
     *out=nullptr;
     WdVideo *v=calloc(1,sizeof(*v));
@@ -192,8 +219,8 @@ static HRESULT open_on(WdVideo **out,HANDLE file,WdSource *s,WdGpuMode mode,
     PROPVARIANT length={};
     WD_TRY(MFStartup(MF_VERSION,MFSTARTUP_LITE));
     v->startup=true;
-    WD_TRY(wd_stream(file,&stream));
-    WD_REQUIRE(SUCCEEDED(init_gpu(v,mode,monitor,w,h,info)),WD_E_DECODER);
+    WD_TRY(wd_stream(file,&stream,&v->matroska));
+    WD_REQUIRE(SUCCEEDED(init_gpu(v,mode,monitor,need,info)),WD_E_DECODER);
     v->callback=calloc(1,sizeof(Callback));
     WD_REQUIRE(v->callback,E_OUTOFMEMORY);
     *v->callback=(Callback){.iface={&callbacks},.refs=1,.event=CreateEventW(nullptr,FALSE,FALSE,nullptr)};
@@ -210,9 +237,10 @@ static HRESULT open_on(WdVideo **out,HANDLE file,WdSource *s,WdGpuMode mode,
     WD_TRY(IMFSourceReader_SetStreamSelection(v->reader,track,TRUE));
     WD_TRY(IMFSourceReader_GetNativeMediaType(v->reader,track,0,&native));
     WD_TRY(inspect(v,s,native));
-    if ((w!=v->width || h!=v->height) && !wd_gpu_support(v->video,v->width,v->height,info)) {
-        *retry_w=v->width;
-        *retry_h=v->height;
+    WdDecode actual={v->codec,v->width,v->height};
+    if ((need.codec!=actual.codec || need.width!=actual.width || need.height!=actual.height) &&
+        !wd_gpu_support(v->video,actual,info)) {
+        if (retry) *retry=actual;
         hr=WD_E_DECODER;
         goto cleanup;
     }
@@ -239,14 +267,14 @@ cleanup:
 HRESULT wd_video_open_on(WdVideo **out,HANDLE file,WdSource *s,
                          WdGpuMode mode,HMONITOR monitor,WdGpuInfo *info)
 {
-    // Catalog dimensions are already known except during import or rotation.
-    UINT w=s->width>0 ? (UINT)s->width : 1280, h=s->height>0 ? (UINT)s->height : 720;
-    UINT actual_w=0,actual_h=0;
-    HRESULT hr=open_on(out,file,s,mode,monitor,info,w,h,&actual_w,&actual_h);
-    if (!actual_w) return hr;
+    // Start with the preferred output device. Only open a second reader when
+    // the native stream reports a profile or size the first GPU cannot decode.
+    WdDecode retry={};
+    HRESULT hr=open_on(out,file,s,mode,monitor,info,(WdDecode){},&retry);
+    if (!retry.codec) return hr;
     HANDLE next=ReOpenFile(file,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,FILE_FLAG_SEQUENTIAL_SCAN);
     if (next==INVALID_HANDLE_VALUE) return hr;
-    hr=open_on(out,next,s,mode,monitor,info,actual_w,actual_h,&w,&h);
+    hr=open_on(out,next,s,mode,monitor,info,retry,nullptr);
     CloseHandle(next);
     return hr;
 }
@@ -309,7 +337,8 @@ static HRESULT prepare_panel(WdVideo *v,unsigned index,HWND window,WdRect canvas
     HRESULT hr;
     WD_TRY(make_target(v,screen,window,width,height,flip));
     bool turn=v->rotation%180!=0;
-    WdBlit blit=wd_viewport(turn ? v->height : v->width,turn ? v->width : v->height,fit,canvas,panel);
+    WdRect area=v->visible;
+    WdBlit blit=wd_viewport(turn ? area.h : area.w,turn ? area.w : area.h,fit,canvas,panel);
     // In center/contain mode a panel may consist entirely of the chosen matte.
     if (!blit.target.w) {
         screen->color[0]=GetRValue(bg)/255.f;
@@ -332,7 +361,9 @@ static HRESULT prepare_panel(WdVideo *v,unsigned index,HWND window,WdRect canvas
         .ViewDimension=D3D11_VPOV_DIMENSION_TEXTURE2D, .Texture2D={0}};
     WD_TRY(ID3D11VideoDevice_CreateVideoProcessorOutputView(v->video,(ID3D11Resource *)screen->target,
                                                          screen->formats,&output,&screen->view));
-    WdRect crop=wd_unrotate((int)v->width,(int)v->height,blit.source,v->rotation);
+    WdRect crop=wd_unrotate(area.w,area.h,blit.source,v->rotation);
+    crop.x+=area.x;
+    crop.y+=area.y;
     WD_REQUIRE(crop.w>0 && crop.h>0,WD_E_VIDEO);
     RECT src=wd_native(crop), dst=wd_native(blit.target);
     D3D11_VIDEO_COLOR fill={.RGBA={GetRValue(bg)/255.f,GetGValue(bg)/255.f,GetBValue(bg)/255.f,1.f}};
@@ -400,6 +431,20 @@ HRESULT wd_video_request(WdVideo *v)
     return hr;
 }
 
+static bool current_format(WdVideo *v,IMFMediaType *type)
+{
+    GUID codec;
+    UINT64 size;
+    if (FAILED(IMFMediaType_GetGUID(type,&MF_MT_SUBTYPE,&codec)) ||
+        !IsEqualGUID(&codec,&MFVideoFormat_NV12) ||
+        FAILED(IMFMediaType_GetUINT64(type,&MF_MT_FRAME_SIZE,&size))) return false;
+    UINT w=(UINT)(size>>32),h=(UINT)size;
+    WdRect expected=v->visible,r=expected;
+    return w>=v->width && w<=((v->width+127)&~127u) &&
+           h>=v->height && h<=((v->height+127)&~127u) && !((w|h)&1) &&
+           aperture(type,w,h,&r) && r.x==expected.x && r.y==expected.y && r.w==expected.w && r.h==expected.h;
+}
+
 HRESULT wd_video_take(WdVideo *v, int64_t *pts)
 {
     if (!v->pending) return E_UNEXPECTED;
@@ -412,14 +457,8 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
     if (cb->flags & (MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED)) return WD_E_VIDEO;
     if (cb->flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
         IMFMediaType *current=nullptr;
-        GUID codec;
-        UINT64 size;
-        bool valid=SUCCEEDED(IMFSourceReader_GetCurrentMediaType(v->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM,&current)) &&
-            SUCCEEDED(IMFMediaType_GetGUID(current,&MF_MT_SUBTYPE,&codec)) && IsEqualGUID(&codec,&MFVideoFormat_NV12) &&
-            SUCCEEDED(IMFMediaType_GetUINT64(current,&MF_MT_FRAME_SIZE,&size)) &&
-            // H.264 surfaces can include codec padding, e.g. 1088 rows for 1080p.
-            (UINT)(size>>32)>=v->width && (UINT)(size>>32)<=((v->width+15)&~15u) &&
-            (UINT)size>=v->height && (UINT)size<=((v->height+15)&~15u);
+        bool valid=SUCCEEDED(IMFSourceReader_GetCurrentMediaType(
+            v->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM,&current)) && current_format(v,current);
         WD_RELEASE_COM(current);
         if (!valid) return WD_E_VIDEO;
     }
@@ -441,7 +480,19 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
     if (!v->sample) return ++v->blanks<16 ? S_FALSE : WD_E_VIDEO;
     v->blanks=0;
     if (cb->pts < -WD_SECOND || cb->pts > 3601*WD_SECOND) return WD_E_VIDEO;
-    if (!v->frames) v->first_time=cb->pts;
+    if (!v->frames) {
+        v->first_time=cb->pts;
+        // The Windows Matroska source can report half the encoded rate.
+        // Use the first sample's declared duration for the seam and the
+        // library. During playback the original timestamps remain authoritative.
+        if (v->matroska && !v->epoch) {
+            LONGLONG duration;
+            if (SUCCEEDED(IMFSample_GetSampleDuration(v->sample,&duration)) && duration>0) {
+                if (duration>WD_SECOND || duration*60500<WD_SECOND*1000) return WD_E_VIDEO;
+                v->frame_time=duration;
+            }
+        }
+    }
     *pts=v->epoch+(cb->pts-v->first_time);
     if (v->frames && (*pts<=v->last_time || *pts-v->last_time > 2*WD_SECOND)) return WD_E_VIDEO;
     v->last_time=*pts;
@@ -546,6 +597,7 @@ HRESULT wd_video_thumbnail(HANDLE file, WdSource *source, WdImage *image)
         WD_REQUIRE(WaitForSingleObject(wd_video_event(v),5000)==WAIT_OBJECT_0,WD_E_TIMEOUT);
         WD_TRY(wd_video_take(v,&pts));
     } while (hr==S_FALSE);
+    if (v->matroska) source->fps1000=(int)((WD_SECOND*1000+v->frame_time/2)/v->frame_time);
     WD_TRY(wd_video_draw(v));
     WD_TRY(wd_video_snapshot(v,image));
 cleanup:

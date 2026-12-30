@@ -1,5 +1,4 @@
-#include "win.h"
-#include <mfobjects.h>
+#include "stream.h"
 #include <stdlib.h>
 
 // Declared in mfidl.h by the Windows SDK, exported by mfplat on Windows 11.
@@ -109,14 +108,16 @@ static HRESULT STDMETHODCALLTYPE no_clone(IStream *a,IStream **b)
 static IStreamVtbl methods={query,retain,release,read_bytes,deny_write,seek,deny_size,
                             no_copy,no_commit,no_revert,no_lock,no_lock,stat_stream,no_clone};
 
-HRESULT wd_stream(HANDLE file, IMFByteStream **out)
+HRESULT wd_stream(HANDLE file,IMFByteStream **out,bool *matroska)
 {
     *out=nullptr;
     BYTE header[12];
     DWORD read=0;
     if (!ReadFile(file,header,sizeof(header),&read,nullptr) || read!=sizeof(header) ||
-        memcmp(header+4,"ftyp",4) || SetFilePointer(file,0,nullptr,FILE_BEGIN)!=0)
-        return WD_E_FORMAT;
+        SetFilePointer(file,0,nullptr,FILE_BEGIN)!=0) return WD_E_FORMAT;
+    bool ebml=!memcmp(header,"\x1a\x45\xdf\xa3",4);
+    if (!ebml && memcmp(header+4,"ftyp",4)) return WD_E_FORMAT;
+    if (matroska) *matroska=ebml;
     Local *s=calloc(1,sizeof(*s));
     if (!s) return E_OUTOFMEMORY;
     if (!DuplicateHandle(GetCurrentProcess(),file,GetCurrentProcess(),&s->file,0,FALSE,DUPLICATE_SAME_ACCESS)) {

@@ -21,6 +21,8 @@
 #define WD_WIDE_IMPL(s) L##s
 #define WD_WIDEN(s) WD_WIDE_IMPL(s)
 
+typedef enum { WD_CODEC_UNKNOWN, WD_H264, WD_HEVC, WD_VP9, WD_AV1, WD_CODEC_COUNT } WdCodec;
+
 typedef struct {
     uint64_t volume;
     uint8_t id[16];
@@ -51,6 +53,9 @@ bool wd_sibling(WCHAR *path, const WCHAR *name);
 bool wd_data(WCHAR *path, const WCHAR *name);
 bool wd_instance(WCHAR *dst, size_t cap, const WCHAR *prefix, const WCHAR *suffix);
 const WCHAR *wd_basename(const WCHAR *path);
+#define WD_PHOTO_PATTERNS L"*.jpg;*.jpeg;*.png"
+#define WD_VIDEO_PATTERNS L"*.mp4;*.m4v;*.mov;*.webm;*.mkv"
+const WCHAR *wd_file_label(const WCHAR *path);
 bool wd_file_kind(const WCHAR *path, WdKind *out);
 HANDLE wd_open_source(const WCHAR *path, WdStamp *out, WCHAR *normal);
 bool wd_changed(const WdSource *src);

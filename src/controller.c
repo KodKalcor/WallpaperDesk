@@ -526,6 +526,7 @@ static void status(WdStatus *r,HRESULT result)
             a->pid=GetProcessId(c->process);
             a->vendor=c->shared->vendor;
             a->device=c->shared->device;
+            a->codec=c->shared->codec;
             if ((unsigned)i==app.prefs.speaker) {
                 a->sound=(WdSound)c->shared->sound;
                 a->sound_error=(HRESULT)c->shared->sound_error;

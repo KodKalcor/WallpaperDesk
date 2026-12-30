@@ -3,7 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-enum { VERSION=0x57440106, HEADER=16, FIELDS=31, LABEL_WORDS=32,
+enum { VERSION=0x57440107, HEADER=16, FIELDS=32, LABEL_WORDS=32,
        ROW=FIELDS+LABEL_WORDS, REPLY=HEADER+ROW*WD_MAX_OUTPUTS, TIMEOUT=2000 };
 typedef uint64_t Word;
 typedef enum { CONNECT, READ_REQUEST, WRITE_REPLY, ACK, RESET } Phase;
@@ -113,6 +113,7 @@ static void encode(Word *w,const WdStatus *s)
         row[28]=a->layout;
         row[29]=a->members;
         row[30]=a->rule;
+        row[31]=a->codec;
         static_assert(sizeof(a->label)==LABEL_WORDS*sizeof(Word));
         memcpy(row+FIELDS,a->label,sizeof(a->label));
     }
@@ -132,7 +133,7 @@ static HRESULT unpack(const Word *w,WdStatus *s)
         WdScreen *a=&s->screen[i];
         const Word *r=w+HEADER+i*ROW;
         if (r[2]>INT_MAX || r[3]>INT_MAX || r[5]>=WD_FIT_COUNT || r[8]>WD_APPLICATION ||
-            r[28]>WD_SPAN || r[29]>=(1u<<WD_MAX_OUTPUTS) || r[30]>=WD_RULE_COUNT)
+            r[28]>WD_SPAN || r[29]>=(1u<<WD_MAX_OUTPUTS) || r[30]>=WD_RULE_COUNT || r[31]>=WD_CODEC_COUNT)
             return WD_E_REJECT;
         *a=(WdScreen){.bounds={(int)r[0],(int)r[1],(int)r[2],(int)r[3]},
             .asset={(int64_t)r[4],(WdFit)r[5],(COLORREF)r[6]},.pending=(int64_t)r[7],
@@ -141,7 +142,7 @@ static HRESULT unpack(const Word *w,WdStatus *s)
             .vendor=(unsigned)r[17],.device=(unsigned)r[18],.playlist=r[19],.queued_list=r[20],
             .position=(unsigned)r[21],.steps=(unsigned)r[22],.remaining=r[23],.ended=r[24]!=0,
             .sound=(WdSound)r[25],.sound_error=(HRESULT)r[26],.audio_frames=r[27],
-            .layout=(WdLayout)r[28],.members=(unsigned)r[29],.rule=(WdReaction)r[30]};
+            .layout=(WdLayout)r[28],.members=(unsigned)r[29],.rule=(WdReaction)r[30],.codec=(WdCodec)r[31]};
         memcpy(a->label,r+FIELDS,sizeof(a->label));
         a->label[WD_LEN(a->label)-1]=0;
     }

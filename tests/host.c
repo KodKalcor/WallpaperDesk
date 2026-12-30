@@ -50,7 +50,7 @@ static bool timings(const WdTimings *t,int64_t frames)
 int wmain(int argc,WCHAR **argv)
 {
     wd_initialize();
-    if (argc<2) return 2;
+    if (argc<2 || argc==6 || argc>7) return 2;
     WdSource *s=calloc(1,sizeof(*s));
     WdPoster *p=calloc(1,sizeof(*p));
     WdChild c={};
@@ -64,14 +64,22 @@ int wmain(int argc,WCHAR **argv)
     int ms=argc>=4 ? _wtoi(argv[3]) : 2450;
     int fps=argc>=5 ? _wtoi(argv[4]) : 30;
     CHECK(index>=0 && index<=WD_MAX_OUTPUTS && index<=count);
+    WdRect target={0,0,1920,1080};
+    if (argc==7) {
+        CHECK(!index);
+        target.w=_wtoi(argv[5]);
+        target.h=_wtoi(argv[6]);
+        CHECK(wd_valid_bitmap((unsigned)target.w,(unsigned)target.h));
+    }
     CHECK(s && p && job && GetFullPathNameW(argv[1],WD_PATH,s->path,nullptr));
     hr=wd_probe_source(job,s,p,nullptr);
     if (FAILED(hr)) fprintf(stderr,"probe error %08lx\n",(DWORD)hr);
     CHECK(SUCCEEDED(hr));
     printf("probe %dx%d poster %u B\n",s->width,s->height,p->size);
+    if (!index) printf("hidden target %dx%d, file %.3f fps\n",target.w,target.h,s->fps1000/1000.);
     s->id=1;
     WdLaunch o={.mode=index ? WD_MODE_DESKTOP : WD_MODE_TEST,.fps=fps,
-                .bounds=index ? outputs[index-1].bounds : (WdRect){0,0,1920,1080}};
+                .bounds=index ? outputs[index-1].bounds : target};
     int64_t start=wd_clock();
     CHECK(SUCCEEDED(wd_child_open(&c,job,s,o)) && expect(&c,WD_PREPARED));
     WdChannel *sh=c.shared;

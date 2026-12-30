@@ -1,5 +1,6 @@
 #include "win.h"
 #include <shlobj.h>
+#include <mferror.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -111,14 +112,32 @@ const WCHAR *wd_basename(const WCHAR *path)
     return name ? name + 1 : path;
 }
 
+typedef struct { const WCHAR *ext,*label; WdKind kind; } MediaType;
+static const MediaType *media_type(const WCHAR *path)
+{
+    static const MediaType types[]={
+        {L".mp4",L"MP4",WD_VIDEO},{L".m4v",L"M4V",WD_VIDEO},
+        {L".mov",L"MOV",WD_VIDEO},{L".webm",L"WebM",WD_VIDEO},
+        {L".mkv",L"MKV",WD_VIDEO},
+        {L".png",L"PNG",WD_PHOTO},{L".jpg",L"JPEG",WD_PHOTO},{L".jpeg",L"JPEG",WD_PHOTO}
+    };
+    const WCHAR *ext=wcsrchr(wd_basename(path),L'.');
+    if (ext) for (unsigned i=0;i<WD_LEN(types);i++)
+        if (!_wcsicmp(ext,types[i].ext)) return &types[i];
+    return nullptr;
+}
+
+const WCHAR *wd_file_label(const WCHAR *path)
+{
+    const MediaType *type=media_type(path);
+    return type ? type->label : L"";
+}
+
 bool wd_file_kind(const WCHAR *path, WdKind *out)
 {
-    const WCHAR *ext = wcsrchr(path, L'.');
-    if (!ext) return false;
-    if (!_wcsicmp(ext,L".mp4")) *out = WD_VIDEO;
-    else if (!_wcsicmp(ext,L".png") || !_wcsicmp(ext,L".jpg") ||
-             !_wcsicmp(ext,L".jpeg")) *out = WD_PHOTO;
-    else return false;
+    const MediaType *type=media_type(path);
+    if (!type) return false;
+    *out=type->kind;
     return true;
 }
 
@@ -259,10 +278,15 @@ const WCHAR *wd_error(HRESULT hr)
     switch (hr) {
     case S_OK: return L"Готово";
     case WD_E_MOVED: return L"Файл изменён или недоступен. Укажите его заново.";
-    case WD_E_FORMAT: return L"Выберите локальный файл JPEG, PNG или MP4 (H.264).";
+    case WD_E_FORMAT: return L"Выберите локальное фото или видео MP4, M4V, MOV, WebM или MKV.";
     case WD_E_TOO_BIG: return L"Размер файла или разрешение превышает допустимый предел.";
-    case WD_E_VIDEO: return L"Нужен MP4 с обычным видео H.264, SDR и квадратными пикселями.";
-    case WD_E_DECODER: return L"Нет аппаратного декодирования H.264 через Direct3D 11.";
+    case MF_E_TOPO_CODEC_NOT_FOUND: return L"В Windows нет нужного декодера. Проверьте расширения мультимедиа.";
+    case MF_E_UNSUPPORTED_BYTESTREAM_TYPE:
+    case MF_E_UNSUPPORTED_FORMAT:
+    case MF_E_INVALIDMEDIATYPE:
+    case WD_E_VIDEO: return L"Нужно 8-битное SDR-видео H.264, HEVC, VP9 или AV1 с квадратными пикселями.";
+    case MF_E_UNSUPPORTED_D3D_TYPE:
+    case WD_E_DECODER: return L"Для этого видео недоступно аппаратное декодирование Direct3D 11.";
     case WD_E_DESKTOP: return L"Не найден подходящий слой рабочего стола Windows.";
     case WD_E_DISPLAY: return L"Не удалось определить монитор. Проверьте подключение.";
     case WD_E_STORE: return L"Не удалось сохранить данные библиотеки.";

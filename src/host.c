@@ -185,6 +185,7 @@ static HRESULT first_video(Host *p,HANDLE file)
     if (SUCCEEDED(hr)) {
         ch->vendor=info.vendor;
         ch->device=info.device;
+        ch->codec=info.codec;
     }
     if (FAILED(hr)) return hr;
     hr=route_panels(p,file,p->active,p->active);

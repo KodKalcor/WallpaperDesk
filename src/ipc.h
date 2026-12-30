@@ -33,6 +33,7 @@ typedef struct {
     HRESULT error;
     DWORD pid;
     unsigned vendor, device;
+    WdCodec codec;
     int64_t playlist, queued_list;
     unsigned position, steps;
     uint64_t remaining;

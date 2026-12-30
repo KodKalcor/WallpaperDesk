@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "stream.h"
 #include "com.h"
 #include <mfapi.h>
 #include <mfidl.h>
@@ -8,8 +9,6 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <stdlib.h>
-
-HRESULT wd_stream(HANDLE file,IMFByteStream **out);
 
 struct WdAudio {
     HANDLE source, notify, change, ready, thread;
@@ -71,14 +70,15 @@ static HRESULT decoder(Stream *s,HANDLE file)
     IMFMediaType *native=nullptr,*type=nullptr,*actual=nullptr;
     GUID guid;
     UINT32 bits;
-    WD_TRY(wd_stream(copy,&bytes));
+    WD_TRY(wd_stream(copy,&bytes,nullptr));
     WD_TRY(MFCreateSourceReaderFromByteStream(bytes,nullptr,&s->reader));
     WD_TRY(IMFSourceReader_SetStreamSelection(s->reader,MF_SOURCE_READER_ALL_STREAMS,FALSE));
     hr=IMFSourceReader_GetNativeMediaType(s->reader,track,0,&native);
     if (hr==MF_E_INVALIDSTREAMNUMBER || hr==MF_E_NO_MORE_TYPES) { hr=S_FALSE; goto cleanup; }
     if (FAILED(hr)) goto cleanup;
     WD_TRY(IMFMediaType_GetGUID(native,&MF_MT_SUBTYPE,&guid));
-    WD_REQUIRE(IsEqualGUID(&guid,&MFAudioFormat_AAC),MF_E_INVALIDMEDIATYPE);
+    WD_REQUIRE(IsEqualGUID(&guid,&MFAudioFormat_AAC) || IsEqualGUID(&guid,&MFAudioFormat_Opus) ||
+               IsEqualGUID(&guid,&MFAudioFormat_Vorbis),MF_E_INVALIDMEDIATYPE);
     WD_TRY(IMFSourceReader_SetStreamSelection(s->reader,track,TRUE));
     WD_TRY(MFCreateMediaType(&type));
     WD_TRY(IMFMediaType_SetGUID(type,&MF_MT_MAJOR_TYPE,&MFMediaType_Audio));

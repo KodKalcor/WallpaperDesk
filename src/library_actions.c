@@ -52,8 +52,8 @@ static void select_media(Library *ui,int64_t link)
     HRESULT hr;
     DWORD options,n=0;
     const COMDLG_FILTERSPEC filters[]={
-        {L"Фото и видео",L"*.jpg;*.jpeg;*.png;*.mp4"},
-        {L"Фото",L"*.jpg;*.jpeg;*.png"},{L"Видео H.264",L"*.mp4"}
+        {L"Фото и видео",WD_PHOTO_PATTERNS L";" WD_VIDEO_PATTERNS},
+        {L"Фото",WD_PHOTO_PATTERNS},{L"Видео",WD_VIDEO_PATTERNS}
     };
     WD_TRY(CoCreateInstance(&CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,
                             &IID_IFileOpenDialog,(void **)&dialog));

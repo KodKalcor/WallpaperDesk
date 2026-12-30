@@ -5,6 +5,8 @@ param(
     [ValidateSet('photo','video')][string]$Kind='video',
     [ValidateRange(3,86400)][int]$Seconds=300,
     [ValidateSet(15,24,30,60)][int]$Fps=30,
+    [ValidateRange(1,8192)][int]$Width=1920,
+    [ValidateRange(1,8192)][int]$Height=1080,
     [string]$File
 )
 $ErrorActionPreference='Stop'
@@ -29,7 +31,7 @@ $stderr="$dir/error.txt"
 Write-Output "Logs: $dir"
 # Monitor number 0 creates a hidden window and leaves all desktop assignments alone.
 $runner=Start-Process -FilePath $program -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout `
-    -RedirectStandardError $stderr -ArgumentList @(('"'+$File+'"'),'0',([string]($Seconds*1000)),([string]$Fps))
+    -RedirectStandardError $stderr -ArgumentList @(('"'+$File+'"'),'0',([string]($Seconds*1000)),([string]$Fps),$Width,$Height)
 $rows=[Collections.Generic.List[object]]::new()
 $prior=@{}
 $target=$null
