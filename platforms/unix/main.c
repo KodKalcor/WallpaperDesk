@@ -346,10 +346,7 @@ int main(int argc,char **argv)
     rc=wd_options_parse(&options,argc-child,argv+child);
     options.executable=argv[0];
     if (child && !rc) {
-        int type;
-        socklen_t len=sizeof(type);
-        if (getsockopt(3,SOL_SOCKET,SO_TYPE,&type,&len) || type!=SOCK_DGRAM ||
-            fcntl(3,F_SETFD,FD_CLOEXEC)<0 || fcntl(3,F_SETFL,O_NONBLOCK)<0) rc=2;
+        if (!wd_local_channel(SOCK_DGRAM) || fcntl(3,F_SETFL,O_NONBLOCK)<0) rc=2;
         else options.control=3;
     }
     if (!rc && !options.check) rc=play(&options);

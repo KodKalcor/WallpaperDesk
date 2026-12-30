@@ -101,16 +101,30 @@ static int start(const WdOptions *o,unsigned long layer,uint64_t start_ms)
     return rc;
 }
 
+// An anonymous socketpair can return a successful getpeername with no
+// address bytes on illumos. Ask the socket itself for its domain there.
+bool wd_local_channel(int kind)
+{
+    struct sockaddr_storage peer={};
+    int type;
+    socklen_t len=sizeof(type),size=sizeof(peer);
+    if (getsockopt(CONTROL,SOL_SOCKET,SO_TYPE,&type,&len) || type!=kind ||
+        getpeername(CONTROL,(struct sockaddr *)&peer,&size)) return false;
+#ifdef SO_DOMAIN
+    int domain;
+    len=sizeof(domain);
+    if (getsockopt(CONTROL,SOL_SOCKET,SO_DOMAIN,&domain,&len) || domain!=AF_UNIX) return false;
+#else
+    if (peer.ss_family!=AF_UNIX) return false;
+#endif
+    return fcntl(CONTROL,F_SETFD,FD_CLOEXEC)>=0;
+}
+
 // The process is also the lifetime boundary for driver allocations, decoder
 // threads and dlopen dependencies which a library may keep after teardown.
 int wd_render_main(int argc,char **argv)
 {
-    struct sockaddr_storage peer;
-    int type;
-    socklen_t len=sizeof(type),size=sizeof(peer);
-    if (argc<6 || getsockopt(CONTROL,SOL_SOCKET,SO_TYPE,&type,&len) || type!=SOCK_STREAM ||
-        getpeername(CONTROL,(struct sockaddr *)&peer,&size) || peer.ss_family!=AF_UNIX ||
-        fcntl(CONTROL,F_SETFD,FD_CLOEXEC)<0 || signal(SIGPIPE,SIG_IGN)==SIG_ERR) return 2;
+    if (argc<6 || !wd_local_channel(SOCK_STREAM) || signal(SIGPIPE,SIG_IGN)==SIG_ERR) return 2;
     int ms=wd_decimal(argv[3],86400000);
     char *end;
     errno=0;
