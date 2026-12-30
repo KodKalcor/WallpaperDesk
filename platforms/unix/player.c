@@ -151,6 +151,7 @@ static bool video(WdPlayer *p,const WdOptions *o,const char *path,WdFit fit,bool
     args[n++]="--input-vo-keyboard=no";
     args[n++]="--input-terminal=no";
     args[n++]="--osc=no";
+    args[n++]="--pause=yes";
     args[n++]="--osd-level=0";
     args[n++]="--audio-display=no";
     args[n++]="--loop-file=inf";
@@ -209,6 +210,9 @@ bool wd_player_open(WdPlayer *p,const WdOptions *o,int index,const WdPlayer *res
 {
     *p=WD_IDLE_PLAYER;
     p->index=index;
+    p->gain=-1;
+    p->paused=true;
+    p->audio=o->volume && o->video[index];
     if (resume) {
         p->position=resume->position;
         p->restoring=true;
@@ -298,11 +302,12 @@ static void event(WdPlayer *p)
         double seconds=strtod(data,nullptr);
         if (seconds>0 && seconds<=86400) p->duration=(uint64_t)(1000.0*seconds+0.5);
         p->metadata=true;
-    } else if (id==8) {
+    } else if (id==8 && p->paused && !p->seeking) {
         double seconds=strtod(data,nullptr);
         p->position=seconds>0 && seconds<=86400 ? (uint64_t)(1000.0*seconds+0.5) : 0;
     }
     p->ready=p->frame && p->metadata;
+    if (p->ready) p->seeking=false;
 }
 
 void wd_player_update(WdPlayer *p,const WdOptions *o,uint64_t now)
@@ -338,22 +343,35 @@ void wd_player_update(WdPlayer *p,const WdOptions *o,uint64_t now)
 
 void wd_player_activate(WdPlayer *p,const WdOptions *o)
 {
+    (void)o;
     if (p->plasma) wd_plasma_activate(p->plasma);
     if (p->layer) wd_x_raise(p->layer);
-    if (p->worker) {
-        send_control(p,o->volume+1);
-        return;
-    }
-    if (o->volume && o->video[p->index] && p->socket>=0) {
-        char data[100];
-        snprintf(data,sizeof(data),"{\"command\":[\"set_property\",\"volume\",%d]}\n",o->volume);
-        command(p,data);
-    }
+    p->activated=true;
+}
+
+// Keep the decoder and X window for the common short-cover case. The first
+// playback-restart after an exact seek confirms that its frame is ready.
+bool wd_player_seek(WdPlayer *p,uint64_t position)
+{
+    if (!p->layer || p->socket<0 || p->worker || !p->ready || !p->paused || p->sleeping) return false;
+    char data[160];
+    snprintf(data,sizeof(data),"{\"command\":[\"seek\",%llu.%03u,\"absolute+exact\"],\"request_id\":9}\n",
+             (unsigned long long)(position/1000),(unsigned)(position%1000));
+    if (!command(p,data)) return false;
+    p->position=position;
+    p->ready=p->frame=p->activated=false;
+    p->restoring=p->seeking=true;
+    p->deadline=wd_now_ms()+15000;
+    return true;
 }
 
 void wd_player_pause(WdPlayer *p,bool pause)
 {
     if (p->index<0 || p->paused==pause) return;
+    uint64_t now=wd_now_ms();
+    if (pause && p->started_at && now>=p->started_at && p->duration)
+        p->position=wd_media_after(p->position,now-p->started_at,p->duration);
+    p->started_at=pause ? 0 : now;
     p->paused=pause;
     if (p->socket<0) return;
     if (p->worker) {
@@ -364,7 +382,6 @@ void wd_player_pause(WdPlayer *p,bool pause)
                    : "{\"command\":[\"set_property\",\"pause\",false]}\n");
     // Sample the position once per pause, never during the frame loop.
     if (pause && p->layer) {
-        p->position=0;
         command(p,"{\"command\":[\"get_property\",\"time-pos\"],\"request_id\":8}\n");
     }
 }
@@ -436,20 +453,23 @@ void wd_player_close(WdPlayer *p)
     *p=WD_IDLE_PLAYER;
 }
 
-void wd_player_volume(WdPlayer *p,int previous,int volume)
+void wd_player_gain(WdPlayer *p,const WdOptions *o,unsigned weight)
 {
-    if (!p->ready || previous==volume) return;
-    if (p->socket<0) return;
-    if (p->worker) {
-        send_control(p,volume+1);
-        return;
+    if (!p->ready || p->socket<0 || p->index<0 || !o->video[p->index]) return;
+    int gain=(int)(((unsigned)o->volume*weight+WD_UNITY/2)/WD_UNITY);
+    bool enable=o->volume!=0;
+    if (p->gain==gain && p->audio==enable) return;
+    if (p->worker) send_control(p,gain+1);
+    else if (!enable) {
+        if (p->audio) command(p,"{\"command\":[\"set_property\",\"aid\",\"no\"]}\n");
+    } else {
+        char data[100];
+        snprintf(data,sizeof(data),"{\"command\":[\"set_property\",\"volume\",%d]}\n",gain);
+        command(p,data);
+        // Keep both tracks open throughout an overlap, including a zero
+        // gain endpoint. Turning sound off explicitly releases the track.
+        if (!p->audio) command(p,"{\"command\":[\"set_property\",\"aid\",\"auto\"]}\n");
     }
-    if (!volume) {
-        command(p,"{\"command\":[\"set_property\",\"aid\",\"no\"]}\n");
-        return;
-    }
-    char data[100];
-    snprintf(data,sizeof(data),"{\"command\":[\"set_property\",\"volume\",%d]}\n",volume);
-    command(p,data);
-    if (!previous) command(p,"{\"command\":[\"set_property\",\"aid\",\"auto\"]}\n");
+    p->gain=gain;
+    p->audio=enable;
 }

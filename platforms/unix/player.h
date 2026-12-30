@@ -9,10 +9,11 @@ typedef struct {
     unsigned long layer;
     unsigned plasma;
     WdLayer *wayland;
-    uint64_t deadline,duration,position,release_at;
+    uint64_t deadline,duration,position,release_at,started_at;
     size_t used;
     bool ready,failed,paused,stopped,frame,metadata,discard,closed,sleeping,restoring;
-    bool worker,obscured;
+    bool worker,obscured,activated,audio,seeking;
+    int gain;
     char line[4096];
 } WdPlayer;
 
@@ -25,4 +26,5 @@ void wd_player_pause(WdPlayer *p,bool pause);
 void wd_player_close(WdPlayer *p);
 void wd_player_reaped(WdPlayer *p,pid_t pid,int status);
 bool wd_set_photo(WdBackend backend,const char *path,WdFit mode);
-void wd_player_volume(WdPlayer *p,int previous,int volume);
+void wd_player_gain(WdPlayer *p,const WdOptions *options,unsigned weight);
+bool wd_player_seek(WdPlayer *p,uint64_t position);

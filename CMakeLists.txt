@@ -78,9 +78,11 @@ if(NOT WIN32)
         find_path(WD_IMLIB_INCLUDE Imlib2.h REQUIRED)
         add_executable(wallpaperdesk platforms/posix/options.c platforms/unix/main.c
             platforms/unix/player.c platforms/unix/render.c platforms/unix/x11.c platforms/unix/gstreamer.c
+            platforms/unix/times.c
             platforms/unix/appearance.c platforms/unix/session.c platforms/unix/plasma.c platforms/unix/gnome.c)
         target_sources(wallpaperdesk PRIVATE platforms/posix/local.c platforms/posix/export.c)
-        target_link_libraries(wallpaperdesk PRIVATE wd_core wd_scale ${CMAKE_DL_LIBS})
+        find_package(Threads REQUIRED)
+        target_link_libraries(wallpaperdesk PRIVATE wd_core wd_scale Threads::Threads ${CMAKE_DL_LIBS})
         target_include_directories(wallpaperdesk PRIVATE platforms/posix)
         target_include_directories(wallpaperdesk SYSTEM PRIVATE
             ${WD_X11_INCLUDE} ${WD_SHAPE_INCLUDE} ${WD_XINERAMA_INCLUDE} ${WD_IMLIB_INCLUDE})
@@ -153,6 +155,12 @@ if(NOT WIN32)
             add_test(NAME options COMMAND wallpaperdesk --volume 101 --check -- test.png)
             set_tests_properties(options PROPERTIES WILL_FAIL TRUE)
             if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                add_executable(wd_times_test tests/times.c platforms/unix/times.c)
+                target_link_libraries(wd_times_test PRIVATE wd_core Threads::Threads)
+                target_include_directories(wd_times_test PRIVATE platforms/posix platforms/unix)
+                target_compile_definitions(wd_times_test PRIVATE _POSIX_C_SOURCE=200809L _XOPEN_SOURCE=700)
+                add_test(NAME durations COMMAND wd_times_test
+                    "${CMAKE_CURRENT_SOURCE_DIR}/examples/Шёлковые нити.mp4")
                 add_test(NAME desktop_photo COMMAND sh
                     ${CMAKE_CURRENT_SOURCE_DIR}/tools/test-desktop-photo.sh $<TARGET_FILE:wallpaperdesk>
                     "${CMAKE_CURRENT_SOURCE_DIR}/examples/Горное озеро.png")

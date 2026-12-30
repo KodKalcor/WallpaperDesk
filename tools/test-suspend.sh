@@ -72,7 +72,7 @@ DISPLAY=":$(cat "$dir/display")"
 export DISPLAY GST_REGISTRY="$dir/registry"
 for player in ${4:-mpv gstreamer}; do
     echo "Testing $player"
-    "$app" --backend x11 --player "$player" --unload-after 1 --software --verbose \
+    "$app" --backend x11 --player "$player" --sync-hidden off --fade-ms 0 --unload-after 1 --software --verbose \
         --seconds 8 -- "$dir/clip.ogv" "$image" >"$dir/log" 2>&1 &
     pid=$!
     expect 'ready step=1 type=video'
@@ -103,7 +103,7 @@ for player in ${4:-mpv gstreamer}; do
     stop
 
     # A user-requested pause remains pinned even while fully covered.
-    "$app" --backend x11 --player "$player" --unload-after 1 --software --verbose \
+    "$app" --backend x11 --player "$player" --sync-hidden off --fade-ms 0 --unload-after 1 --software --verbose \
         -- "$dir/clip.ogv" >"$dir/log" 2>&1 &
     pid=$!
     expect 'ready step=1 type=video'
