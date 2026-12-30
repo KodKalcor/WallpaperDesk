@@ -22,6 +22,7 @@ enum {
     UI_LAYOUTS=920, UI_LAYOUT_ALL, UI_LAYOUT_SOURCE, UI_LAYOUT_APPLY, UI_LAYOUT_SAVE,
     UI_PROFILE_PICK, UI_PROFILE_APPLY, UI_PROFILE_DELETE, UI_LAYOUT_CHOOSE, UI_LAYOUT_MODE=940,
     UI_LAYOUT_MONITOR=950, UI_LAYOUT_NUM=960, UI_LAYOUT_END=970,
+    UI_FADE, UI_FADE_MS, UI_FADE_LAST=981,
     UI_TILE=1000, UI_STAR=2000000
 };
 
@@ -172,6 +173,7 @@ void ui_show_active(Library *ui);
 void ui_reset(Library *ui);
 void ui_menu(Library *ui,int id);
 void ui_delay_text(WCHAR *text,size_t cap,unsigned seconds);
+void ui_fade_text(WCHAR *text,size_t cap,unsigned ms);
 void ui_set_volume(Library *ui,int volume);
 void ui_command(Library *ui,WdOperation op);
 void ui_key(Library *ui,WPARAM key);

@@ -402,6 +402,15 @@ static void selected_option(HMENU menu,int id,const WCHAR *label,bool checked)
 
 static const unsigned delays[]={1,5,15,30,60,120,300,600,1800,3600,0};
 static_assert(UI_UNLOAD_DELAY+WD_LEN(delays)<=UI_PLAYLISTS);
+static const unsigned fades[]={0,500,1000,2000,3000,5000,8000,10000};
+static_assert(UI_FADE_MS+WD_LEN(fades)<=UI_FADE_LAST);
+
+void ui_fade_text(WCHAR *text,size_t cap,unsigned ms)
+{
+    if (!ms) wd_copy(text,cap,L"Без перехода");
+    else if (ms%1000) swprintf(text,cap,L"%u мс",ms);
+    else swprintf(text,cap,L"%u с",ms/1000);
+}
 
 void ui_delay_text(WCHAR *text,size_t cap,unsigned seconds)
 {
@@ -416,6 +425,14 @@ void ui_menu(Library *ui,int id)
     if (!menu) return;
     WdItem *v=wd_selected(ui);
     switch (id) {
+    case UI_FADE: {
+        WCHAR text[32];
+        for (int i=0;i<(int)WD_LEN(fades);i++) {
+            ui_fade_text(text,WD_LEN(text),fades[i]);
+            selected_option(menu,UI_FADE_MS+i,text,fades[i]==ui->status.prefs.fade_ms);
+        }
+        break;
+    }
     case UI_UNLOAD_AFTER: {
         WCHAR text[32];
         bool listed=false;
@@ -532,6 +549,8 @@ void ui_set_volume(Library *ui,int volume)
 static void set_prefs(Library *ui,int id)
 {
     WdSettings options=ui->status.prefs;
+    if (id>=UI_FADE_MS && id<UI_FADE_MS+(int)WD_LEN(fades))
+        options.fade_ms=fades[id-UI_FADE_MS];
     if (id>=UI_UNLOAD_DELAY && id<UI_UNLOAD_DELAY+(int)WD_LEN(delays))
         options.unload_seconds=delays[id-UI_UNLOAD_DELAY];
     if (id==UI_SOUND) options.sound=!options.sound;
@@ -643,6 +662,7 @@ void ui_activate(Library *ui,int id)
     else if (id>=UI_VOLUME_LEVEL && id<=UI_VOLUME_LEVEL+10) ui_set_volume(ui,(id-UI_VOLUME_LEVEL)*10);
     else if (id>=UI_SPEAKER_ID && id<UI_SPEAKER_ID+ui->status.count) set_prefs(ui,id);
     else if (id>=UI_UNLOAD_DELAY && id<UI_UNLOAD_DELAY+(int)WD_LEN(delays)) set_prefs(ui,id);
+    else if (id>=UI_FADE_MS && id<UI_FADE_MS+(int)WD_LEN(fades)) set_prefs(ui,id);
     else if ((id>=UI_PRESET && id<UI_PRESET+4) || (id>=UI_FPS && id<UI_FPS+4) ||
              (id>=UI_GPU && id<UI_GPU+3)) set_prefs(ui,id);
     else switch (id) {
@@ -675,6 +695,7 @@ void ui_activate(Library *ui,int id)
     case UI_PHOTOS:
     case UI_VIDEOS: ui->kind=id-UI_ALL; filter=true; break;
     case UI_FAV_ONLY: ui->favorites=!ui->favorites; filter=true; break;
+    case UI_FADE:
     case UI_UNLOAD_AFTER:
     case UI_VOLUME:
     case UI_SPEAKER:

@@ -281,6 +281,13 @@ int wmain(void)
     CHECK(SendMessageW(GetDlgItem(dialog,105),WM_SETTEXT,0,(LPARAM)L"09:10"));
     CHECK(PostMessageW(dialog,WM_COMMAND,IDOK,0));
     CHECK(wait_button(L"Шаг 1. Тихий океан"));
+    CHECK(wait_button(L"Переход  ·  5 с"));
+    SendMessageW(window,UI_ACTIVATE,UI_FADE_MS,0);
+    CHECK(wait_button(L"Без перехода") && status(&snapshot,0,30,WD_AUTO) && !snapshot.prefs.fade_ms);
+    SendMessageW(window,UI_ACTIVATE,UI_FADE_MS+1,0);
+    CHECK(wait_button(L"Переход  ·  500 мс") && status(&snapshot,0,30,WD_AUTO) && snapshot.prefs.fade_ms==500);
+    SendMessageW(window,UI_ACTIVATE,UI_FADE_MS+5,0);
+    CHECK(wait_button(L"Переход  ·  5 с"));
     WdLists lists={};
     CHECK(wd_lists(db,&lists)==S_OK && lists.count==1 && lists.items[0].count==1);
     WdPlaylist saved={};

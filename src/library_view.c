@@ -465,7 +465,7 @@ static void settings_view(Library *ui,int bottom)
     int width=ui->width>950 ? 880 : ui->width-48;
     int x=(ui->width-width)/2;
     int area=bottom-60;
-    int height=small ? 1086 : 972;
+    int height=small ? 1146 : 1032;
     int max=height-area;
     if (max<0) max=0;
     ui->settings_max=max;
@@ -549,7 +549,7 @@ static void settings_view(Library *ui,int bottom)
     ui_delay_text(delay,WD_LEN(delay),options.unload_seconds);
     dropdown(ui,UI_UNLOAD_AFTER,BOX(x+width-199,y+247,178,36),0,delay);
     y+=311;
-    wd_text(c,BOX(x,y,120,26),L"Звук",16,WD_BOLD,WD_LEFT,p.ink);
+    wd_text(c,BOX(x,y,178,26),L"Звук и переходы",16,WD_BOLD,WD_LEFT,p.ink);
     const WCHAR *audio=L"Выключен";
     if (options.sound && options.speaker<(unsigned)ui->status.count) {
         WdScreen *speaker=&ui->status.screen[options.speaker];
@@ -560,10 +560,10 @@ static void settings_view(Library *ui,int bottom)
             speaker->sound==WD_SOUND_ERROR ? L"Не удалось воспроизвести звук" :
             speaker->sound==WD_SOUND_OPENING ? L"Подключение…" : L"Ожидание видео";
     } else if (options.sound) audio=L"Экран отключён";
-    wd_text(c,BOX(x+120,y,width-120,26),audio,13,WD_NORMAL,WD_RIGHT,p.muted);
+    wd_text(c,BOX(x+178,y,width-178,26),audio,13,WD_NORMAL,WD_RIGHT,p.muted);
     y+=37;
-    wd_fill(c,BOX(x,y,width,178),12,p.panel);
-    wd_border(c,BOX(x,y,width,178),12,p.line,1);
+    wd_fill(c,BOX(x,y,width,238),12,p.panel);
+    wd_border(c,BOX(x,y,width,238),12,p.line,1);
     toggle(ui,BOX(x+1,y+1,width-2,57),UI_SOUND,L"Звук видеообоев",options.sound,
            options.sound ? 0xe767 : 0xe74f);
     wd_fill(c,BOX(x+17,y+58,width-34,1),0,p.line);
@@ -588,7 +588,13 @@ static void settings_view(Library *ui,int bottom)
             15,WD_NORMAL,WD_LEFT,p.ink);
     swprintf(value,WD_LEN(value),L"Экран %u",options.speaker+1);
     dropdown(ui,UI_SPEAKER,BOX(x+width-199,y+130,178,36),0,value);
-    y+=195;
+    wd_fill(c,BOX(x+17,y+177,width-34,1),0,p.line);
+    wd_glyph(c,BOX(x+16,y+178,26,59),0xe8c8,17,p.muted);
+    wd_text(c,BOX(x+54,y+178,width-257,59),small ? L"Переход между сценами" :
+            L"Плавный переход изображения и звука в плейлистах",15,WD_NORMAL,WD_LEFT,p.ink);
+    ui_fade_text(value,WD_LEN(value),options.fade_ms);
+    dropdown(ui,UI_FADE,BOX(x+width-199,y+190,178,36),0,value);
+    y+=255;
     wd_text(c,BOX(x,y,width,26),L"Приложение",16,WD_BOLD,WD_LEFT,p.ink);
     y+=37;
     wd_fill(c,BOX(x,y,width,113),12,p.panel);
@@ -669,6 +675,17 @@ static void playlist_view(Library *ui,int bottom)
         swprintf(label,WD_LEN(label),L"Шаги   ·   %u",info->count);
         wd_text(c,BOX(x+3,187,190,40),label,17,WD_BOLD,WD_LEFT,p.ink);
     }
+    WCHAR fade[32];
+    ui_fade_text(fade,WD_LEN(fade),ui->status.prefs.fade_ms);
+    int space=left-168-(compact ? (small ? 191 : 232) : 150);
+    int fade_width=space>184 ? 184 : space;
+    if (ui->status.prefs.fade_ms && fade_width>=150)
+        swprintf(label,WD_LEN(label),L"Переход  ·  %ls",fade);
+    else if (ui->status.prefs.fade_ms && !(ui->status.prefs.fade_ms%1000))
+        swprintf(label,WD_LEN(label),L"Переход %ls",fade);
+    else if (ui->status.prefs.fade_ms==500) wcscpy(label,L"Переход 0,5 с");
+    else wd_copy(label,WD_LEN(label),fade);
+    dropdown(ui,UI_FADE,BOX(tools-168-fade_width,190,fade_width,36),0,label);
     icon(ui,UI_LIST_EDIT,BOX(tools-158,190,36,36),0xe70f,16,L"Изменить шаг",false);
     if (ui->step>0) icon(ui,UI_LIST_UP,BOX(tools-118,190,36,36),0xe74a,16,L"Переместить выше",false);
     else wd_glyph(c,BOX(tools-118,190,36,36),0xe74a,16,p.line);
