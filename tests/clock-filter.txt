@@ -1,0 +1,1 @@
+geq=lum='16+219*eq(gte(Y,H/2),ROW)*if(gte(X,9*W/10),1,if(lt(X,W/10),0,gt(bitand(N,pow(2,floor(X*10/W)-1)),0)))':cb=128:cr=128
