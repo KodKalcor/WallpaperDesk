@@ -34,3 +34,26 @@ int wd_deck_cue(WdDeck *deck,WdBlend *mix,uint64_t now,unsigned local_ms,unsigne
 uint64_t wd_deck_duration(const WdDeck *deck,bool video,uint64_t media_ms);
 void wd_deck_accept(WdDeck *deck,bool video,uint64_t media_ms,uint64_t now,unsigned local_ms,
                     unsigned played_ms);
+
+// A prepared deck has exactly one current scene. While the next one is
+// opening, retain just enough state to cancel without reshuffling the deck
+// or losing the old deadline. The platform owns both sets of media handles.
+typedef struct {
+    WdSequence origin;
+    WdTimer clock;
+    WdBlend blend;
+    uint64_t media_ms;
+    int scheduled, direction;
+    bool active, early, primed, video, finished;
+} WdTransition;
+
+int wd_transition_tick(WdTransition *t,WdDeck *d,uint64_t now,unsigned local_ms,
+                       bool active,unsigned fade_ms);
+int wd_transition_move(WdTransition *t,WdDeck *d,uint64_t now,int direction,unsigned fade_ms);
+void wd_transition_ready(WdTransition *t,const WdDeck *d,uint64_t now,bool video,
+                         uint64_t media_ms,bool outgoing_photo);
+int wd_transition_delay(const WdTransition *t,const WdDeck *d,uint64_t now,unsigned fade_ms);
+int wd_transition_weight(WdTransition *t,uint64_t now);
+void wd_transition_commit(WdTransition *t,WdDeck *d,uint64_t now,unsigned local_ms);
+void wd_transition_cancel(WdTransition *t,WdDeck *d);
+int wd_transition_skip(WdTransition *t,WdDeck *d,uint64_t now);

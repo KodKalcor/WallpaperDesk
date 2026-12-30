@@ -173,3 +173,127 @@ int wd_deck_cue(WdDeck *d,WdBlend *mix,uint64_t now,unsigned local_ms,unsigned f
     if (index>=0) wd_blend_plan(mix,fade_ms,duration,left,now);
     return index;
 }
+
+static void remember(WdTransition *t,const WdDeck *d)
+{
+    t->origin=d->sequence;
+    t->clock=d->timer;
+    t->scheduled=d->scheduled;
+    t->direction=d->direction;
+    t->finished=d->finished;
+    t->primed=t->early=false;
+}
+
+static int quick(WdTransition *t,int target,uint64_t now,unsigned fade_ms)
+{
+    if (target>=0) {
+        unsigned span=fade_ms<WD_FADE_MANUAL ? fade_ms : WD_FADE_MANUAL;
+        wd_blend_plan(&t->blend,span,WD_DAY,0,now);
+        t->active=true;
+    }
+    return target;
+}
+
+void wd_transition_cancel(WdTransition *t,WdDeck *d)
+{
+    if (!t->active) return;
+    d->sequence=t->origin;
+    d->timer=t->clock;
+    d->scheduled=t->scheduled;
+    d->direction=t->direction;
+    d->finished=t->finished;
+    d->attempts=0;
+    d->prepared=true;
+    t->active=false;
+}
+
+int wd_transition_tick(WdTransition *t,WdDeck *d,uint64_t now,unsigned local_ms,
+                       bool active,unsigned fade_ms)
+{
+    if (t->active) {
+        wd_timer_due(&t->blend.end,now,active);
+        wd_timer_due(&t->clock,now,active);
+        return WD_STAY;
+    }
+    if (!active || !d->prepared || d->finished) return wd_deck_tick(d,now,local_ms,active);
+    remember(t,d);
+    int target=wd_deck_tick(d,now,local_ms,true);
+    if (target>=0) return quick(t,target,now,fade_ms);
+    t->clock=d->timer;
+    target=wd_deck_cue(d,&t->blend,now,local_ms,fade_ms);
+    if (target>=0) t->active=t->early=true;
+    return target;
+}
+
+int wd_transition_move(WdTransition *t,WdDeck *d,uint64_t now,int direction,unsigned fade_ms)
+{
+    if (!d->prepared || d->count<=1 || t->active) return WD_STAY;
+    remember(t,d);
+    return quick(t,wd_deck_move(d,direction),now,fade_ms);
+}
+
+void wd_transition_ready(WdTransition *t,const WdDeck *d,uint64_t now,bool video,
+                         uint64_t media_ms,bool outgoing_photo)
+{
+    if (!t->active || t->primed) return;
+    t->video=video;
+    t->media_ms=media_ms;
+    t->primed=true;
+    WdBlend *mix=&t->blend;
+    wd_blend_limit(mix,wd_deck_duration(d,video,media_ms));
+    // Back-to-back half-duration dissolves leave no preroll. A still can
+    // wait for its successor without shortening the requested overlap.
+    if (t->early && outgoing_photo && d->sequence.mode!=WD_DAILY &&
+        wd_timer_left(&mix->end,now)<mix->span) {
+        bool running=mix->end.running;
+        wd_timer_set(&mix->end,mix->span);
+        wd_timer_due(&mix->end,now,running);
+    }
+}
+
+int wd_transition_delay(const WdTransition *t,const WdDeck *d,uint64_t now,unsigned fade_ms)
+{
+    if (!t->active) return wd_deck_delay(d,now,fade_ms);
+    return t->primed ? wd_blend_wait(&t->blend,now) : WD_STAY;
+}
+
+// The same Q16 amount drives source-over opacity and both sound gains.
+// Returning WD_STAY lets the caller sleep until the decoder or timer signals.
+int wd_transition_weight(WdTransition *t,uint64_t now)
+{
+    if (!t->active || !t->primed) return WD_STAY;
+    if (!t->blend.started && !wd_blend_start(&t->blend,now)) return WD_STAY;
+    return (int)wd_blend_weight(&t->blend,now);
+}
+
+void wd_transition_commit(WdTransition *t,WdDeck *d,uint64_t now,unsigned local_ms)
+{
+    if (!t->active || !t->primed) return;
+    unsigned played=t->blend.started ? t->blend.span : 0;
+    if (played) {
+        uint64_t left=wd_timer_left(&t->blend.end,now);
+        played=played>left ? played-(unsigned)left : 0;
+    }
+    wd_deck_accept(d,t->video,t->media_ms,now,local_ms,played);
+    t->active=false;
+}
+
+int wd_transition_skip(WdTransition *t,WdDeck *d,uint64_t now)
+{
+    if (!t->active) return WD_STAY;
+    int target;
+    do target=wd_deck_skip(d); while (target>=0 && target==wd_current(&t->origin));
+    if (target>=0) {
+        t->primed=false;
+        if (t->blend.started) {
+            t->early=false;
+            return quick(t,target,now,t->blend.span);
+        }
+        return target;
+    }
+    // Never retry the same broken entry in a zero-delay loop. Preserve the
+    // last working scene. A manual selection can try the playlist again.
+    wd_transition_cancel(t,d);
+    d->finished=true;
+    return WD_STAY;
+}
