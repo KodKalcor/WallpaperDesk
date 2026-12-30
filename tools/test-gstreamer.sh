@@ -57,7 +57,7 @@ export DISPLAY GST_REGISTRY="$dir/registry"
 "$app" --backend x11 --player gstreamer --software --verbose --playlist "$dir/show.wdlist" >"$dir/out" 2>&1 &
 pid=$!
 expect 'ready step=1 type=photo'
-expect 'ready step=2 type=video duration_ms=6000 pid=0'
+expect 'ready step=2 type=video duration_ms=6000 pid='
 xwininfo -root -tree | grep -Fq '640x360+0+60' || fail
 kill -HUP "$pid"
 expect paused
@@ -77,7 +77,7 @@ stop
 # An empty binary search path simulates an X11-only system without mpv.
 PATH="$dir" "$app" --backend x11 --software --verbose --fit cover -- "$dir/test.ogv" >"$dir/out" 2>&1 &
 pid=$!
-expect 'ready step=1 type=video duration_ms=6000 pid=0'
+expect 'ready step=1 type=video duration_ms=6000 pid='
 xwininfo -root -tree | grep -Fq '853x480+-106+0' || xwininfo -root -tree | grep -Fq '853x480-106+0' || fail
 expect 'GStreamer loop'
 cat "$dir/out"

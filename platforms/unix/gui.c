@@ -400,6 +400,7 @@ static gboolean notice(int fd,GIOCondition condition,gpointer data)
             break;
         case WD_PLASMA_WAIT: status(p,"Выберите обои WallpaperDesk в настройках Plasma"); break;
         case WD_HELD: p->paused=true; status(p,"На паузе"); break;
+        case WD_RELEASED: p->paused=true; status(p,"Видео скрыто · Декодер выгружен"); break;
         case WD_RESUME: p->paused=false; status(p,"Показ продолжается"); break;
         default: status(p,"Проверьте файлы, рабочий стол и зависимости"); break;
         }
@@ -483,7 +484,7 @@ static void start(Panel *p)
     p->control=pair[0];
     fcntl(pair[0],F_SETFD,FD_CLOEXEC);
     fcntl(pair[1],F_SETFD,FD_CLOEXEC);
-    char volume[12];
+    char volume[12],delay[12];
     snprintf(volume,sizeof(volume),"%d",(int)ui.gtk_range_get_value(VOLUME));
     const char *args[24];
     int n=0;
@@ -505,6 +506,11 @@ static void start(Panel *p)
         }
     }
     if (p->o->software) args[n++]="--software";
+    if (p->o->unload_seconds!=30) {
+        snprintf(delay,sizeof(delay),"%d",p->o->unload_seconds);
+        args[n++]="--unload-after";
+        args[n++]=p->o->unload_seconds ? delay : "never";
+    }
     if (p->o->verbose) args[n++]="--verbose";
     if (!p->o->auto_pause) args[n++]="--no-auto-pause";
     if ((x || wayland) && *screen) {

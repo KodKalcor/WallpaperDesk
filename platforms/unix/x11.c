@@ -184,6 +184,20 @@ int wd_x_open(int screen)
     return fd;
 }
 
+// A renderer only connects to its parent's existing layer. Never create
+// another desktop window or listen for visibility on this connection.
+bool wd_x_connect_layer(unsigned long layer)
+{
+    if (!load_x() || !api.XInitThreads() || !(display=api.XOpenDisplay(nullptr))) return false;
+    Window parent;
+    int x,y;
+    unsigned w,h,border,depth;
+    if (!api.XGetGeometry(display,layer,&parent,&x,&y,&w,&h,&border,&depth) ||
+        !w || !h || w>65535 || h>65535) return false;
+    bounds=(WdRect){0,0,(int)w,(int)h};
+    return true;
+}
+
 void wd_x_close(void)
 {
     if (display) {

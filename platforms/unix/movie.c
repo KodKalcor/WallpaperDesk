@@ -170,7 +170,7 @@ static bool gpu_open(WdMovie *m,struct wl_display *display,WdTarget target)
     return api.mpv_render_context_create(&m->render,m->handle,gl_args)>=0;
 }
 
-WdMovie *wd_movie_open(const WdOptions *o,int index,struct wl_display *display,WdTarget first)
+WdMovie *wd_movie_open(const WdOptions *o,int index,struct wl_display *display,WdTarget first,uint64_t start_ms)
 {
     if (!load_video()) {
         fputs("Wayland video requires libmpv.\n",stderr);
@@ -197,6 +197,11 @@ WdMovie *wd_movie_open(const WdOptions *o,int index,struct wl_display *display,W
     for (size_t i=0;i<sizeof(settings)/sizeof(*settings);i++)
         if (api.mpv_set_option_string(m->handle,settings[i][0],settings[i][1])<0 &&
             o->verbose) fprintf(stderr,"libmpv ignored %s\n",settings[i][0]);
+    if (start_ms) {
+        char time[40];
+        snprintf(time,sizeof(time),"%llu.%03u",(unsigned long long)(start_ms/1000),(unsigned)(start_ms%1000));
+        if (api.mpv_set_option_string(m->handle,"start",time)<0) goto error;
+    }
     if (api.mpv_initialize(m->handle)<0) goto error;
     if (o->software || !gpu_open(m,display,first)) {
         gpu_close(m);
@@ -217,6 +222,14 @@ error:
 
 bool wd_movie_gpu(const WdMovie *m) { return m->context!=EGL_NO_CONTEXT; }
 int wd_movie_fd(const WdMovie *m) { return m ? m->signal[0] : -1; }
+
+uint64_t wd_movie_position(WdMovie *m)
+{
+    double seconds=0;
+    if (m && api.mpv_get_property(m->handle,"time-pos",MPV_FORMAT_DOUBLE,&seconds)>=0 &&
+        seconds>0 && seconds<=86400) return (uint64_t)(1000.0*seconds+0.5);
+    return 0;
+}
 
 bool wd_movie_update(WdMovie *m,bool *frame,bool *started,uint64_t *duration)
 {

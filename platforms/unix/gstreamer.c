@@ -12,7 +12,7 @@
 // Resolve these libraries only for a video that actually needs them.
 #define CORE(F) F(gst_init_check) F(gst_element_factory_make) F(gst_object_ref_sink) F(gst_object_unref) \
     F(gst_filename_to_uri) F(gst_element_get_bus) F(gst_bus_get_pollfd) F(gst_bus_pop) \
-    F(gst_mini_object_unref) F(gst_message_parse_error) F(gst_element_query_duration) \
+    F(gst_mini_object_unref) F(gst_message_parse_error) F(gst_element_query_duration) F(gst_element_query_position) \
     F(gst_element_seek_simple) F(gst_element_set_state) F(gst_element_get_state) \
     F(gst_pad_get_current_caps) F(gst_caps_get_structure) F(gst_structure_get_int) F(gst_structure_get_fraction)
 #define OVERLAY(F) F(gst_video_overlay_set_window_handle) F(gst_video_overlay_handle_events) F(gst_video_overlay_expose)
@@ -56,6 +56,7 @@ struct WdGst {
     WdFit fit;
     unsigned long window;
     unsigned flags;
+    uint64_t start_ms;
     bool sound,verbose;
 };
 
@@ -70,7 +71,7 @@ static GstElement *make(const char *factory)
     return element;
 }
 
-WdGst *wd_gst_open(const WdOptions *o,int index,unsigned long layer)
+WdGst *wd_gst_open(const WdOptions *o,int index,unsigned long layer,uint64_t start_ms)
 {
     static bool tried,loaded;
     if (!tried) { loaded=initialize(); tried=true; }
@@ -78,6 +79,7 @@ WdGst *wd_gst_open(const WdOptions *o,int index,unsigned long layer)
     WdGst *g=calloc(1,sizeof(*g));
     if (!g) return nullptr;
     g->fit=o->plan.deck.steps[index].fit;
+    g->start_ms=start_ms;
     g->verbose=o->verbose;
     g->play=make("playbin");
     g->sink=make("ximagesink");
@@ -115,6 +117,14 @@ error:
 int wd_gst_fd(const WdGst *g)
 {
     return g ? g->fd.fd : -1;
+}
+
+uint64_t wd_gst_position(WdGst *g)
+{
+    gint64 ns=0;
+    if (api.gst_element_query_position(g->play,GST_FORMAT_TIME,&ns) && ns>0 && ns<=86400*GST_SECOND)
+        return (uint64_t)ns/GST_MSECOND;
+    return 0;
 }
 
 static bool scale(WdGst *g)
@@ -174,10 +184,16 @@ bool wd_gst_update(WdGst *g,bool *ready,uint64_t *duration)
     GstStateChangeReturn change=api.gst_element_get_state(g->play,&state,nullptr,0);
     if (change==GST_STATE_CHANGE_FAILURE) return false;
     if (change!=GST_STATE_CHANGE_SUCCESS || state!=GST_STATE_PAUSED) return true;
-    if (!scale(g)) return false;
     gint64 ns=0;
     if (api.gst_element_query_duration(g->play,GST_FORMAT_TIME,&ns) && ns>0)
         *duration=(uint64_t)ns/GST_MSECOND;
+    if (g->start_ms) {
+        uint64_t ms=g->start_ms;
+        g->start_ms=0;
+        if (ms<*duration && api.gst_element_seek_simple(g->play,GST_FORMAT_TIME,
+                GST_SEEK_FLAG_FLUSH|GST_SEEK_FLAG_ACCURATE,(gint64)ms*GST_MSECOND)) return true;
+    }
+    if (!scale(g)) return false;
     *ready=true;
     return true;
 }
@@ -210,18 +226,20 @@ void wd_gst_close(WdGst *g)
     if (g->bus) api.gst_object_unref(g->bus);
     if (g->play) api.gst_object_unref(g->play);
     if (g->sink) api.gst_object_unref(g->sink);
+    if (g->window) wd_x_drop(g->window);
     free(g);
 }
 
 #else
 
-WdGst *wd_gst_open(const WdOptions *o,int i,unsigned long layer)
+WdGst *wd_gst_open(const WdOptions *o,int i,unsigned long layer,uint64_t start_ms)
 {
-    (void)o; (void)i; (void)layer;
+    (void)o; (void)i; (void)layer; (void)start_ms;
     return nullptr;
 }
 
 int wd_gst_fd(const WdGst *g) { (void)g; return -1; }
+uint64_t wd_gst_position(WdGst *g) { (void)g; return 0; }
 bool wd_gst_update(WdGst *g,bool *ready,uint64_t *duration)
 {
     (void)g; (void)ready; (void)duration;

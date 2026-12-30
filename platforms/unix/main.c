@@ -3,6 +3,7 @@
 #include "gui.h"
 #include <sys/socket.h>
 #include "player.h"
+#include "render.h"
 #include "plasma.h"
 #include "gnome.h"
 #include "x11.h"
@@ -188,12 +189,10 @@ static int display(WdOptions *o,int channel,int x)
         if (next.failed || next.closed) {
             fprintf(stderr,"Step %d: failed to load.\n",next.index+1);
             report(o,WD_BAD_STEP,next.index);
+            if (next.restoring) wd_player_close(&current);
             wd_player_close(&next);
             requested=wd_deck_skip(deck);
         }
-        bool paused=manual || wd_plasma_hidden() || wd_shell_paused(o->auto_pause)
-                    || (o->auto_pause && (covered || wd_layer_hidden(current.wayland,now)));
-        if (plasma>=0) wd_plasma_set(paused,o->volume);
         if (next.ready) {
             wd_player_pause(&current,true);
             wd_player_activate(&next,o);
@@ -201,24 +200,44 @@ static int display(WdOptions *o,int channel,int x)
             current=next;
             next=WD_IDLE_PLAYER;
             now=wd_now_ms();
-            wd_deck_ready(deck,o->video[current.index],current.duration,now,wd_local_ms());
+            if (!current.restoring)
+                wd_deck_ready(deck,o->video[current.index],current.duration,now,wd_local_ms());
+            else if (o->verbose)
+                fprintf(stderr,"restored step=%d start_ms=%llu\n",current.index+1,(unsigned long long)current.position);
+            current.restoring=false;
             report(o,WD_READY_STEP,current.index);
             if (o->verbose) fprintf(stderr,"ready step=%d type=%s duration_ms=%llu pid=%ld\n",
                     current.index+1,o->video[current.index] ? "video" : "photo",
                     (unsigned long long)current.duration,(long)current.pid);
             if (wd_photo_backend(o->backend) && deck->count==1) break;
         }
+        // A prepared surface can completely cover its predecessor. Use only
+        // the new surface's visibility once the handover is complete.
+        bool hidden=wd_plasma_hidden() || wd_shell_paused(o->auto_pause)
+                    || (o->auto_pause && (covered || current.obscured || wd_layer_hidden(current.wayland,now)));
+        bool paused=manual || hidden;
+        if (plasma>=0) wd_plasma_set(paused,o->volume);
         wd_player_pause(&current,paused);
         if (current.failed) continue;
-        bool held=paused || current.stopped;
+        if (wd_player_suspend(&current,o,hidden && !manual,now)) {
+            report(o,WD_RELEASED,current.index);
+            if (o->verbose) fprintf(stderr,"released step=%d position_ms=%llu\n",
+                                    current.index+1,(unsigned long long)current.position);
+            // The compositor may have acknowledged a new watch surface
+            // during its initial roundtrip. Re-evaluate it before polling.
+            continue;
+        }
+        bool held=paused || current.stopped || current.sleeping;
         if (held!=previous && o->verbose) fprintf(stderr,"%s\n",held ? "paused" : "resumed");
         if (held!=previous) {
             bool waiting=plasma>=0 && current.index<0 && wd_plasma_hidden();
             report(o,waiting ? WD_PLASMA_WAIT : held ? WD_HELD : WD_RESUME,current.index);
         }
         previous=held;
+        bool wake=current.sleeping && !paused && next.index<0;
+        bool reschedule=wake && (deck->themed || deck->sequence.mode==WD_DAILY);
         if (requested==WD_STAY && next.index<0)
-            requested=wd_deck_tick(deck,now,wd_local_ms(),!held);
+            requested=wd_deck_tick(deck,now,wd_local_ms(),!held || reschedule);
         if (requested==WD_NO_MEDIA) {
             fputs("No further playable steps.\n",stderr);
             if (current.index<0) { rc=1; break; }
@@ -226,19 +245,29 @@ static int display(WdOptions *o,int channel,int x)
         }
         if (requested>=0) {
             if (o->verbose) fprintf(stderr,"preparing step=%d\n",requested+1);
-            if (!wd_player_open(&next,o,requested)) next.failed=true;
+            if (!wd_player_open(&next,o,requested,nullptr)) next.failed=true;
             requested=WD_STAY;
             continue;
         }
+        if (wake) {
+            // Preroll behind the previous surface. Keep the deck timer frozen
+            // until the first new frame is ready and never reset this step.
+            if (!wd_player_open(&next,o,current.index,&current)) next.failed=true;
+            continue;
+        }
         struct pollfd work[]={{channel,POLLIN,0},{x,POLLIN,0},
-                              {wd_player_fd(&current),POLLIN,0},{wd_player_fd(&next),POLLIN,0},
+                              {current.socket,POLLIN,0},{next.socket,POLLIN,0},
                               {wd_layer_fd(current.wayland),POLLIN,0},{o->control,POLLIN,0},
-                              {wd_layer_movie_fd(current.wayland),POLLIN,0},
-                              {wd_layer_fd(next.wayland),POLLIN,0},{wd_layer_movie_fd(next.wayland),POLLIN,0},
+                              {wd_layer_fd(next.wayland),POLLIN,0},
                               {shell,POLLIN,0},
                               {plasma,wd_plasma_pending() ? POLLIN|POLLOUT : POLLIN,0},
                               {appearance,POLLIN,0}};
-        int timeout=held && next.index<0 ? -1 : delay_ms(deck,&next,wd_now_ms());
+        now=wd_now_ms();
+        int timeout=held && next.index<0 ? -1 : delay_ms(deck,&next,now);
+        if (current.release_at && current.release_at!=UINT64_MAX) {
+            int until=current.release_at<=now ? 0 : (int)(current.release_at-now);
+            if (timeout<0 || until<timeout) timeout=until;
+        }
         size_t handles=sizeof(work)/sizeof(*work);
         int count=poll(work,handles,timeout);
         if (count>0 && work[handles-3].revents &&
@@ -287,6 +316,7 @@ static int play(WdOptions *o)
 
 int main(int argc,char **argv)
 {
+    if (argc>1 && !strcmp(argv[1],"--render")) return wd_render_main(argc,argv);
     WdOptions options;
     bool child=argc>1 && !strcmp(argv[1],"--panel-child");
     int rc;
@@ -300,6 +330,7 @@ int main(int argc,char **argv)
     }
 #endif
     rc=wd_options_parse(&options,argc-child,argv+child);
+    options.executable=argv[0];
     if (child && !rc) {
         int type;
         socklen_t len=sizeof(type);

@@ -10,7 +10,8 @@ typedef struct {
     int width,height;
 } WdTarget;
 
-WdMovie *wd_movie_open(const WdOptions *o,int index,struct wl_display *display,WdTarget first);
+WdMovie *wd_movie_open(const WdOptions *o,int index,struct wl_display *display,WdTarget first,uint64_t start_ms);
+uint64_t wd_movie_position(WdMovie *movie);
 bool wd_movie_gpu(const WdMovie *m);
 int wd_movie_fd(const WdMovie *m);
 bool wd_movie_update(WdMovie *m,bool *frame,bool *started,uint64_t *duration);

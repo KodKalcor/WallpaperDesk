@@ -45,6 +45,16 @@ static const Message layer_calls[]={
 static const Message layer_events[]={{"configure","uuu",scalars},{"closed","",scalars}};
 static const Interface layer_type={"zwlr_layer_surface_v1",1,8,layer_calls,2,layer_events};
 
+// On compositors supporting viewporter, one transparent pixel is enough
+// to keep the surface eligible for frame feedback while the decoder is off.
+static const Interface *view_types[2];
+static const Message view_calls[]={{"destroy","",scalars},{"get_viewport","no",view_types}};
+static const Interface view_type={"wp_viewporter",1,2,view_calls,0,nullptr};
+static const Message crop_calls[]={
+    {"destroy","",scalars},{"set_source","ffff",scalars},{"set_destination","ii",scalars}
+};
+static const Interface crop_type={"wp_viewport",1,3,crop_calls,0,nullptr};
+
 // GNOME uses xdg-shell v1. Only create a toplevel after the extension has
 // registered our D-Bus peer. The extension, not the client, assigns its layer.
 static const Interface *base_types[2],*xdg_types[1];
@@ -88,6 +98,8 @@ static bool load_wayland(void)
     base_types[0]=&xdg_type;
     base_types[1]=wl.wl_surface_interface;
     xdg_types[0]=&top_type;
+    view_types[0]=&crop_type;
+    view_types[1]=wl.wl_surface_interface;
     loaded=true;
     return true;
 }
@@ -102,7 +114,7 @@ typedef struct {
 
 typedef struct {
     WdLayer *layer;
-    Proxy *output,*surface,*role,*xdg;
+    Proxy *output,*surface,*role,*xdg,*viewport;
     uint32_t global,width,height,mode_w,mode_h,pending_w,pending_h;
     int scale;
     char name[WD_DISPLAY],title[WD_DISPLAY+72];
@@ -114,7 +126,7 @@ typedef struct {
 
 struct WdLayer {
     struct wl_display *display;
-    Proxy *registry,*compositor,*shm,*shell;
+    Proxy *registry,*compositor,*shm,*shell,*viewporter;
     const char *path,*output,*token;
     WdFit fit;
     Head heads[WD_MAX_OUTPUTS];
@@ -175,26 +187,49 @@ static int backing_file(size_t bytes)
     return fd;
 }
 
+static int feedback(const void *cookie,void *object,uint32_t opcode,const Message *msg,union wl_argument *args);
+
+static bool request_frame(Head *h)
+{
+    if (h->feedback) return true;
+    h->feedback=CREATE(h->surface,WL_SURFACE_FRAME,wl.wl_callback_interface);
+    if (!h->feedback || wl.wl_proxy_add_dispatcher(h->feedback,feedback,h,nullptr)) return false;
+    h->waiting=wd_now_ms();
+    return true;
+}
+
 static bool paint(Head *head)
 {
     WdLayer *w=head->layer;
     if (!head->width || !head->height || head->width>16384 || head->height>16384) return false;
-    int scale=head->scale;
+    bool watch=!w->path;
+    int scale=watch ? 1 : head->scale;
     while (scale>1 && !wd_valid_bitmap(head->width*(unsigned)scale,head->height*(unsigned)scale)) scale--;
     int width=(int)head->width*scale,height=(int)head->height*scale;
+    if (watch && w->viewporter) {
+        if (!head->viewport)
+            head->viewport=CREATE(w->viewporter,1,&crop_type,head->surface);
+        if (!head->viewport) return false;
+        CALL(head->viewport,2,width,height);
+        width=height=1;
+    }
     if ((int64_t)width*height>40000000) return false;
     int bytes=width*height*4;
     int fd=backing_file((size_t)bytes);
     if (fd<0) return false;
-    void *pixels=mmap(nullptr,(size_t)bytes,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
-    if (pixels==MAP_FAILED) { close(fd); return false; }
-    bool ok=wd_photo_pixels(w->path,w->fit,width,height,pixels);
-    munmap(pixels,(size_t)bytes);
+    bool ok;
+    if (watch) ok=request_frame(head);
+    else {
+        void *pixels=mmap(nullptr,(size_t)bytes,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+        if (pixels==MAP_FAILED) { close(fd); return false; }
+        ok=wd_photo_pixels(w->path,w->fit,width,height,pixels);
+        munmap(pixels,(size_t)bytes);
+    }
     Proxy *pool=ok ? CREATE(w->shm,WL_SHM_CREATE_POOL,wl.wl_shm_pool_interface,fd,bytes) : nullptr;
     close(fd);
     if (!pool) return false;
     Proxy *buffer=CREATE(pool,WL_SHM_POOL_CREATE_BUFFER,wl.wl_buffer_interface,
-                         0,width,height,width*4,WL_SHM_FORMAT_XRGB8888);
+                         0,width,height,width*4,watch ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
     DROP(pool,WL_SHM_POOL_DESTROY);
     if (!buffer) return false;
     CALL(head->surface,WL_SURFACE_SET_BUFFER_SCALE,scale);
@@ -270,11 +305,7 @@ static bool draw_video(Head *h)
         if (!buffer) return true;
         if (!allocate_frame(w,buffer,t)) return false;
     }
-    if (!h->feedback) {
-        h->feedback=CREATE(h->surface,WL_SURFACE_FRAME,wl.wl_callback_interface);
-        if (!h->feedback || wl.wl_proxy_add_dispatcher(h->feedback,feedback,h,nullptr)) return false;
-        h->waiting=wd_now_ms();
-    }
+    if (!request_frame(h)) return false;
     CALL(h->surface,WL_SURFACE_SET_BUFFER_SCALE,t.width/(int)h->width);
     if (!wd_movie_render(w->movie,t,buffer ? buffer->pixels : nullptr,buffer ? buffer->stride : 0))
         return false;
@@ -292,6 +323,7 @@ static bool draw_video(Head *h)
 static void release_head(Head *head)
 {
     if (head->feedback) wl.wl_proxy_destroy(head->feedback);
+    if (head->viewport) DROP(head->viewport,0);
     for (size_t i=0;i<2;i++) drop_frame(head->buffers+i);
     if (head->layer) wd_movie_forget(head->layer->movie,(unsigned)(head-head->layer->heads));
     if (head->role) DROP(head->role,head->xdg ? 0u : 7u);
@@ -376,6 +408,8 @@ static int registry_event(const void *data,void *object,uint32_t opcode,const Me
     if (!strcmp(type,"wl_compositor") && v>=3 && !w->compositor)
         w->compositor=bind_global(w,id,wl.wl_compositor_interface,3);
     if (!strcmp(type,"wl_shm") && !w->shm) w->shm=bind_global(w,id,wl.wl_shm_interface,1);
+    if (!w->path && !strcmp(type,view_type.name) && !w->viewporter)
+        w->viewporter=bind_global(w,id,&view_type,1);
     const Interface *protocol=w->token ? &base_type : &shell_type;
     if (!strcmp(type,protocol->name) && !w->shell) {
         w->shell=bind_global(w,id,protocol,1);
@@ -438,7 +472,7 @@ static bool reconcile(WdLayer *w)
     return !w->failed && (wl.wl_display_flush(w->display)>=0 || errno==EAGAIN);
 }
 
-static WdLayer *open_layer(const char *output,const char *path,WdFit fit,const WdOptions *o,int index)
+static WdLayer *open_layer(const char *output,const char *path,WdFit fit,const WdOptions *o,int index,uint64_t start_ms)
 {
     if (!load_wayland()) return nullptr;
     WdLayer *w=calloc(1,sizeof(*w));
@@ -456,7 +490,7 @@ static WdLayer *open_layer(const char *output,const char *path,WdFit fit,const W
             Head *h=&w->heads[i];
             if (h->shown) return w;
             if (w->video && h->surface && h->width && h->height && h->width<=16384 && h->height<=16384) {
-                w->movie=wd_movie_open(o,index,w->display,target(h));
+                w->movie=wd_movie_open(o,index,w->display,target(h),start_ms);
                 if (!w->movie) goto error;
                 return w;
             }
@@ -488,6 +522,7 @@ void wd_layer_close(WdLayer *w)
         for (size_t i=0;i<WD_MAX_OUTPUTS;i++) release_head(&w->heads[i]);
         if (w->shell && w->token) DROP(w->shell,0);
         else if (w->shell) wl.wl_proxy_destroy(w->shell);
+        if (w->viewporter) DROP(w->viewporter,0);
         if (w->shm) wl.wl_proxy_destroy(w->shm);
         if (w->compositor) wl.wl_proxy_destroy(w->compositor);
         if (w->registry) wl.wl_proxy_destroy(w->registry);
@@ -499,12 +534,22 @@ void wd_layer_close(WdLayer *w)
 
 WdLayer *wd_layer_photo(const char *output,const char *path,WdFit fit)
 {
-    return open_layer(output,path,fit,nullptr,-1);
+    return open_layer(output,path,fit,nullptr,-1,0);
 }
 
-WdLayer *wd_layer_video(const WdOptions *o,int index)
+WdLayer *wd_layer_video(const WdOptions *o,int index,uint64_t start_ms)
 {
-    return open_layer(o->output,o->plan.paths[index],o->plan.deck.steps[index].fit,o,index);
+    return open_layer(o->output,o->plan.paths[index],o->plan.deck.steps[index].fit,o,index,start_ms);
+}
+
+uint64_t wd_layer_position(WdLayer *w)
+{
+    return wd_movie_position(w->movie);
+}
+
+WdLayer *wd_layer_watch(const char *output)
+{
+    return open_layer(output,nullptr,WD_CONTAIN,nullptr,-1,0);
 }
 
 int wd_layer_movie_fd(const WdLayer *w)
@@ -532,10 +577,10 @@ bool wd_layer_update(WdLayer *w,bool *ready,uint64_t *duration)
 
 bool wd_layer_hidden(const WdLayer *w,uint64_t now)
 {
-    if (!w || !w->movie || !w->started) return false;
+    if (!w || (w->path && (!w->video || !w->started))) return false;
     for (size_t i=0;i<WD_MAX_OUTPUTS;i++) {
         const Head *h=&w->heads[i];
-        if (h->surface && (!h->feedback || now<h->waiting+900)) return false;
+        if (h->surface && (!h->feedback || (w->video && now<h->waiting+900))) return false;
     }
     return true;
 }

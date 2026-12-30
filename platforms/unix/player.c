@@ -1,4 +1,6 @@
 #include "player.h"
+#include "render.h"
+#include "gnome.h"
 #include "plasma.h"
 #include "x11.h"
 #include <ctype.h>
@@ -112,7 +114,7 @@ static bool command(WdPlayer *p,const char *text)
     return true;
 }
 
-static bool video(WdPlayer *p,const WdOptions *o,const char *path,WdFit fit,bool fallback)
+static bool connect_player(WdPlayer *p,char *const args[],bool optional)
 {
     int pair[2];
     if (socketpair(AF_UNIX,SOCK_STREAM,0,pair)) return false;
@@ -122,8 +124,17 @@ static bool video(WdPlayer *p,const WdOptions *o,const char *path,WdFit fit,bool
         close(pair[1]);
         return false;
     }
+    p->pid=launch(args,pair[1],optional);
+    close(pair[1]);
+    if (p->pid<=0) return false;
+    p->deadline=wd_now_ms()+20000;
+    return true;
+}
+
+static bool video(WdPlayer *p,const WdOptions *o,const char *path,WdFit fit,bool fallback)
+{
     static char *const scale[]={"--panscan=1","--keepaspect=yes","--keepaspect=no","--video-unscaled=yes"};
-    char hwdec[60],wid[60];
+    char hwdec[60],wid[60],start[48];
     snprintf(hwdec,sizeof(hwdec),"--hwdec=%s",o->hwdec);
     snprintf(wid,sizeof(wid),"--wid=%lu",p->layer);
     char *args[40];
@@ -149,6 +160,11 @@ static bool video(WdPlayer *p,const WdOptions *o,const char *path,WdFit fit,bool
     args[n++]="--demuxer-max-bytes=8MiB";
     args[n++]="--demuxer-max-back-bytes=1MiB";
     args[n++]="--vd-lavc-threads=2";
+    if (p->position) {
+        snprintf(start,sizeof(start),"--start=%llu.%03u",(unsigned long long)(p->position/1000),
+                 (unsigned)(p->position%1000));
+        args[n++]=start;
+    }
     args[n++]=o->volume && o->video[p->index] ? "--volume=0" : "--audio=no";
     args[n++]=hwdec;
     args[n++]=scale[fit];
@@ -159,34 +175,45 @@ static bool video(WdPlayer *p,const WdOptions *o,const char *path,WdFit fit,bool
     args[n++]="--";
     args[n++]=(char *)path;
     args[n]=nullptr;
-    p->pid=launch(args,pair[1],fallback && !o->verbose);
-    close(pair[1]);
-    if (p->pid<=0) return false;
-    p->deadline=wd_now_ms()+20000;
+    if (!connect_player(p,args,fallback && !o->verbose)) return false;
     return command(p,"{\"command\":[\"observe_property\",1,\"pause\"]}\n");
 }
 
-static bool gstreamer(WdPlayer *p,const WdOptions *o)
+static bool worker(WdPlayer *p,const WdOptions *o)
 {
-    p->gst=wd_gst_open(o,p->index,p->layer);
-    if (!p->gst) {
-        fputs("X11 video needs mpv or GStreamer with playbin and ximagesink.\n",stderr);
-        return false;
-    }
-    p->paused=true; // preroll on a hidden layer until activation
-    p->deadline=wd_now_ms()+20000;
-    return true;
+    char xid[24],position[24],gain[16];
+    snprintf(xid,sizeof(xid),"%lu",p->layer);
+    snprintf(position,sizeof(position),"%llu",(unsigned long long)p->position);
+    snprintf(gain,sizeof(gain),"%d",o->volume);
+    char *args[22]={(char *)o->executable,"--render",xid,position,
+                    "--backend",(char *)wd_backend_name(o->backend),"--output",(char *)o->output,
+                    "--hwdec",(char *)o->hwdec,"--fit",(char *)wd_fit_text(o->plan.deck.steps[p->index].fit),
+                    "--volume",gain};
+    int n=14;
+    if (o->software) args[n++]="--software";
+    if (o->verbose) args[n++]="--verbose";
+    if (!o->auto_pause) args[n++]="--no-auto-pause";
+    args[n++]="--";
+    args[n++]=o->plan.paths[p->index];
+    args[n]=nullptr;
+    p->worker=true;
+    p->paused=true;
+    return connect_player(p,args,false);
 }
 
-int wd_player_fd(const WdPlayer *p)
+static void send_control(WdPlayer *p,int code)
 {
-    return p->gst ? wd_gst_fd(p->gst) : p->socket;
+    command(p,(char[2]){(char)code,0});
 }
 
-bool wd_player_open(WdPlayer *p,const WdOptions *o,int index)
+bool wd_player_open(WdPlayer *p,const WdOptions *o,int index,const WdPlayer *resume)
 {
     *p=WD_IDLE_PLAYER;
     p->index=index;
+    if (resume) {
+        p->position=resume->position;
+        p->restoring=true;
+    }
     const char *path=o->plan.paths[index];
     if (!path) return false;
     WdFit fit=o->plan.deck.steps[index].fit;
@@ -207,11 +234,12 @@ bool wd_player_open(WdPlayer *p,const WdOptions *o,int index)
             p->ready=true;
             return true;
         }
-        if (o->video[index] && o->player==WD_PLAYER_GST) return gstreamer(p,o);
+        if (o->video[index] && o->player==WD_PLAYER_GST) return worker(p,o);
     }
     if (o->backend==WD_WAYLAND || o->backend==WD_SHELL) {
-        p->wayland=o->video[index] ? wd_layer_video(o,index) : wd_layer_photo(o->output,path,fit);
-        p->ready=p->wayland && !o->video[index];
+        if (o->video[index]) return worker(p,o);
+        p->wayland=wd_layer_photo(o->output,path,fit);
+        p->ready=p->wayland!=nullptr;
         p->deadline=wd_now_ms()+20000;
         if (!p->wayland) fputs("Check the Wayland protocol, output name and media libraries.\n",stderr);
         return p->wayland!=nullptr;
@@ -223,7 +251,7 @@ bool wd_player_open(WdPlayer *p,const WdOptions *o,int index)
         if (p->socket>=0) close(p->socket);
         p->socket=-1;
         p->pid=0;
-        return gstreamer(p,o);
+        return worker(p,o);
     }
     return false;
 }
@@ -242,6 +270,17 @@ static const char *field(const char *text,const char *key)
 
 static void event(WdPlayer *p)
 {
+    if (p->worker) {
+        int value=p->used>=3 && p->line[1]==' ' ? wd_decimal(p->line+2,86400000) : -1;
+        if (value<0) p->failed=true;
+        else if (p->line[0]=='R' && !p->ready) {
+            p->duration=(uint64_t)value;
+            p->ready=true;
+        } else if (p->line[0]=='P') p->position=(uint64_t)value;
+        else if (p->line[0]=='H' && value<=1) p->obscured=value!=0;
+        else p->failed=true;
+        return;
+    }
     const char *type=field(p->line,"\"event\"");
     if (!strncmp(type,"\"file-loaded\"",13))
         command(p,"{\"command\":[\"get_property\",\"duration\"],\"request_id\":7}\n");
@@ -255,10 +294,14 @@ static void event(WdPlayer *p)
     if (!strncmp(type,"\"property-change\"",17) &&
         !strncmp(field(p->line,"\"name\""),"\"pause\"",7))
         p->stopped=!strncmp(data,"true",4);
-    if (strtoul(field(p->line,"\"request_id\""),nullptr,10)==7) {
+    unsigned long id=strtoul(field(p->line,"\"request_id\""),nullptr,10);
+    if (id==7) {
         double seconds=strtod(data,nullptr);
         if (seconds>0 && seconds<=86400) p->duration=(uint64_t)(1000.0*seconds+0.5);
         p->metadata=true;
+    } else if (id==8) {
+        double seconds=strtod(data,nullptr);
+        p->position=seconds>0 && seconds<=86400 ? (uint64_t)(1000.0*seconds+0.5) : 0;
     }
     p->ready=p->frame && p->metadata;
 }
@@ -269,7 +312,6 @@ void wd_player_update(WdPlayer *p,const WdOptions *o,uint64_t now)
     if (p->plasma && !wd_plasma_update(p->plasma,&p->ready,&p->duration,&p->deadline,now))
         p->failed=true;
     if (p->wayland && !wd_layer_update(p->wayland,&p->ready,&p->duration)) p->failed=true;
-    if (p->gst && !wd_gst_update(p->gst,&p->ready,&p->duration)) p->failed=true;
     if (p->socket>=0) {
         char bytes[4096];
         for (;;) {
@@ -299,8 +341,10 @@ void wd_player_activate(WdPlayer *p,const WdOptions *o)
 {
     if (p->plasma) wd_plasma_activate(p->plasma);
     if (p->layer) wd_x_raise(p->layer);
-    if (p->wayland && o->volume) wd_layer_volume(p->wayland,o->volume);
-    if (p->gst) wd_gst_volume(p->gst,o->volume);
+    if (p->worker) {
+        send_control(p,o->volume+1);
+        return;
+    }
     if (o->volume && o->video[p->index] && p->socket>=0) {
         char data[100];
         snprintf(data,sizeof(data),"{\"command\":[\"set_property\",\"volume\",%d]}\n",o->volume);
@@ -312,11 +356,18 @@ void wd_player_pause(WdPlayer *p,bool pause)
 {
     if (p->index<0 || p->paused==pause) return;
     p->paused=pause;
-    if (p->wayland) wd_layer_pause(p->wayland,pause);
-    if (p->gst && !wd_gst_pause(p->gst,pause)) p->failed=true;
     if (p->socket<0) return;
+    if (p->worker) {
+        send_control(p,pause ? WD_RENDER_PAUSE : WD_RENDER_PLAY);
+        return;
+    }
     command(p,pause ? "{\"command\":[\"set_property\",\"pause\",true]}\n"
                    : "{\"command\":[\"set_property\",\"pause\",false]}\n");
+    // Sample the position once per pause, never during the frame loop.
+    if (pause && p->layer) {
+        p->position=0;
+        command(p,"{\"command\":[\"get_property\",\"time-pos\"],\"request_id\":8}\n");
+    }
 }
 
 void wd_player_reaped(WdPlayer *p,pid_t pid,int status)
@@ -327,10 +378,11 @@ void wd_player_reaped(WdPlayer *p,pid_t pid,int status)
     else p->failed=true;
 }
 
-void wd_player_close(WdPlayer *p)
+static void release_decoder(WdPlayer *p)
 {
     if (p->pid>0) {
-        kill(p->pid,SIGTERM);
+        if (p->worker && p->socket>=0) shutdown(p->socket,SHUT_WR);
+        else kill(p->pid,SIGTERM);
         // Keep X resources until the media process has released the drawable.
         for (int i=0;;i++) {
             int rc=waitpid(p->pid,nullptr,WNOHANG);
@@ -344,8 +396,42 @@ void wd_player_close(WdPlayer *p)
         }
     }
     if (p->socket>=0) close(p->socket);
+    p->socket=-1;
+    p->pid=0;
+    p->worker=false;
+    p->obscured=false;
+}
+
+bool wd_player_suspend(WdPlayer *p,const WdOptions *o,bool hidden,uint64_t now)
+{
+    if (!hidden || !o->unload_seconds || p->sleeping || !p->ready || p->index<0 ||
+        !o->video[p->index] || (!p->layer && !p->worker)) {
+        p->release_at=0;
+        return false;
+    }
+    if (!p->release_at) p->release_at=now+(uint64_t)o->unload_seconds*1000;
+    if (now<p->release_at) return false;
+    // X11 and GNOME lock/fullscreen have independent visibility events.
+    // Other Wayland compositors need a mapped surface for the wake callback.
+    if (!p->layer && !wd_shell_paused(o->auto_pause)) {
+        p->wayland=wd_layer_watch(o->output);
+        if (!p->wayland) {
+            p->release_at=UINT64_MAX;
+            return false;
+        }
+    }
+    if (p->duration && p->position>=p->duration) p->position=0;
+    release_decoder(p);
+    p->sleeping=true;
+    p->stopped=false;
+    p->release_at=0;
+    return true;
+}
+
+void wd_player_close(WdPlayer *p)
+{
+    release_decoder(p);
     if (p->plasma) wd_plasma_drop(p->plasma);
-    wd_gst_close(p->gst);
     wd_layer_close(p->wayland);
     if (p->layer) wd_x_drop(p->layer);
     *p=WD_IDLE_PLAYER;
@@ -354,9 +440,11 @@ void wd_player_close(WdPlayer *p)
 void wd_player_volume(WdPlayer *p,int previous,int volume)
 {
     if (!p->ready || previous==volume) return;
-    if (p->wayland) wd_layer_volume(p->wayland,volume);
-    if (p->gst) wd_gst_volume(p->gst,volume);
     if (p->socket<0) return;
+    if (p->worker) {
+        send_control(p,volume+1);
+        return;
+    }
     if (!volume) {
         command(p,"{\"command\":[\"set_property\",\"aid\",\"no\"]}\n");
         return;

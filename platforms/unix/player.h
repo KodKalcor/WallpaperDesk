@@ -1,7 +1,6 @@
 #pragma once
 #include "options.h"
 #include "wayland.h"
-#include "gstreamer.h"
 #include <sys/types.h>
 
 typedef struct {
@@ -10,16 +9,16 @@ typedef struct {
     unsigned long layer;
     unsigned plasma;
     WdLayer *wayland;
-    WdGst *gst;
-    uint64_t deadline,duration;
+    uint64_t deadline,duration,position,release_at;
     size_t used;
-    bool ready,failed,paused,stopped,frame,metadata,discard,closed;
+    bool ready,failed,paused,stopped,frame,metadata,discard,closed,sleeping,restoring;
+    bool worker,obscured;
     char line[4096];
 } WdPlayer;
 
 #define WD_IDLE_PLAYER ((WdPlayer){.index=-1,.socket=-1})
-bool wd_player_open(WdPlayer *p,const WdOptions *o,int index);
-int wd_player_fd(const WdPlayer *p);
+bool wd_player_open(WdPlayer *p,const WdOptions *o,int index,const WdPlayer *resume);
+bool wd_player_suspend(WdPlayer *p,const WdOptions *o,bool hidden,uint64_t now);
 void wd_player_update(WdPlayer *p,const WdOptions *o,uint64_t now);
 void wd_player_activate(WdPlayer *p,const WdOptions *o);
 void wd_player_pause(WdPlayer *p,bool pause);
