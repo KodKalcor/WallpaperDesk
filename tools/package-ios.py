@@ -5,7 +5,7 @@ import re
 import struct
 from xml.etree import ElementTree as ET
 
-from release_zip import examples, files, package, root, version
+from release_zip import desktop_guide, examples, files, package, root, version
 
 project = "WallpaperDesk.xcodeproj"
 info = "platforms/ios/Info.plist"
@@ -25,9 +25,7 @@ data = examples() | files(*code, *headers[:-1], privacy, "LICENSE", assets + "/C
                           icon + "/Contents.json", icon + "/AppIcon.png")
 data[info] = (root / (info + ".in")).read_bytes().replace(b"@PROJECT_VERSION@", version.encode())
 data[headers[-1]] = f'#define WD_VERSION "{version}"\n#define WD_IOS 1\n'.encode()
-data["README.md"] = (root / "docs" / "20-ios.md").read_bytes().replace(
-    b"../README.md", b"https://github.com/KodKalcor/WallpaperDesk").replace(
-    b"](README.md)", b"](https://github.com/KodKalcor/WallpaperDesk/tree/main/docs)")
+data["README.md"] = desktop_guide("20-ios.md")
 
 plist = plistlib.loads(data[info])
 if plist["CFBundleShortVersionString"] != version or plist["WDDeveloper"] != "KodKalcor" or \

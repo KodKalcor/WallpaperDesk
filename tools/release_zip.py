@@ -13,9 +13,11 @@ def files(*paths):
 
 
 def desktop_guide(name):
-    """Keep instructions in add-on ZIPs usable outside a source checkout."""
+    """Keep bundled instructions usable outside a source checkout."""
     guide = (root / "docs" / name).read_text(encoding="utf-8")
     base = f"https://github.com/KodKalcor/WallpaperDesk/blob/v{version}/docs/"
+    guide = guide.replace("](../README.md)", f"](https://github.com/KodKalcor/WallpaperDesk/tree/v{version})")
+    guide = guide.replace("](README.md)", f"]({base}README.md)")
     guide = re.sub(r"\]\((?=\d+-[\w-]+\.md[)#])", f"]({base}", guide)
     guide = guide.replace("/KodKalcor/WallpaperDesk/main/", f"/KodKalcor/WallpaperDesk/v{version}/")
     guide = guide.replace("/KodKalcor/WallpaperDesk/blob/main/", f"/KodKalcor/WallpaperDesk/blob/v{version}/")

@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path, PurePosixPath
+import re
 import stat
 import tarfile
 from zipfile import ZipFile
@@ -15,7 +16,9 @@ prefix = f"WallpaperDesk-{version}-"
 required = {
     "android.apk": {"classes.dex", "AndroidManifest.xml"} |
                    {f"lib/{abi}/libwallpaperdesk.so" for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")},
-    "ios-source.zip": {"WallpaperDesk.xcodeproj/project.pbxproj", "LICENSE"},
+    "ios-source.zip": {"WallpaperDesk.xcodeproj/project.pbxproj", "LICENSE", "README.md",
+                       "src/update_public.h", "src/update.c", "src/upscale.c", "platforms/apple/avexport.c",
+                       "platforms/apple/stage.c", "platforms/apple/updates.c", "platforms/ios/enlarge.c"},
     "macos-universal.zip": {"WallpaperDesk.app/Contents/MacOS/WallpaperDesk",
                             "WallpaperDesk.app/Contents/_CodeSignature/CodeResources"},
     "gnome-shell.zip": {"metadata.json", "extension.js", "README.md", "LICENSE"},
@@ -34,6 +37,18 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def updater(code, name, *, key=True, url=True, wide=False, count=1):
+    """Catch missing update support and stale QA binaries before signing."""
+    if key:
+        public = (root / "src/update_public.h").read_bytes()
+        match = re.search(rb'#define WD_PUBLIC_KEY_HEX "([0-9a-f]{844})"', public)
+        require(match and code.count(match[1]) >= count, f"{name}: wrong or missing update key")
+    if url:
+        target = "https://github.com/KodKalcor/WallpaperDesk/releases/latest/download/WallpaperDesk.files"
+        require(code.count(target.encode("utf-16le" if wide else "ascii")) >= count,
+                f"{name}: missing release catalog URL")
+
+
 def verify_zip(file, names, samples):
     with ZipFile(file) as z:
         items = z.namelist()
@@ -43,13 +58,30 @@ def verify_zip(file, names, samples):
             p = PurePosixPath(name)
             require(not (p.is_absolute() or ".." in p.parts or "\\" in name or ":" in name or
                          stat.S_ISLNK(entry.external_attr >> 16) or
-                         p.suffix.lower() in {".pfx", ".p12", ".pem", ".key", ".jks", ".keystore", ".pdb"}),
+                         p.suffix.lower() in {".pfx", ".p12", ".pem", ".key", ".jks", ".keystore", ".pdb",
+                                              ".dpapi", ".pkcs8", ".p8"}),
                     f"{file.name}: unexpected file {name}")
         require(z.testzip() is None, f"{file.name}: CRC failure")
-        for suffix, guide in (("-gnome-shell.zip", "27-gnome.md"), ("-plasma6.zip", "26-plasma.md")):
+        for suffix, guide in (("-gnome-shell.zip", "27-gnome.md"), ("-plasma6.zip", "26-plasma.md"),
+                              ("-ios-source.zip", "20-ios.md")):
             if file.name.endswith(suffix):
                 require(z.read("README.md") == desktop_guide(guide), f"Outdated guide in {file.name}")
                 require(z.read("LICENSE") == (root / "LICENSE").read_bytes(), f"Outdated license in {file.name}")
+        if "-windows-" in file.name:
+            updater(z.read("DeskLibrary.exe"), file.name, wide=True)
+            require(z.read("START.txt") == (root / "packaging/START.txt").read_bytes(),
+                    f"Outdated quick start in {file.name}")
+        if file.name.endswith("-macos-universal.zip"):
+            updater(z.read("WallpaperDesk.app/Contents/MacOS/WallpaperDesk"), file.name, count=2)
+        if file.name.endswith("-android.apk"):
+            updater(z.read("classes.dex"), file.name, key=False)
+            for name in names:
+                if name.endswith(".so"):
+                    updater(z.read(name), name, url=False)
+        if file.name.endswith("-ios-source.zip"):
+            for name in items:
+                if name.endswith((".c", ".h")) and name != "platforms/ios/Build.h":
+                    require(z.read(name) == (root / name).read_bytes(), f"Outdated Xcode file {name}")
         if file.name.endswith("-gnome-shell.zip"):
             manifest = json.loads(z.read("metadata.json"))
             require(manifest["uuid"] == "wallpaperdesk@kodkalcor.github.io" and
@@ -158,6 +190,7 @@ def verify(folder):
             code = binary(raw, "WallpaperDesk/wallpaperdesk")
             validate_linux(label.removeprefix("linux-").removesuffix(".tar.gz"), code)
             require(version.encode() in code, f"Wrong executable in {label}")
+            updater(code, label)
         elif label.endswith(".deb"):
             archive = folder / (prefix + label.removesuffix(".deb") + ".tar.gz")
             arch = label.removeprefix("linux-").removesuffix(".deb")
