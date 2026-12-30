@@ -4,15 +4,15 @@
 
 typedef struct {
     Stage *stage;
-    uint64_t generation;
-    unsigned size;
-    Obj result;
+    StageLayer *layer;
+    uint64_t generation,duration;
+    unsigned size,index;
+    Obj image;
     char file[];
-} ImageJob;
+} Job;
 
 static void evaluate(Stage *s);
-static void prepare(Stage *s,int index);
-static void start_image(Stage *s);
+static void next_duration(Stage *s);
 
 static void schedule(Stage *s,int ms)
 {
@@ -37,52 +37,15 @@ void stage_open(Stage *s,Obj root,void (*report)(Stage *,int))
         schedule(s,-1);
         dispatch_resume(s->timer);
     }
+    s->front=&s->slots[0];
+    s->back=&s->slots[1];
+    s->front->index=s->back->index=-1;
     s->root=root;
-    s->index=-1;
     s->report=report;
     s->active=true;
-    s->manual=false;
+    s->manual=s->pinned=false;
     s->scale=1;
     FLAG(root,"setMasksToBounds:",true);
-}
-
-static void remove_layer(Obj *layer)
-{
-    if (*layer) {
-        ACTION(*layer,"removeFromSuperlayer");
-        wd_drop(*layer);
-        *layer=nullptr;
-    }
-}
-
-static void stop_media(Stage *s)
-{
-    s->generation++;
-    s->release_at=s->seek_until=0;
-    s->waiting=s->playing=s->need_image=false;
-    if (s->player) {
-        ACTION(s->player,"pause");
-        if (s->visible_movie) PUT(s->visible,"setPlayer:",nullptr);
-        PUT(s->loading,"setPlayer:",nullptr);
-        PUT(s->player,"replaceCurrentItemWithPlayerItem:",nullptr);
-        wd_drop(s->player);
-        wd_drop(s->item);
-        s->player=s->item=nullptr;
-    }
-    remove_layer(&s->loading);
-    if (s->visible_movie) remove_layer(&s->visible);
-    s->visible_movie=false;
-}
-
-void stage_clear(Stage *s)
-{
-    if (s->timer) schedule(s,-1);
-    stop_media(s);
-    remove_layer(&s->visible);
-    wd_plan_release(&s->options.plan);
-    s->index=-1;
-    s->resume_time=(MediaTime){};
-    s->installed=s->accepted=false;
 }
 
 static void begin(void)
@@ -93,24 +56,79 @@ static void begin(void)
 
 static void commit(void) { ACTION(CLS("CATransaction"),"commit"); }
 
-// CALayer coordinates are in points. Compute the crop in physical pixels
-// with exactly the same fit/centering policy as on the other platforms.
-static void place(Stage *s,Obj layer)
+static uint64_t millis(MediaTime t)
 {
-    if (!layer || s->index<0 || s->width<=0 || s->height<=0) return;
+    return (t.flags&1u) && !(t.flags&28u) && t.scale>0 && t.value>0 &&
+           t.value<=(int64_t)t.scale*86400 ? (uint64_t)t.value*1000u/(unsigned)t.scale : 0;
+}
+
+static MediaTime time_at(uint64_t ms)
+{
+    return (MediaTime){(int64_t)ms,1000,1,0};
+}
+
+static uint64_t position(StageLayer *l)
+{
+    return millis(l->ready && l->player ? wd_time_of(l->player,"currentTime") : l->resume);
+}
+
+static void play(StageLayer *l,bool playing)
+{
+    if (!l->player || l->playing==playing) return;
+    ACTION(l->player,playing ? "play" : "pause");
+    l->playing=playing;
+}
+
+static void dispose(StageLayer *l)
+{
+    if (!l) return;
+    play(l,false);
+    if (l->player) {
+        FLAG(l->player,"setMuted:",true);
+        PUT(l->layer,"setPlayer:",nullptr);
+        PUT(l->player,"replaceCurrentItemWithPlayerItem:",nullptr);
+    }
+    if (l->surface) ACTION(l->surface,"removeFromSuperlayer");
+    wd_drop(l->player);
+    wd_drop(l->item);
+    wd_drop(l->surface);
+    wd_drop(l->layer);
+    *l=(StageLayer){.index=-1,.generation=l->generation+1,.loading_image=l->loading_image};
+}
+
+void stage_clear(Stage *s)
+{
+    if (s->timer) schedule(s,-1);
+    dispose(s->front);
+    dispose(s->back);
+    wd_plan_release(&s->options.plan);
+    s->generation++;
+    s->release_at=s->weight=s->metadata=0;
+    s->accepted=s->rebuilding=false;
+    s->pinned=s->manual;
+    s->hidden=(WdHidden){};
+    s->transition=(WdTransition){};
+    memset(s->media,0,sizeof(s->media));
+}
+
+// The opaque surface includes letterboxing. Fading the surface rather than
+// the cropped content prevents the previous scene from showing in the bars.
+static void place(Stage *s,StageLayer *l)
+{
+    if (!l || !l->surface || l->index<0 || s->width<=0 || s->height<=0) return;
     Box area=box(0,0,s->width,s->height);
-    if (s->px && s->py) {
+    A1(void,l->surface,"setFrame:",Box,area);
+    if (l->px && l->py) {
         double scale=s->scale;
         int w=(int)(s->width*scale+0.5),h=(int)(s->height*scale+0.5);
-        WdFit fit=s->options.plan.deck.steps[s->index].fit;
-        WdBlit r=wd_fit((int)s->px,(int)s->py,w,h,fit);
+        WdFit fit=s->options.plan.deck.steps[l->index].fit;
+        WdBlit r=wd_fit((int)l->px,(int)l->py,w,h,fit);
         if (r.source.w>0 && r.source.h>0) {
             double sx=r.target.w/(r.source.w*scale),sy=r.target.h/(r.source.h*scale);
-            area=box(r.target.x/scale-r.source.x*sx,r.target.y/scale-r.source.y*sy,
-                     s->px*sx,s->py*sy);
+            area=box(r.target.x/scale-r.source.x*sx,r.target.y/scale-r.source.y*sy,l->px*sx,l->py*sy);
         }
     }
-    A1(void,layer,"setFrame:",Box,area);
+    A1(void,l->layer,"setFrame:",Box,area);
 }
 
 void stage_size(Stage *s,double width,double height,double scale)
@@ -119,80 +137,92 @@ void stage_size(Stage *s,double width,double height,double scale)
     s->height=height;
     s->scale=scale>0 ? scale : 1;
     begin();
-    if (s->installed) place(s,s->visible);
-    place(s,s->loading);
+    place(s,s->front);
+    place(s,s->back);
     commit();
 }
 
-static void sound(Stage *s)
+static bool surface(Stage *s,StageLayer *l)
 {
-    if (!s->player) return;
-    bool mute=!s->active || !s->installed || !s->options.volume;
-    A1(void,s->player,"setVolume:",float,(float)s->options.volume/100.0f);
-    FLAG(s->player,"setMuted:",mute);
+    l->surface=wd_keep(GET(CLS("CALayer"),"layer"));
+    if (!l->surface || !l->layer) return false;
+    begin();
+#ifdef WD_IOS
+    Obj color=GET(CLS("UIColor"),"blackColor");
+#else
+    Obj color=GET(CLS("NSColor"),"blackColor");
+#endif
+    PUT(l->surface,"setBackgroundColor:",GET(color,"CGColor"));
+    FLAG(l->surface,"setMasksToBounds:",true);
+    A1(void,l->surface,"setOpacity:",float,0.f);
+    place(s,l);
+    PUT(l->surface,"addSublayer:",l->layer);
+    if (l==s->front && s->back->surface)
+        A2(void,s->root,"insertSublayer:below:",Obj,l->surface,Obj,s->back->surface);
+    else PUT(s->root,"addSublayer:",l->surface);
+    commit();
+    return true;
+}
+
+static void sound(Stage *s,StageLayer *l,unsigned amount)
+{
+    if (!l || !l->player) return;
+    bool audible=l->ready && s->active && !s->rebuilding && s->options.volume && amount;
+    float gain=(float)s->options.volume*(float)amount/(100.f*WD_UNITY);
+    A1(void,l->player,"setVolume:",float,audible ? gain : 0.f);
+    FLAG(l->player,"setMuted:",!audible);
 }
 
 void stage_volume(Stage *s,int volume)
 {
     if (volume<0 || volume>100) return;
     s->options.volume=volume;
-    sound(s);
+    sound(s,s->front,WD_UNITY-s->weight);
+    sound(s,s->back,s->weight);
 }
 
-static void failed(Stage *s)
+static void composite(Stage *s,unsigned weight,bool moving)
 {
-    stop_media(s);
-    s->resume_time=(MediaTime){};
-    s->index=wd_deck_skip(&s->options.plan.deck);
-    s->accepted=s->installed=false;
-    // One callback per attempt. A list of bad files cannot grow the stack.
-    if (s->index>=0) schedule(s,10);
-    else {
-        schedule(s,-1);
-        if (s->report) s->report(s,-1);
-    }
-}
-
-static bool usable(MediaTime t)
-{
-    return (t.flags&1u) && !(t.flags&28u) && t.scale>0 &&
-           t.value>0 && t.value<=(int64_t)t.scale*86400;
-}
-
-static void present(Stage *s,bool movie)
-{
+    StageLayer *a=s->front,*b=s->back;
+    s->weight=weight;
     begin();
-    place(s,s->loading);
-    if (!movie) PUT(s->root,"addSublayer:",s->loading);
-    A1(void,s->loading,"setOpacity:",float,1.0f);
-    remove_layer(&s->visible);
-    s->visible=s->loading;
-    s->loading=nullptr;
-    s->visible_movie=movie;
-    s->installed=true;
-    s->resume_time=(MediaTime){};
-    s->seek_until=0;
-    s->waiting=false;
+    if (a->ready) A1(void,a->surface,"setOpacity:",float,1.f);
+    if (b->ready) A1(void,b->surface,"setOpacity:",float,(float)weight/WD_UNITY);
     commit();
-    if (!s->accepted) {
-        uint64_t ms=0;
-        if (movie) {
-            MediaTime t=wd_duration(s->item);
-            if (usable(t))
-                ms=(uint64_t)t.value*1000u/(unsigned)t.scale;
-        }
-        wd_deck_ready(&s->options.plan.deck,movie,ms,wd_now_ms(),wd_local_ms());
-        s->accepted=true;
+    stage_volume(s,s->options.volume);
+    if (a->ready) play(a,s->active);
+    if (b->ready) play(b,s->active && moving);
+}
+
+static void assign(Stage *s,StageLayer *l,int index,uint64_t seek)
+{
+    dispose(l);
+    l->index=index;
+    if (index<0) return;
+    l->movie=s->options.video[index];
+    l->resume=time_at(seek);
+}
+
+static void failed(Stage *s,StageLayer *l)
+{
+    WdDeck *d=&s->options.plan.deck;
+    s->rebuilding=false;
+    if (l==s->back) {
+        int target=wd_transition_skip(&s->transition,d,wd_now_ms());
+        assign(s,l,target,0);
+        composite(s,0,false);
+        schedule(s,10);
+        return;
     }
-    if (s->manual) {
-        if (s->playing) ACTION(s->player,"pause");
-        s->playing=false;
-        wd_deck_tick(&s->options.plan.deck,wd_now_ms(),wd_local_ms(),false);
-        schedule(s,-1);
-    }
-    sound(s);
-    if (s->report) s->report(s,s->index);
-    evaluate(s);
+    wd_transition_cancel(&s->transition,d);
+    dispose(s->back);
+    s->weight=0;
+    s->accepted=false;
+    int index=wd_deck_skip(d);
+    assign(s,l,index,0);
+    // One callback per attempt, even for an entire list of bad files.
+    schedule(s,index>=0 ? 10 : -1);
+    if (index<0 && s->report) s->report(s,-1);
 }
 
 Obj stage_image(const char *path,unsigned size)
@@ -212,197 +242,273 @@ Obj stage_image(const char *path,unsigned size)
     return image;
 }
 
+static Job *new_job(Stage *s,StageLayer *l,unsigned index)
+{
+    const char *path=s->options.plan.paths[index];
+    if (!path) return nullptr;
+    size_t n=strlen(path)+1;
+    Job *job=malloc(sizeof(*job)+n);
+    if (!job) return nullptr;
+    *job=(Job){.stage=s,.layer=l,.generation=l ? l->generation : s->generation,.index=index};
+    memcpy(job->file,path,n);
+    return job;
+}
+
+static void duration_done(void *context)
+{
+    Job *job=context;
+    Stage *s=job->stage;
+    if (job->generation==s->generation && !s->media[job->index]) s->media[job->index]=job->duration;
+    s->probing=false;
+    free(job);
+    next_duration(s);
+}
+
+static void duration_work(void *context)
+{
+    Job *job=context;
+    Obj pool=NEW("NSAutoreleasePool");
+    Obj url=wd_file_url(job->file);
+    Obj asset=url ? A1(Obj,CLS("AVURLAsset"),"assetWithURL:",Obj,url) : nullptr;
+    if (asset) job->duration=millis(wd_duration(asset));
+    wd_drop(pool);
+    dispatch_async_f(dispatch_get_main_queue(),job,duration_done);
+}
+
+// Read the duration of future items once, off the UI queue. A long jump
+// across unknown automatic steps should not cost one decoder per clip.
+static void next_duration(Stage *s)
+{
+    if (s->probing || !s->active || !s->accepted || !s->options.sync_hidden) return;
+    while (s->metadata<s->options.plan.deck.count) {
+        unsigned i=s->metadata++;
+        if (!s->options.video[i] || s->media[i]) continue;
+        Job *job=new_job(s,nullptr,i);
+        if (!job) continue;
+        s->probing=true;
+        dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),job,duration_work);
+        return;
+    }
+}
+
 static void image_done(void *context)
 {
-    ImageJob *job=context;
+    Job *job=context;
     Stage *s=job->stage;
-    bool current=job->generation==s->generation;
-    s->loading_image=false;
+    StageLayer *l=job->layer;
     Obj pool=NEW("NSAutoreleasePool");
-    if (current && !s->active && !s->manual) s->need_image=true;
-    else if (current && !job->result) failed(s);
-    else if (current) {
-        s->px=(unsigned)oc.image_width(job->result);
-        s->py=(unsigned)oc.image_height(job->result);
-        s->loading=wd_keep(GET(CLS("CALayer"),"layer"));
-        PUT(s->loading,"setContents:",job->result);
-        present(s,false);
+    l->loading_image=false;
+    bool current=job->generation==l->generation;
+    if (current && job->image) {
+        l->px=(unsigned)oc.image_width(job->image);
+        l->py=(unsigned)oc.image_height(job->image);
+        l->layer=wd_keep(GET(CLS("CALayer"),"layer"));
+        PUT(l->layer,"setContents:",job->image);
+        l->ready=surface(s,l);
     }
-    if (job->result) oc.release_cf(job->result);
+    if (job->image) oc.release_cf(job->image);
     free(job);
-    if ((s->active || s->manual) && s->need_image) start_image(s);
+    if (current && !l->ready) failed(s,l);
+    else if (s->active || s->manual) evaluate(s);
     wd_drop(pool);
 }
 
 static void image_work(void *context)
 {
-    ImageJob *job=context;
+    Job *job=context;
     Obj pool=NEW("NSAutoreleasePool");
-    job->result=stage_image(job->file,job->size);
+    job->image=stage_image(job->file,job->size);
     wd_drop(pool);
     dispatch_async_f(dispatch_get_main_queue(),job,image_done);
 }
 
-static void start_image(Stage *s)
+static bool start_image(Stage *s,StageLayer *l)
 {
-    if (s->loading_image) { s->need_image=true; return; }
-    const char *path=s->options.plan.paths[s->index];
-    size_t n=strlen(path)+1;
-    ImageJob *job=malloc(sizeof(*job)+n);
-    if (!job) { failed(s); return; }
+    if (l->loading_image) return true;
+    Job *job=new_job(s,l,(unsigned)l->index);
+    if (!job) return false;
     unsigned pixels=(unsigned)((s->width>s->height ? s->width : s->height)*s->scale+0.5);
-    WdFit fit=s->options.plan.deck.steps[s->index].fit;
+    WdFit fit=s->options.plan.deck.steps[l->index].fit;
     if (fit==WD_CENTER) pixels=8192;
     if (fit==WD_COVER) pixels=pixels*3/2;
     if (pixels<512) pixels=512;
     if (pixels>8192) pixels=8192;
-    *job=(ImageJob){s,s->generation,pixels,nullptr};
-    memcpy(job->file,path,n);
-    s->need_image=false;
-    s->loading_image=true;
+    job->size=pixels;
+    l->loading_image=true;
     dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),job,image_work);
+    return true;
 }
 
-static void start_movie(Stage *s)
+static bool start_movie(Stage *s,StageLayer *l,uint64_t now)
 {
-    Obj url=wd_file_url(s->options.plan.paths[s->index]);
-    if (!url) { failed(s); return; }
-    s->item=wd_keep(A1(Obj,CLS("AVPlayerItem"),"playerItemWithURL:",Obj,url));
-    if (!s->item) { failed(s); return; }
-    s->player=wd_keep(A1(Obj,CLS("AVPlayer"),"playerWithPlayerItem:",Obj,s->item));
-    if (!s->player) { wd_drop(s->item); s->item=nullptr; failed(s); return; }
-    FLAG(s->player,"setMuted:",true);
-    FLAG(s->player,"setAutomaticallyWaitsToMinimizeStalling:",false);
-    s->loading=wd_keep(A1(Obj,CLS("AVPlayerLayer"),"playerLayerWithPlayer:",Obj,s->player));
-    if (!s->loading) { failed(s); return; }
+    Obj url=wd_file_url(s->options.plan.paths[l->index]);
+    if (!url) return false;
+    l->item=wd_keep(A1(Obj,CLS("AVPlayerItem"),"playerItemWithURL:",Obj,url));
+    if (!l->item) return false;
+    l->player=wd_keep(A1(Obj,CLS("AVPlayer"),"playerWithPlayerItem:",Obj,l->item));
+    if (!l->player) return false;
+    FLAG(l->player,"setMuted:",true);
+    FLAG(l->player,"setAutomaticallyWaitsToMinimizeStalling:",false);
+    l->layer=wd_keep(A1(Obj,CLS("AVPlayerLayer"),"playerLayerWithPlayer:",Obj,l->player));
+    if (!l->layer) return false;
+    PUT(l->layer,"setVideoGravity:",oc.resize);
+    if (!surface(s,l)) return false;
+    l->deadline=now+15000;
+    // A prepared incoming player is not advanced during the preroll.
+    if (l==s->front && !millis(l->resume) && !s->rebuilding && !s->manual) play(l,true);
+    return true;
+}
+
+static int poll_movie(Stage *s,StageLayer *l,uint64_t now)
+{
+    if (!l->player) return start_movie(s,l,now) ? 16 : -1;
+    long state=A0(long,l->item,"status");
+    if (state==2 || A0(long,l->player,"status")==2 || now>=l->deadline) return -1;
+    if (state!=1) return 35;
+    if (millis(l->resume) || l->seek_until) {
+        if (!l->seek_until) {
+            MediaTime zero=time_at(0);
+            A3(void,l->player,"seekToTime:toleranceBefore:toleranceAfter:",
+               MediaTime,l->resume,MediaTime,zero,MediaTime,zero);
+            l->seek_until=now+2000;
+            return 16;
+        }
+        if (now<l->seek_until) {
+            uint64_t current=millis(wd_time_of(l->player,"currentTime")),wanted=millis(l->resume);
+            if (current+50<wanted || current>wanted+50) return 18;
+        }
+    }
+    if (!A0(bool,l->layer,"isReadyForDisplay")) return now+14500>=l->deadline ? 120 : 18;
+    Extent size=A0(Extent,l->item,"presentationSize");
+    if (size.w>0 && size.h>0 && size.w<=65536 && size.h<=65536) {
+        l->px=(unsigned)(size.w+0.5);
+        l->py=(unsigned)(size.h+0.5);
+    }
     begin();
-    PUT(s->loading,"setVideoGravity:",oc.resize);
-    A1(void,s->loading,"setOpacity:",float,0.f);
-    place(s,s->loading);
-    if (s->visible)
-        A2(void,s->root,"insertSublayer:below:",Obj,s->loading,Obj,s->visible);
-    else PUT(s->root,"addSublayer:",s->loading);
+    place(s,l);
     commit();
-    s->waiting=true;
-    s->playing=!usable(s->resume_time);
-    s->deadline=wd_now_ms()+15000;
-    if (s->playing) ACTION(s->player,"play");
-    schedule(s,16);
+    uint64_t duration=millis(wd_duration(l->item));
+    if (duration) s->media[l->index]=duration;
+    l->resume=(MediaTime){};
+    l->seek_until=0;
+    l->ready=true;
+    return 0;
 }
 
-static void prepare(Stage *s,int index)
+static void sooner(int *wait,int ms)
 {
-    stop_media(s);
-    schedule(s,-1);
-    s->index=index;
-    s->px=s->py=0;
-    s->installed=false;
-    if ((!s->active && !s->manual) || index<0) return;
-    if (!s->options.plan.paths[index]) { failed(s); return; }
-    if (s->options.video[index]) start_movie(s);
-    else start_image(s);
+    if (ms>=0 && (*wait<0 || ms<*wait)) *wait=ms;
 }
 
-static void next(Stage *s,int target)
+static bool prepare(Stage *s,StageLayer *l,uint64_t now,int *wait)
 {
-    s->accepted=false;
-    s->resume_time=(MediaTime){};
-    prepare(s,target);
+    if (l->ready) return true;
+    if (l->index<0 || !s->options.plan.paths[l->index]) { failed(s,l); return false; }
+    if (!l->movie) {
+        if (!start_image(s,l)) { failed(s,l); return false; }
+    } else {
+        int delay=poll_movie(s,l,now);
+        if (delay<0) { failed(s,l); return false; }
+        if (delay) sooner(wait,delay);
+    }
+    return true;
+}
+
+static void promote(Stage *s,uint64_t now)
+{
+    wd_transition_commit(&s->transition,&s->options.plan.deck,now,wd_local_ms());
+    StageLayer *old=s->front;
+    s->front=s->back;
+    s->back=old;
+    begin();
+    A1(void,s->front->surface,"setOpacity:",float,1.f);
+    dispose(old);
+    commit();
+    s->rebuilding=false;
+    composite(s,0,false);
+    if (s->report) s->report(s,s->front->index);
+}
+
+static void evaluate(Stage *s)
+{
+    StageLayer *a=s->front,*b=s->back;
+    if (!a || a->index<0) return;
+    uint64_t now=wd_now_ms();
+    if (!s->active && !s->manual) {
+        if (!s->release_at) return;
+        if (now<s->release_at) schedule(s,(int)(s->release_at-now));
+        else stage_background(s);
+        return;
+    }
+    WdDeck *d=&s->options.plan.deck;
+    WdTransition *t=&s->transition;
+    int wait=WD_STAY;
+    unsigned fade=(unsigned)s->options.fade_ms;
+    if (!prepare(s,a,now,&wait)) return;
+    if (!a->ready) { schedule(s,wait); return; }
+    bool notify=!s->accepted || s->rebuilding;
+    if (!s->accepted) {
+        wd_deck_ready(d,a->movie,s->media[a->index],now,wd_local_ms());
+        s->accepted=true;
+    }
+    // A reconstructed blend must not consume any more of the overlap while
+    // either decoder is still seeking to its position.
+    bool run=s->active && !(s->rebuilding && t->active);
+    int target=wd_transition_tick(t,d,now,wd_local_ms(),run,fade);
+    if (target>=0) assign(s,b,target,0);
+    if (t->active) {
+        if (!prepare(s,b,now,&wait)) return;
+        if (b->ready) wd_transition_ready(t,d,now,b->movie,s->media[b->index],!a->movie);
+        if (s->rebuilding && !b->ready) { schedule(s,wait); return; }
+        if (s->rebuilding && s->active) wd_transition_tick(t,d,now,wd_local_ms(),true,fade);
+    }
+    s->rebuilding=false;
+    int weight=wd_transition_weight(t,now);
+    bool blending=weight>=0 && b->ready;
+    if (blending && weight>=WD_UNITY) {
+        promote(s,now);
+        notify=false;
+    } else {
+        composite(s,blending ? (unsigned)weight : 0,blending);
+        if (blending && s->active) sooner(&wait,16);
+    }
+    if (notify && s->report) s->report(s,s->front->index);
+    next_duration(s);
+    if (s->active) sooner(&wait,wd_transition_delay(t,d,now,fade));
+    schedule(s,wait);
 }
 
 bool stage_apply(Stage *s,WdOptions *source)
 {
     int index=wd_deck_start(&source->plan.deck,wd_plan_preset(&source->plan),wd_seed(),-1,wd_local_ms());
-    if (index<0) return false;
-    wd_plan_release(&s->options.plan);
+    if (index<0 || !s->front) return false;
+    stage_clear(s);
     s->options=*source;
     wd_options_init(source);
-    next(s,index);
+    assign(s,s->front,index,0);
+    evaluate(s);
     return true;
 }
 
-// UIKit may suspend the process before any scheduled timer can fire.
-// Keep just the step and playback position, including on a manual pause.
+// Keep the two requested positions even when UIKit suspends the process.
+// No timer, AVPlayer or decoded surface is needed in the background.
 void stage_background(Stage *s)
 {
-    if (s->active || s->manual || s->index<0) return;
-    if (s->installed && s->player) {
-        MediaTime t=wd_time_of(s->player,"currentTime");
-        s->resume_time=usable(t) ? t : (MediaTime){};
-    }
+    if (!s->front || s->active || s->manual || s->front->index<0) return;
     schedule(s,-1);
-    stop_media(s);
-    remove_layer(&s->visible);
-    s->installed=false;
-}
-
-static void evaluate(Stage *s)
-{
-    if (s->index<0) return;
-    uint64_t now=wd_now_ms();
-    if (!s->active && (!s->manual || s->installed)) {
-        if (!s->player || !s->release_at) return;
-        // A cancelled dispatch timer may have already queued a callback.
-        if (now<s->release_at) { schedule(s,(int)(s->release_at-now)); return; }
-        stage_background(s);
-        return;
+    s->release_at=0;
+    s->rebuilding=s->accepted;
+    for (unsigned i=0;i<2;i++) {
+        StageLayer *l=&s->slots[i];
+        if (l->index>=0) assign(s,l,l->index,position(l));
     }
-    if (s->active && s->accepted && (s->installed || s->options.plan.mode==WD_DAILY || s->options.plan.deck.themed)) {
-        int target=wd_deck_tick(&s->options.plan.deck,now,wd_local_ms(),true);
-        if (target>=0) { next(s,target); return; }
-    }
-    if (s->waiting) {
-        if (A0(long,s->item,"status")==2 || A0(long,s->player,"status")==2 || now>=s->deadline) {
-            failed(s);
-            return;
-        }
-        if (usable(s->resume_time)) {
-            // Keep the layer hidden and muted until AVPlayer has sought to
-            // the stored frame. Never wait indefinitely for an exact match.
-            if (!s->seek_until) {
-                if (A0(long,s->item,"status")!=1) { schedule(s,40); return; }
-                MediaTime zero={0,1,1,0};
-                A3(void,s->player,"seekToTime:toleranceBefore:toleranceAfter:",
-                   MediaTime,s->resume_time,MediaTime,zero,MediaTime,zero);
-                s->seek_until=now+2000;
-                s->playing=true;
-                ACTION(s->player,"play");
-                schedule(s,16);
-                return;
-            }
-            if (now<s->seek_until) {
-                MediaTime t=wd_time_of(s->player,"currentTime");
-                if (!usable(t) || (double)t.value/t.scale+0.05 <
-                    (double)s->resume_time.value/s->resume_time.scale) {
-                    schedule(s,18);
-                    return;
-                }
-            }
-        }
-        if (!A0(bool,s->loading,"isReadyForDisplay")) {
-            schedule(s,now+14500>=s->deadline ? 120 : 18);
-            return;
-        }
-        Extent size=A0(Extent,s->item,"presentationSize");
-        if (size.w>0 && size.h>0 && size.w<=65536 && size.h<=65536) {
-            s->px=(unsigned)(size.w+0.5);
-            s->py=(unsigned)(size.h+0.5);
-        }
-        present(s,true);
-        return;
-    }
-    if (!s->installed) {
-        if (!s->loading_image && !s->need_image) prepare(s,s->index);
-        else if (s->need_image) start_image(s);
-        return;
-    }
-    schedule(s,wd_deck_wait(&s->options.plan.deck,now));
 }
 
 static void arm_release(Stage *s)
 {
     int delay=s->options.unload_seconds*1000;
-    s->release_at=!s->active && !s->manual && s->player && delay ? wd_now_ms()+delay : 0;
+    bool movie=s->front->player || s->back->player;
+    s->release_at=!s->active && !s->manual && movie && delay ? wd_now_ms()+delay : 0;
     schedule(s,s->release_at ? delay : -1);
 }
 
@@ -410,7 +516,50 @@ void stage_unload_after(Stage *s,int seconds)
 {
     if (seconds<0 || seconds>WD_UNLOAD_MAX || seconds==s->options.unload_seconds) return;
     s->options.unload_seconds=seconds;
-    if (s->timer && !s->active && !s->manual && s->player) arm_release(s);
+    if (s->timer && s->front && !s->active && !s->manual) arm_release(s);
+}
+
+void stage_timing(Stage *s,int fade_ms,bool sync_hidden)
+{
+    if (fade_ms<0 || fade_ms>WD_FADE_MAX) return;
+    if (s->options.sync_hidden!=sync_hidden) {
+        s->hidden=(WdHidden){};
+        s->options.sync_hidden=sync_hidden;
+        if (sync_hidden && !s->active && !s->pinned && s->accepted)
+            wd_hidden_clock(&s->hidden,wd_now_ms(),true);
+    }
+    // Let a visible blend finish at its original speed. A silent preroll
+    // can be rescheduled without changing the displayed frame.
+    if (s->options.fade_ms!=fade_ms && s->transition.active && s->transition.early &&
+        !s->transition.blend.started) {
+        wd_transition_cancel(&s->transition,&s->options.plan.deck);
+        dispose(s->back);
+    }
+    s->options.fade_ms=fade_ms;
+    if (s->active && s->accepted) evaluate(s);
+}
+
+static void restore(Stage *s,StageLayer *l,int target,uint64_t seek,uint64_t now)
+{
+    if (target<0 || target!=l->index || (!l->ready && !l->player)) {
+        assign(s,l,target,seek);
+        return;
+    }
+    if (!l->player) return;
+    play(l,false);
+    FLAG(l->player,"setMuted:",true);
+    l->ready=false;
+    l->resume=time_at(seek);
+    l->deadline=now+15000;
+    l->seek_until=0;
+    // A loop may put the cursor precisely at zero. That requires an actual
+    // seek when reusing an existing player as well.
+    if (!seek) {
+        MediaTime zero=time_at(0);
+        A3(void,l->player,"seekToTime:toleranceBefore:toleranceAfter:",
+           MediaTime,zero,MediaTime,zero,MediaTime,zero);
+        l->seek_until=now+2000;
+    }
 }
 
 void stage_activity(Stage *s,bool active,bool manual)
@@ -420,26 +569,34 @@ void stage_activity(Stage *s,bool active,bool manual)
     s->active=active;
     s->manual=manual;
     s->release_at=0;
-    if (s->index<0) return;
+    if (!s->front || s->front->index<0) return;
+    if (manual) s->pinned=true;
+    uint64_t now=wd_now_ms();
+    bool track=s->options.sync_hidden && !active && !s->pinned && s->accepted;
+    wd_hidden_clock(&s->hidden,now,track);
     if (!active) {
-        wd_deck_tick(&s->options.plan.deck,wd_now_ms(),wd_local_ms(),false);
-        sound(s);
-        if (!manual || s->installed) {
-            if (s->player) ACTION(s->player,"pause");
-            s->playing=false;
-            s->seek_until=0;
-            arm_release(s);
-            return;
-        }
-        // A paused preview may have lost its layer in the background. Draw
-        // a single frame with muted audio, then hold the clock in present().
+        wd_transition_tick(&s->transition,&s->options.plan.deck,now,wd_local_ms(),false,(unsigned)s->options.fade_ms);
+        stage_volume(s,s->options.volume);
+        play(s->front,false);
+        play(s->back,false);
+        if (!manual) { arm_release(s); return; }
     }
-    if (s->player && !s->playing) {
-        s->playing=!usable(s->resume_time);
-        s->deadline=wd_now_ms()+15000;
-        sound(s);
-        if (s->playing) ACTION(s->player,"play");
+    for (int i=0;i<2;i++) {
+        StageLayer *l=&s->slots[i];
+        if (!l->ready && l->player) { l->deadline=now+15000; l->seek_until=0; }
     }
+    WdMoment at;
+    if (s->hidden.elapsed && wd_transition_follow(&s->transition,&s->options.plan.deck,s->media,
+            position(s->front),s->hidden.elapsed,(unsigned)s->options.fade_ms,wd_local_ms(),&at)) {
+        s->rebuilding=true;
+        restore(s,s->front,wd_current(&at.at),at.position_ms,now);
+        restore(s,s->back,at.incoming,at.intro_ms,now);
+    } else if (s->options.plan.mode==WD_DAILY && active && s->transition.early && s->transition.active) {
+        wd_transition_cancel(&s->transition,&s->options.plan.deck);
+        dispose(s->back);
+    }
+    if (active) s->pinned=false;
+    s->hidden=(WdHidden){};
     evaluate(s);
 }
 
@@ -453,24 +610,42 @@ void stage_appearance(Stage *s,bool dark)
 
 void stage_clock(Stage *s)
 {
-    if (s->active && s->accepted && s->options.plan.mode==WD_DAILY) evaluate(s);
+    if (s->active && s->accepted && s->options.plan.mode==WD_DAILY) {
+        wd_transition_cancel(&s->transition,&s->options.plan.deck);
+        dispose(s->back);
+        evaluate(s);
+    }
 }
 
 void stage_move(Stage *s,int direction)
 {
-    if (s->index<0 || !s->active || s->options.plan.deck.count<2) return;
-    int target=wd_deck_move(&s->options.plan.deck,direction);
-    if (target>=0) next(s,target);
+    if (!s->active || !s->accepted || s->rebuilding || s->options.plan.deck.count<2) return;
+    WdDeck *d=&s->options.plan.deck;
+    uint64_t now=wd_now_ms();
+    if (s->transition.active) {
+        if (s->transition.primed && s->transition.blend.started && s->back->ready) {
+            promote(s,now);
+            if (direction>0) { evaluate(s); return; }
+        } else {
+            wd_transition_cancel(&s->transition,d);
+            dispose(s->back);
+        }
+    }
+    int target=wd_transition_move(&s->transition,d,now,direction,(unsigned)s->options.fade_ms);
+    if (target>=0) assign(s,s->back,target,0);
+    evaluate(s);
 }
 
 void stage_end(Stage *s,Obj item,bool error)
 {
-    if (s->index<0 || !s->player || item!=s->item) return;
-    if (error || (s->waiting && !s->seek_until)) { failed(s); return; }
-    if (s->seek_until) s->resume_time=(MediaTime){};
+    if (!item || !s->front) return;
+    StageLayer *l=s->front->item==item ? s->front : s->back->item==item ? s->back : nullptr;
+    if (!l) return;
+    if (error || (!l->ready && !l->seek_until)) { failed(s,l); return; }
     if (s->active) evaluate(s);
-    if (s->item!=item) return;
-    MediaTime zero={0,1,1,0};
-    A1(void,s->player,"seekToTime:",MediaTime,zero);
-    if (s->active || (s->manual && s->waiting)) ACTION(s->player,"play");
+    if (l->item!=item) return;
+    bool loop=l->playing;
+    l->playing=false;
+    A1(void,l->player,"seekToTime:",MediaTime,time_at(0));
+    if (loop && s->active) play(l,true);
 }

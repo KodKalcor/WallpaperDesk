@@ -90,6 +90,8 @@ static void level(void)
 }
 
 static const int delays[]={5,WD_UNLOAD_DEFAULT,120,0};
+static const int fades[]={0,1000,2000,3000,5000,10000};
+enum { FADE_COUNT=sizeof(fades)/sizeof(*fades) };
 enum { DELAY_COUNT=sizeof(delays)/sizeof(*delays) };
 
 void mobile_editor(void)
@@ -150,6 +152,26 @@ void mobile_editor(void)
     for (int i=0;i<DELAY_COUNT;i++) if (delays[i]==wanted) position=i;
     ui.draft.unload_seconds=delays[position];
     A1(void,delay,"setSelectedSegmentIndex:",long,position);
+    ui.fade=label(ui.scroll,"Переход видео и звука",15,true);
+    const char *fade_names[]={"Нет","1 с","2 с","3 с","5 с","10 с"};
+    static_assert(FADE_COUNT==sizeof(fade_names)/sizeof(*fade_names));
+    Obj duration=segments(fade_names,FADE_COUNT);
+    bind(duration,FADE,true);
+    PUT(duration,"setAccessibilityLabel:",wd_string("Плавный переход между сценами"));
+    Obj prefs=GET(CLS("NSUserDefaults"),"standardUserDefaults");
+    saved=A1(Obj,prefs,"objectForKey:",Obj,wd_string("fadeMs"));
+    wanted=saved ? A0(long,saved,"integerValue") : WD_FADE_DEFAULT;
+    position=4;
+    for (int i=0;i<FADE_COUNT;i++) if (fades[i]==wanted) position=i;
+    ui.draft.fade_ms=fades[position];
+    A1(void,duration,"setSelectedSegmentIndex:",long,position);
+    ui.sync=label(ui.scroll,"Учитывать время, пока просмотр скрыт",14,false);
+    A1(void,ui.sync,"setNumberOfLines:",long,2);
+    Obj sync=attach(ui.scroll,NEW("UISwitch"));
+    ui.draft.sync_hidden=!A1(bool,prefs,"boolForKey:",Obj,wd_string("freezeHidden"));
+    FLAG(sync,"setOn:",ui.draft.sync_hidden);
+    PUT(sync,"setAccessibilityLabel:",wd_string("Учитывать время, пока просмотр скрыт"));
+    bind(sync,SYNC_HIDDEN,true);
     button(ui.scroll,APPLY,"Применить");
     button(ui.scroll,SHARE,"Сохранить кадр");
     ui.hint=label(ui.scroll,"Выберите «Сохранить изображение». Установить его можно в настройках обоев.",14,false);
@@ -222,10 +244,14 @@ void mobile_size(void)
     frame(ui.controls[VOLUME],112,532,content-116,48);
     frame(ui.unload,0,588,content,26);
     frame(ui.controls[UNLOAD_AFTER],0,620,content,36);
-    row(APPLY,2,0,676,content);
-    frame(ui.hint,0,730,content,58);
-    frame(ui.credit,0,796,content,48);
-    Extent size={content,ui.typing ? 1224 : 864};
+    frame(ui.fade,0,672,content,26);
+    frame(ui.controls[FADE],0,704,content,36);
+    frame(ui.sync,0,752,content-68,44);
+    frame(ui.controls[SYNC_HIDDEN],content-55,758,51,31);
+    row(APPLY,2,0,808,content);
+    frame(ui.hint,0,862,content,58);
+    frame(ui.credit,0,928,content,48);
+    Extent size={content,ui.typing ? 1356 : 996};
     A1(void,ui.scroll,"setContentSize:",Extent,size);
 }
 
@@ -354,6 +380,17 @@ static void command(Obj self,Sel cmd,Obj view)
     (void)cmd;
     int action=(int)A0(long,view,"tag");
     if (!ui.connected || self!=ui.delegate || (unsigned)action>=COUNT) return;
+    if (action==FADE || action==SYNC_HIDDEN) {
+        long index=A0(long,ui.controls[FADE],"selectedSegmentIndex");
+        if (index<0 || index>=FADE_COUNT) return;
+        ui.draft.fade_ms=fades[index];
+        ui.draft.sync_hidden=A0(bool,ui.controls[SYNC_HIDDEN],"isOn");
+        stage_timing(&stage,ui.draft.fade_ms,ui.draft.sync_hidden);
+        Obj prefs=GET(CLS("NSUserDefaults"),"standardUserDefaults");
+        A2(void,prefs,"setInteger:forKey:",long,ui.draft.fade_ms,Obj,wd_string("fadeMs"));
+        A2(void,prefs,"setBool:forKey:",bool,!ui.draft.sync_hidden,Obj,wd_string("freezeHidden"));
+        return;
+    }
     if (action==UNLOAD_AFTER) {
         long position=A0(long,view,"selectedSegmentIndex");
         if (position<0 || position>=DELAY_COUNT) return;

@@ -3,21 +3,31 @@
 #include "options.h"
 #include <dispatch/dispatch.h>
 
-// All state, except for a detached image job, belongs to the main queue.
-// The platform owns this record for the lifetime of the application.
+// The main queue owns both layers. Their addresses are stable while the
+// front and back pointers swap. Detached jobs carry a generation number.
 typedef struct Stage Stage;
+typedef struct {
+    Obj surface,layer,player,item;
+    uint64_t generation,deadline,seek_until;
+    MediaTime resume;
+    unsigned px,py;
+    int index;
+    bool movie,ready,playing,loading_image;
+} StageLayer;
+
 struct Stage {
     WdOptions options;
-    Obj root,visible,loading,player,item;
+    Obj root;
+    StageLayer slots[2],*front,*back;
+    WdTransition transition;
+    WdHidden hidden;
+    uint64_t media[WD_STEPS];
+    uint64_t generation,release_at;
     dispatch_source_t timer;
     void (*report)(Stage *stage,int step);
     double width,height,scale;
-    unsigned px,py;
-    uint64_t generation,deadline,release_at,seek_until;
-    MediaTime resume_time;
-    int index;
-    bool active,manual,accepted,playing,loading_image,need_image;
-    bool visible_movie,waiting,installed;
+    unsigned weight,metadata;
+    bool active,manual,accepted,rebuilding,probing,pinned;
 };
 
 void stage_open(Stage *stage,Obj root,void (*report)(Stage *,int));
@@ -25,6 +35,7 @@ void stage_size(Stage *stage,double width,double height,double scale);
 bool stage_apply(Stage *stage,WdOptions *source);
 void stage_activity(Stage *stage,bool active,bool manual);
 void stage_unload_after(Stage *stage,int seconds);
+void stage_timing(Stage *stage,int fade_ms,bool sync_hidden);
 void stage_background(Stage *stage);
 void stage_clock(Stage *stage);
 void stage_appearance(Stage *stage,bool dark);

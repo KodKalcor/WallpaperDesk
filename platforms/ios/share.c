@@ -211,14 +211,15 @@ void mobile_share(bool frame)
         else mobile_message("Проверьте время шагов и уникальность имён файлов.");
         return;
     }
-    if (!stage.installed || stage.index<0) { mobile_message("Дождитесь первого кадра."); return; }
+    StageLayer *visible=stage.weight>=WD_UNITY/2 && stage.back && stage.back->ready ? stage.back : stage.front;
+    if (!visible || !visible->ready || visible->index<0) { mobile_message("Дождитесь первого кадра."); return; }
     Frame *f=calloc(1,sizeof(*f));
     if (!f) { mobile_message("Недостаточно памяти."); return; }
     f->owner=wd_keep(ui.delegate);
-    if (stage.visible_movie) {
-        f->asset=wd_keep(GET(stage.item,"asset"));
-        f->time=wd_time_of(stage.player,"currentTime");
-    } else f->file=wd_keep(wd_string(stage.options.plan.paths[stage.index]));
+    if (visible->movie) {
+        f->asset=wd_keep(GET(visible->item,"asset"));
+        f->time=wd_time_of(visible->player,"currentTime");
+    } else f->file=wd_keep(wd_string(stage.options.plan.paths[visible->index]));
     ui.busy=true;
     dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT,0),f,extract);
 }

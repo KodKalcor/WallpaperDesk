@@ -8,6 +8,10 @@ static const char *const modes[]={"По кругу","Перемешать","Од
 static const char *const fits[]={"Заполнить","Вписать","Растянуть","По центру"};
 
 static const int delays[]={1,5,15,30,60,120,300,600,1800,3600,0};
+static const int fades[]={0,500,1000,2000,3000,5000,8000,10000};
+static const char *const fade_names[]={"Выкл.","0,5 с","1 с","2 с","3 с","5 с","8 с","10 с"};
+enum { FADE_COUNT=sizeof(fades)/sizeof(*fades) };
+static_assert(FADE_COUNT==sizeof(fade_names)/sizeof(*fade_names));
 static const char *const delay_labels[]={"1 с","5 с","15 с","30 с","1 мин","2 мин","5 мин","10 мин","30 мин","1 ч","Никогда"};
 enum { DELAY_COUNT=sizeof(delays)/sizeof(*delays) };
 static_assert(DELAY_COUNT==sizeof(delay_labels)/sizeof(*delay_labels));
@@ -448,6 +452,18 @@ void mac_command(long command)
 {
     if (mac.syncing) return;
     if (command==UPSCALE) { upscale(); return; }
+    if (command==TIMING) {
+        int i=selected(mac.fade);
+        if (i<0 || i>=FADE_COUNT) return;
+        mac.draft.fade_ms=fades[i];
+        mac.draft.sync_hidden=A0(long,mac.sync,"state")==1;
+        Obj prefs=GET(CLS("NSUserDefaults"),"standardUserDefaults");
+        A2(void,prefs,"setInteger:forKey:",long,mac.draft.fade_ms,Obj,wd_string("fadeMs"));
+        A2(void,prefs,"setBool:forKey:",bool,!mac.draft.sync_hidden,Obj,wd_string("freezeHidden"));
+        for (int j=0;j<=WD_MAX_OUTPUTS;j++) if (mac.hosts[j].window)
+            stage_timing(&mac.hosts[j].stage,mac.draft.fade_ms,mac.draft.sync_hidden);
+        return;
+    }
     mac.draft.screen=selected(mac.screens)+1;
     mac.draft.auto_pause=A0(long,mac.automatic,"state")==1;
     if (command==UNLOAD_AFTER) {
@@ -576,14 +592,29 @@ static void create_editor(void)
     mac.level=label("",box(766,176,64,18),13,false);
     show_volume();
     mac.automatic=A3(Obj,CLS("NSButton"),"checkboxWithTitle:target:action:",Obj,
-        wd_string("Пауза, когда фон закрыт окнами"),Obj,nullptr,Sel,nullptr);
+        wd_string("Автопауза"),Obj,nullptr,Sel,nullptr);
     A1(void,mac.automatic,"setState:",long,mac.draft.auto_pause ? 1 : 0);
-    view(mac.automatic,box(24,129,327,26));
+    PUT(mac.automatic,"setToolTip:",wd_string("Приостанавливать видео, когда фон перекрыт окнами"));
+    view(mac.automatic,box(24,129,140,26));
+    label("Переход",box(174,132,76,20),13,false);
+    mac.fade=choice(box(247,126,112,30),fade_names,FADE_COUNT,TIMING);
+    Obj duration=A1(Obj,prefs,"objectForKey:",Obj,wd_string("fadeMs"));
+    long fade=duration ? A0(long,duration,"integerValue") : WD_FADE_DEFAULT;
+    int fi=5;
+    for (int i=0;i<FADE_COUNT;i++) if (fades[i]==fade) fi=i;
+    select_at(mac.fade,fi);
+    mac.draft.fade_ms=fades[fi];
     button("Назад",PREVIOUS,box(372,126,97,32));
     button("Пауза / Пуск",PAUSE,box(470,126,136,32));
     button("Дальше",NEXT,box(606,126,108,32));
     button("Стоп",STOP,box(717,126,118,32));
-    mac.editor_status=label("Задайте порядок показа и выберите экран",box(24,80,382,20),12,false);
+    mac.editor_status=label("Задайте порядок показа и выберите экран",box(24,3,804,18),12,false);
+    mac.sync=A3(Obj,CLS("NSButton"),"checkboxWithTitle:target:action:",Obj,
+        wd_string("Учитывать время, пока обои скрыты"),Obj,nullptr,Sel,nullptr);
+    mac.draft.sync_hidden=!A1(bool,prefs,"boolForKey:",Obj,wd_string("freezeHidden"));
+    A1(void,mac.sync,"setState:",long,mac.draft.sync_hidden ? 1 : 0);
+    bind(mac.sync,TIMING);
+    view(mac.sync,box(24,77,383,26));
     label("Выгружать видео при автопаузе",box(425,80,260,20),13,false);
     mac.unload=choice(box(687,74,148,30),delay_labels,DELAY_COUNT,UNLOAD_AFTER);
     PUT(mac.unload,"setToolTip:",wd_string("Задержка для всех экранов. Ручная пауза сохраняет текущий кадр."));

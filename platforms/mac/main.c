@@ -116,7 +116,7 @@ static void report(Stage *stage,int index)
     MacHost *host=(MacHost *)((char *)stage - offsetof(MacHost,stage));
     if (index<0) {
         mac_info("Файлы недоступны или формат не поддерживается");
-        if (!stage->visible) stop(host);
+        if (!stage->front || !stage->front->ready) stop(host);
         if (!mac.interactive && !mac.window) { fputs("Playback failed\n",stderr); exit(1); }
         return;
     }
