@@ -53,10 +53,11 @@ public final class MainActivity extends Activity {
     private final Pictures pictures = new Pictures();
     private ImageView hero;
     private boolean wide;
+    private float listWidth, playbackWidth;
     private Show show;
     private ListView list;
     private TextView title, hint, volume;
-    private Spinner order, speed;
+    private Spinner order, speed, delay;
     private Switch gestures;
     private SeekBar slider;
     private Button apply;
@@ -129,8 +130,12 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         String draft = state == null ? null : state.getString("draft");
         show = Show.load(this, draft);
-        wide = getResources().getConfiguration().screenWidthDp >= 760 &&
-                getResources().getConfiguration().screenHeightDp >= 440;
+        android.content.res.Configuration config = getResources().getConfiguration();
+        wide = config.screenWidthDp >= 760 && config.screenHeightDp >= 440;
+        int panelWidth = wide ? Math.min(426, config.screenWidthDp * 2 / 5) : config.screenWidthDp;
+        float scale = Math.max(1f, config.fontScale);
+        listWidth = ((wide ? config.screenWidthDp - panelWidth : config.screenWidthDp) - 32) / scale;
+        playbackWidth = (panelWidth - 32) / scale;
         LinearLayout root = group(false);
         root.setBackgroundColor(FOG);
         if (Build.VERSION.SDK_INT >= 35) {
@@ -166,15 +171,26 @@ public final class MainActivity extends Activity {
             scroll.addView(footer());
             base.addView(scroll, new LinearLayout.LayoutParams(FULL, 0, 1));
         }
-        apply = button("Применить обои", true, this::save);
+        apply = button(playbackWidth < 257 ? "Применить" : "Применить обои", true, this::save);
+        apply.setContentDescription("Применить обои");
         apply.setTextSize(16);
-        LinearLayout playback = group(true);
+        boolean stack = playbackWidth < 175;
+        LinearLayout playback = group(!stack);
         Button preview = button("Просмотр", false, this::preview);
-        playback.addView(preview, new LinearLayout.LayoutParams(0, dp(50), 2));
-        playback.addView(gap(), dp(9), 1);
-        playback.addView(apply, new LinearLayout.LayoutParams(0, dp(50), 3));
+        preview.setMinHeight(dp(50));
+        apply.setMinHeight(dp(50));
+        if (stack) {
+            playback.addView(preview, FULL, AUTO);
+            playback.addView(gap(), 1, dp(7));
+            playback.addView(apply, FULL, AUTO);
+        } else {
+            int share = playbackWidth < 230 ? 44 : 40;
+            playback.addView(preview, new LinearLayout.LayoutParams(0, AUTO, share));
+            playback.addView(gap(), dp(9), 1);
+            playback.addView(apply, new LinearLayout.LayoutParams(0, AUTO, 100 - share));
+        }
         base.addView(playback, FULL, AUTO);
-        if (wide) body.addView(base, dp(Math.min(426, getResources().getConfiguration().screenWidthDp * 2 / 5)), FULL);
+        if (wide) body.addView(base, dp(panelWidth), FULL);
         else root.addView(base, FULL, AUTO);
         setContentView(root);
         refresh();
@@ -217,18 +233,32 @@ public final class MainActivity extends Activity {
         mark.setImageResource(R.drawable.mark);
         brand.addView(mark, dp(42), dp(42));
         brand.addView(gap(), dp(9), 1);
-        brand.addView(text("WallpaperDesk", 23, INK, true), weight());
+        TextView name = text("WallpaperDesk", 23, INK, true);
+        name.setMaxLines(1);
+        name.setAutoSizeTextTypeUniformWithConfiguration(14, 23, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        brand.addView(name, weight());
         Button files = button("Файл", false, this::files);
-        brand.addView(files, dp(72), AUTO);
+        boolean twoRows = listWidth < 263;
+        if (!twoRows) brand.addView(files, dp(72), AUTO);
         box.addView(brand);
         LinearLayout toolbar = group(true);
-        actions(toolbar, button("＋ Добавить", true, () -> choose(ADD)),
-                button("Примеры", false, this::examples), button("Очистить", false, this::clear));
+        Button add = button(listWidth < 309 ? "Добавить" : "＋ Добавить", true, () -> choose(ADD));
+        Button examples = button("Примеры", false, this::examples);
+        Button clear = button("Очистить", false, this::clear);
+        if (twoRows) {
+            actions(toolbar, add, files);
+            box.addView(toolbar);
+            box.addView(gap(), 1, dp(7));
+            toolbar = group(true);
+            actions(toolbar, examples, clear);
+        } else actions(toolbar, add, examples, clear);
         box.addView(toolbar);
         box.addView(gap(), 1, dp(16));
-        LinearLayout options = group(true);
+        boolean split = listWidth < 300;
+        LinearLayout options = group(!split);
         title = text("", 18, INK, true);
-        options.addView(title, weight());
+        if (split) options.addView(title, FULL, AUTO);
+        else options.addView(title, weight());
         order = spinner(ORDERS);
         order.setContentDescription("Порядок показа");
         order.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -251,12 +281,27 @@ public final class MainActivity extends Activity {
                 update();
             }
         });
-        options.addView(order, AUTO, AUTO);
+        options.addView(order, split ? FULL : AUTO, AUTO);
         box.addView(options);
         hint = text("", 13, DIM, false);
         hint.setPadding(0, 0, 0, dp(10));
         box.addView(hint);
         return box;
+    }
+
+    private View setting(String name, View value, int width) {
+        boolean stack = playbackWidth < 245;
+        LinearLayout line = group(!stack);
+        TextView label = text(name, 15, INK, true);
+        if (stack) {
+            line.setPadding(0, dp(10), 0, dp(4));
+            line.addView(label, FULL, AUTO);
+            line.addView(value, FULL, AUTO);
+        } else {
+            line.addView(label, weight());
+            line.addView(value, width, AUTO);
+        }
+        return line;
     }
 
     private View footer() {
@@ -267,16 +312,13 @@ public final class MainActivity extends Activity {
             box.addView(hero, FULL, dp(Math.min(220, getResources().getConfiguration().screenWidthDp / 5)));
         }
         box.addView(gap(), 1, dp(18));
-        box.addView(text("Воспроизведение", 18, INK, true));
+        box.addView(text(playbackWidth < 175 ? "Показ и звук" : "Воспроизведение", 18, INK, true));
         box.addView(gap(), 1, dp(10));
         LinearLayout panel = group(false);
         pad(panel, 15, 14);
         panel.setBackground(color(WHITE, 16));
-        LinearLayout line = group(true);
-        line.addView(text("Громкость видео", 15, INK, true), weight());
         volume = text("", 15, BLUE, true);
-        line.addView(volume);
-        panel.addView(line);
+        panel.addView(setting("Громкость видео", volume, AUTO));
         slider = new SeekBar(this);
         slider.setMax(100);
         slider.setContentDescription("Громкость видео");
@@ -290,12 +332,17 @@ public final class MainActivity extends Activity {
         });
         panel.addView(slider, FULL, dp(46));
         panel.addView(text("Звук работает на видимом рабочем столе, если система разрешила воспроизведение.", 13, DIM, false));
-        LinearLayout fps = group(true);
-        fps.addView(text("Лимит кадров/с", 15, INK, true), weight());
         speed = spinner(new String[]{"15", "24", "30", "60"});
         speed.setContentDescription("Лимит кадров в секунду");
-        fps.addView(speed, dp(96), AUTO);
-        panel.addView(fps);
+        panel.addView(setting("Лимит кадров/с", speed, dp(96)));
+        String[] times = new String[Show.DELAYS.length];
+        for (int i = 0; i < times.length; ++i) {
+            int seconds = Show.DELAYS[i];
+            times[i] = seconds == 0 ? "Никогда" : seconds % 60 == 0 ? seconds / 60 + " мин" : seconds + " с";
+        }
+        delay = spinner(times);
+        delay.setContentDescription("Время до выгрузки скрытых обоев");
+        panel.addView(setting("Выгрузка при скрытии", delay, dp(122)));
         gestures = new Switch(this);
         gestures.setText("Двойное касание меняет фон");
         gestures.setTextColor(INK);
@@ -313,6 +360,8 @@ public final class MainActivity extends Activity {
     private void audioLabel() { volume.setText(show.volume == 0 ? "Выкл." : show.volume + " %"); }
     private void sync() {
         show.rate = speed.getSelectedItemPosition();
+        int selected = delay.getSelectedItemPosition();
+        if (selected >= 0) show.unloadSeconds = Show.DELAYS[selected];
         show.mode = order.getSelectedItemPosition();
         show.gestures = gestures.isChecked();
         show.volume = slider.getProgress();
@@ -320,6 +369,7 @@ public final class MainActivity extends Activity {
     private void refresh() {
         order.setSelection(show.mode);
         speed.setSelection(show.rate);
+        delay.setSelection(show.delayIndex());
         slider.setProgress(show.volume);
         gestures.setChecked(show.gestures);
         audioLabel();
@@ -568,6 +618,7 @@ public final class MainActivity extends Activity {
                     else {
                         sync();
                         copy.rate = show.rate;
+                        copy.unloadSeconds = show.unloadSeconds;
                         copy.volume = show.volume;
                         copy.gestures = show.gestures;
                         if (request == ADD) copy.mode = show.mode;

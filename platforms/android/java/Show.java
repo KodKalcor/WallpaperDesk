@@ -28,13 +28,29 @@ final class Show {
     static final int LIMIT = 512;
     static final String KEY = "playlist";
     static final String[] MODES = {"loop", "shuffle", "once", "daily", "loop", "loop"};
-    static final int THEME = 4, SIGN_IN = 5;
+    static final int DAILY = 3, THEME = 4, SIGN_IN = 5;
     static final String[] FITS = {"cover", "contain", "stretch", "center"};
     static final int[] RATES = {15, 24, 30, 60};
+    static final int[] DELAYS = {1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600, 0};
 
-    int mode, volume, rate = 2;
+    int mode, volume, rate = 2, unloadSeconds = 30;
     boolean gestures;
     final ArrayList<Step> steps = new ArrayList<>();
+
+    int delayIndex() {
+        for (int i = 0; i < DELAYS.length; ++i) if (DELAYS[i] == unloadSeconds) return i;
+        return 3;
+    }
+
+    boolean samePlaylist(Show other) {
+        if (mode != other.mode || steps.size() != other.steps.size()) return false;
+        for (int i = 0; i < steps.size(); ++i) {
+            Step a = steps.get(i), b = other.steps.get(i);
+            if (a.video != b.video || a.fit != b.fit || a.minute != b.minute || a.seconds != b.seconds ||
+                    !a.uri.equals(b.uri) || !a.name.equals(b.name)) return false;
+        }
+        return true;
+    }
 
     static final class Step {
         final String uri, name;
@@ -107,7 +123,7 @@ final class Show {
                     .put(s.seconds).put(s.minute).put(s.fit));
         }
         return new JSONObject().put("steps", data).put("mode", mode).put("volume", volume)
-                .put("rate", rate).put("gestures", gestures).toString();
+                .put("rate", rate).put("gestures", gestures).put("unloadSeconds", unloadSeconds).toString();
     }
 
     static Show load(Context context, String saved) {
@@ -120,6 +136,8 @@ final class Show {
                 result.volume = json.getInt("volume");
                 result.rate = json.getInt("rate");
                 result.gestures = json.optBoolean("gestures");
+                result.unloadSeconds = json.optInt("unloadSeconds", 30);
+                result.unloadSeconds = DELAYS[result.delayIndex()];
                 if (result.rate < 0 || result.rate >= RATES.length ||
                         result.volume < 0 || result.volume > 100) throw new JSONException("range");
                 JSONArray data = json.getJSONArray("steps");

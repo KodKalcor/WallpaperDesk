@@ -39,7 +39,7 @@ final class LiveSession {
     private long deck, graphics;
     private Surface surface;
     private int index = -1, width, height, imageWidth, imageHeight, offset, rate;
-    private boolean visible, accepted, shown, playing, prepared, closed, granted;
+    private boolean visible, manual, accepted, shown, playing, prepared, seeking, closed, granted;
     private MediaPlayer player;
     private SurfaceTexture texture;
     private AudioFocusRequest focus;
@@ -73,6 +73,24 @@ final class LiveSession {
 
     void configure(Show snapshot) {
         if (closed) return;
+        // A preferences-only save must not recreate the decoder, replay the
+        // first playlist step or restart its countdown.
+        if (show != null && index >= 0 && show.samePlaylist(snapshot)) {
+            int previous = show.volume;
+            boolean changed = show.unloadSeconds != snapshot.unloadSeconds;
+            show = snapshot;
+            if (changed && !visible) scheduleUnload();
+            if (active()) {
+                if (previous != show.volume && playing) {
+                    if (show.volume == 0) dropAudio();
+                    else if (focus == null) audio();
+                    else gain(granted);
+                }
+                resume();
+            }
+            return;
+        }
+        work.removeCallbacks(unload);
         stopMedia();
         Native.dispose(deck);
         show = snapshot;
@@ -82,6 +100,7 @@ final class LiveSession {
         accepted = false;
         offset = 0;
         resume();
+        if (!visible) scheduleUnload();
     }
 
     void attach(Surface value, int w, int h) {
@@ -99,9 +118,15 @@ final class LiveSession {
         surface = null;
     }
 
-    void visible(boolean active) {
+    void visible(boolean active) { setVisibility(active, false); }
+
+    void manualPause() { setVisibility(false, true); }
+
+    private void setVisibility(boolean active, boolean hold) {
         if (closed) return;
+        if (visible == active && manual == hold) return;
         visible = active;
+        manual = hold;
         work.removeCallbacks(unload);
         if (visible) {
             resume();
@@ -111,11 +136,22 @@ final class LiveSession {
         work.removeCallbacks(timeout);
         Native.tick(deck, SystemClock.elapsedRealtime(), Show.local(), false);
         dropAudio();
+        freeze();
+        if (manual && !shown) resume();
+        else scheduleUnload();
+    }
+
+    private void freeze() {
         if (playing) {
             try { player.pause(); } catch (IllegalStateException e) { stopMedia(); }
             playing = false;
         }
-        if (graphics != 0) work.postDelayed(unload, 30000);
+    }
+
+    private void scheduleUnload() {
+        work.removeCallbacks(unload);
+        if (!visible && !manual && graphics != 0 && show != null && show.unloadSeconds > 0)
+            work.postDelayed(unload, 1000L * show.unloadSeconds);
     }
 
     void next() { if (show != null && show.gestures) move(1); }
@@ -128,7 +164,10 @@ final class LiveSession {
     }
 
     private boolean active() {
-        return !closed && visible && surface != null && surface.isValid() && index >= 0;
+        // A foreground preview can return paused with a brand new Surface.
+        // Permit exactly one silent frame on it, then hold until the user plays.
+        return !closed && (visible || (manual && !shown))
+                && surface != null && surface.isValid() && index >= 0;
     }
 
     void resume() {
@@ -142,7 +181,10 @@ final class LiveSession {
             return;
         }
         long now = SystemClock.elapsedRealtime();
-        int target = Native.tick(deck, now, Show.local(), true);
+        // A restored video needs another asynchronous prepare and seek.
+        // Keep elapsed-time playlists frozen until a new frame is visible.
+        boolean advanceNow = !manual && (!accepted || shown || show.mode == Show.DAILY || show.mode == Show.THEME);
+        int target = Native.tick(deck, now, Show.local(), advanceNow);
         if (target >= 0) {
             change(target);
             return;
@@ -190,12 +232,21 @@ final class LiveSession {
             Native.ready(deck, player != null, duration, SystemClock.elapsedRealtime(), Show.local());
             accepted = true;
         }
+        if (manual) {
+            Native.tick(deck, SystemClock.elapsedRealtime(), Show.local(), false);
+            freeze();
+            return;
+        }
+        if (active()) {
+            int target = Native.tick(deck, SystemClock.elapsedRealtime(), Show.local(), true);
+            if (target >= 0) { change(target); return; }
+        }
         schedule();
     }
 
     private void armTimeout() {
         work.removeCallbacks(timeout);
-        if (!shown && visible) work.postDelayed(timeout, 15000);
+        if (!shown && active()) work.postDelayed(timeout, 15000);
     }
 
     private void load() {
@@ -239,20 +290,33 @@ final class LiveSession {
             prepared = true;
             if (active()) play();
         });
+        player.setOnSeekCompleteListener(p -> {
+            if (player != p || !seeking) return;
+            seeking = false;
+            offset = 0;
+            if (active()) play();
+        });
         armTimeout();
         player.prepareAsync();
     }
 
     private void play() {
+        if (seeking || playing || !prepared || !active()) return;
         try {
             player.setLooping(true);
             imageWidth = player.getVideoWidth();
             imageHeight = player.getVideoHeight();
             if (offset > 0) {
-                player.seekTo(offset, MediaPlayer.SEEK_CLOSEST_SYNC);
-                offset = 0;
+                seeking = true;
+                try {
+                    player.seekTo((long)offset, MediaPlayer.SEEK_CLOSEST);
+                    return;
+                } catch (IllegalArgumentException | UnsupportedOperationException unsupported) {
+                    seeking = false;
+                    offset = 0;
+                }
             }
-            audio();
+            if (!manual) audio();
             player.start();
             playing = true;
         } catch (RuntimeException e) { failed(); }
@@ -279,7 +343,7 @@ final class LiveSession {
     }
 
     private void audio() {
-        if (preview || show.volume == 0 || sound == null) return;
+        if (preview || manual || show.volume == 0 || sound == null) return;
         boolean hasTrack = false;
         try {
             for (MediaPlayer.TrackInfo track : player.getTrackInfo()) {
@@ -327,14 +391,22 @@ final class LiveSession {
             texture.release();
             texture = null;
         }
-        prepared = playing = shown = false;
+        prepared = seeking = playing = shown = false;
+    }
+
+    boolean resident() { return graphics != 0; }
+
+    int position() {
+        if (prepared && player != null && !seeking) {
+            try { return Math.max(0, player.getCurrentPosition()); }
+            catch (RuntimeException ignored) {}
+        }
+        return offset;
     }
 
     private void dropSurface() {
         work.removeCallbacks(unload);
-        if (prepared && player != null) {
-            try { offset = player.getCurrentPosition(); } catch (RuntimeException ignored) {}
-        }
+        offset = position();
         stopMedia();
         Native.release(graphics);
         graphics = 0;

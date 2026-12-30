@@ -22,10 +22,10 @@ public final class SessionTest extends Activity {
     private static final String TAG = "WdSessionTest";
     private HandlerThread thread;
     private LiveSession engine;
-    private Show themed;
+    private Show themed, quick, retained;
     private Handler worker;
     private ImageReader sink;
-    private int frames, first, phase;
+    private int frames, first, phase, pausedAt;
     private long restored;
     private boolean done, changed;
     private TextView status;
@@ -74,7 +74,12 @@ public final class SessionTest extends Activity {
                 check(fd.getLength() > 0, "seekable asset");
             }
         }
-        check(tour.volume == 0 && !tour.gestures && tour.rate == 2, "safe defaults");
+        check(tour.volume == 0 && !tour.gestures && tour.rate == 2 && tour.unloadSeconds == 30, "safe defaults");
+        org.json.JSONObject legacy = new org.json.JSONObject(tour.serialize());
+        legacy.remove("unloadSeconds");
+        check(Show.load(this, legacy.toString()).unloadSeconds == 30, "legacy settings");
+        legacy.put("unloadSeconds", -1);
+        check(Show.load(this, legacy.toString()).unloadSeconds == 30, "invalid delay");
         Show demo = new Show();
         demo.gestures = true;
         tour.steps.get(0).seconds = 2;
@@ -85,6 +90,14 @@ public final class SessionTest extends Activity {
         demo.steps.add(new Show.Step("", "missing.png", false));
         demo.steps.add(tour.steps.get(2));
         demo.validate();
+        quick = Show.load(this, demo.serialize());
+        quick.unloadSeconds = 1;
+        quick.rate = 1;
+        retained = Show.load(this, demo.serialize());
+        retained.unloadSeconds = 0;
+        check(Show.load(this, quick.serialize()).unloadSeconds == 1 &&
+                Show.load(this, retained.serialize()).unloadSeconds == 0 &&
+                quick.samePlaylist(retained) && !demo.samePlaylist(tour), "memory settings");
         themed = new Show();
         themed.mode = Show.THEME;
         themed.steps.add(tour.steps.get(0));
@@ -137,21 +150,78 @@ public final class SessionTest extends Activity {
             phase = 3;
         } else if (phase == 3) {
             if (hash != first) changed = true;
-            if (frames >= 5 && changed) {
+            if (frames >= 5 && changed && engine.position() >= 1600) {
                 Log.i(TAG, "Timer resumed and video frames differ");
+                phase = 30;
+                engine.manualPause();
+                pausedAt = engine.position();
+                engine.configure(quick);
+                worker.postDelayed(this::hidden, 1450);
+            }
+        } else if (phase == 31) {
+            int position = engine.position();
+            if (Math.abs(position - pausedAt) > 700) {
+                finishTest(false, "position mismatch " + pausedAt + " -> " + position);
+                return;
+            }
+            Log.i(TAG, "Restored video " + pausedAt + " -> " + position + " ms");
+            engine.configure(retained);
+            if (Math.abs(engine.position() - position) > 500) {
+                finishTest(false, "settings restarted video");
+                return;
+            }
+            engine.manualPause();
+            pausedAt = engine.position();
+            phase = 32;
+            worker.postDelayed(() -> {
+                if (done) return;
+                engine.visible(false);
+                engine.detach();
+                phase = 33;
+                engine.manualPause();
+                engine.attach(sink.getSurface(), 320, 180);
+            }, 200);
+        } else if (phase == 33) {
+            int position = engine.position();
+            if (Math.abs(position - pausedAt) > 700) {
+                finishTest(false, "paused seek " + pausedAt + " -> " + position);
+                return;
+            }
+            int frozen = frames;
+            phase = 34;
+            worker.postDelayed(() -> {
+                if (done) return;
+                if (frozen != frames || Math.abs(position - engine.position()) > 100) {
+                    finishTest(false, "paused playback continued after attach");
+                    return;
+                }
+                Log.i(TAG, "Recreated surface received one paused video frame at " + position + " ms");
+                engine.visible(true);
                 phase = 4;
                 engine.next();
-            }
+            }, 1400);
         } else if (phase == 4) {
+            int currentPhoto = hash;
             phase = 5;
             worker.postDelayed(() -> {
                 if (done) return;
                 if (phase != 5) { finishTest(false, "unexpected frame after skip"); return; }
                 Log.i(TAG, "Invalid document skipped and next photo stable");
-                phase = 6;
-                engine.appearance(false);
-                engine.configure(themed);
+                engine.manualPause();
+                engine.visible(false);
+                engine.detach();
+                first = currentPhoto;
+                phase = 35;
+                engine.attach(sink.getSurface(), 320, 180);
+                engine.manualPause();
             }, 1300);
+        } else if (phase == 35) {
+            if (hash != first) { finishTest(false, "paused photo changed"); return; }
+            Log.i(TAG, "Recreated surface restored paused photo");
+            phase = 6;
+            engine.visible(true);
+            engine.appearance(false);
+            engine.configure(themed);
         } else if (phase == 5) phase = -1;
         else if (phase == 6) {
             first = hash;
@@ -176,6 +246,28 @@ public final class SessionTest extends Activity {
         } else if (phase == 9) {
             finishTest(hash == first, "light, hidden, dark and light again");
         }
+    }
+
+    private void hidden() {
+        if (done) return;
+        if (!engine.resident() || Math.abs(engine.position() - pausedAt) > 300) {
+            finishTest(false, "manual pause released video");
+            return;
+        }
+        engine.visible(false);
+        engine.configure(retained);
+        worker.postDelayed(() -> {
+            if (done) return;
+            if (!engine.resident()) { finishTest(false, "never ignored"); return; }
+            engine.configure(quick);
+            worker.postDelayed(() -> {
+                if (done) return;
+                if (engine.resident()) { finishTest(false, "hidden surface retained"); return; }
+                Log.i(TAG, "Manual pause and never held, timed release cleared EGL");
+                phase = 31;
+                engine.visible(true);
+            }, 1500);
+        }, 1400);
     }
 
     private void finishTest(boolean ok, String detail) {

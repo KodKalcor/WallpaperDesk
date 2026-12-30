@@ -111,8 +111,8 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
     private void pause() {
         paused = !paused;
         toggle.setText(paused ? "Пуск" : "Пауза");
-        boolean active = !paused && resumed;
-        worker.post(() -> engine.visible(active));
+        if (resumed && paused) worker.post(engine::manualPause);
+        else if (resumed) worker.post(() -> engine.visible(true));
         reveal();
     }
 
@@ -157,7 +157,8 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
         resumed = true;
         fullscreen();
         reveal();
-        if (!paused) worker.post(() -> engine.visible(true));
+        if (paused) worker.post(engine::manualPause);
+        else worker.post(() -> engine.visible(true));
     }
 
     @Override protected void onPause() {
