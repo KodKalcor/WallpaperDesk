@@ -78,7 +78,7 @@ MediaTime wd_time_of(Obj obj,const char *key)
     CHECK(obj && !strcmp(key,"currentTime"));
     return (MediaTime){(int64_t)((Object *)obj)->position,1000,1,0};
 }
-static void report(Stage *s,int i) { (void)s; displayed=i; }
+static void did_show(Stage *s,int i) { (void)s; displayed=i; }
 void wd_options_init(WdOptions *o)
 {
     *o=(WdOptions){.unload_seconds=WD_UNLOAD_DEFAULT,.sync_hidden=true,.fade_ms=WD_FADE_DEFAULT};
@@ -247,7 +247,7 @@ int main(void)
 #endif
 {
     Stage s={};
-    stage_open(&s,&test_root,report);
+    stage_open(&s,&test_root,did_show);
     stage_size(&s,800,600,1.5);
     manual(&s);
     for (unsigned i=0;i<4;i++) transitions(&s,i);
