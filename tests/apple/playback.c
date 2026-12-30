@@ -205,6 +205,7 @@ static void transitions(Stage *s,unsigned video)
 static void sync_test(Stage *s)
 {
     setup(s,3,true,5000);
+    uint64_t origin=test_ms;
     Object *a=s->front->player;
     a->position=1200;
     tick(1200);
@@ -220,25 +221,72 @@ static void sync_test(Stage *s)
     stage_activity(s,true,false);
     tick(16); tick(16); tick(16); tick(16);
     CHECK(s->front->ready && s->back->ready && s->front->playing && s->back->playing);
-    CHECK(position(s->front)>=7500 && position(s->front)<7550 && position(s->back)>=2500 &&
-          position(s->back)<2550 && s->weight>=WD_UNITY/2 && s->weight<WD_UNITY/2+800);
+    CHECK(position(s->front)==7546 && position(s->back)==2546);
+    CHECK(s->weight==wd_weight((unsigned)(test_ms-origin-5000),5000));
+    CHECK(s->transition.blend.end.deadline==origin+10000);
     stage_activity(s,false,false);
     tick(3700);
     stage_activity(s,true,false);
     tick(16); tick(16);
-    CHECK(s->front->index==1 && position(s->front)>=6200 && position(s->front)<6250);
+    CHECK(s->front->index==1 && position(s->front)==6310 && position(s->back)==1310);
+    CHECK(s->transition.blend.end.deadline==origin+15000);
     stage_activity(s,false,true);
     stage_activity(s,false,false);
     stage_background(s);
     tick(60000);
     stage_activity(s,false,true);
     tick(16); tick(16);
-    CHECK(s->front->ready && s->front->index==1 && !s->front->playing && position(s->front)>=6200);
+    CHECK(s->front->ready && s->front->index==1 && !s->front->playing && position(s->front)==6310);
     stage_activity(s,true,false);
     stage_clear(s);
     drain();
     tick(20000);
     CHECK(!s->front->player && !s->back->player && !s->accepted && scheduled==-1);
+}
+
+static void slow_restore(Stage *s)
+{
+    setup(s,3,true,2000);
+    uint64_t origin=test_ms;
+    stage_unload_after(s,1);
+    tick(700);
+    stage_activity(s,false,false);
+    tick(8150);
+    CHECK(!s->front->player && !s->back->player);
+    player_status=0;
+    stage_activity(s,true,false);
+    Object *out=s->front->player,*in=s->back->player;
+    CHECK(out && in && out->muted && in->muted && !out->playing && !in->playing);
+    tick(450);
+    player_status=1;
+    tick(20);
+    CHECK(out->position==9320 && in->position==1320);
+    display_ready=false;
+    tick(610);
+    CHECK(!s->front->ready && !s->back->ready && out->muted && in->muted);
+    display_ready=true;
+    tick(160);
+    CHECK(s->front->player==in && !s->back->player && !in->playing && out->muted);
+    tick(0); tick(16);
+    CHECK(in->position==2090 && in->playing && !in->muted && !out->playing);
+    CHECK(s->front->index==1 && displayed==1 && !s->weight && !s->rebuilding);
+    CHECK(s->options.plan.deck.timer.deadline==origin+18000);
+    // Hide halfway through another cold start. Returning a second time
+    // must count both gaps, including the first 300 ms of preparation.
+    stage_activity(s,false,false);
+    tick(1400);
+    player_status=0;
+    stage_activity(s,true,false);
+    tick(300);
+    stage_activity(s,false,false);
+    tick(540);
+    player_status=1;
+    stage_activity(s,true,false);
+    tick(16); tick(16);
+    CHECK(s->front->ready && s->front->playing && s->front->index==1);
+    CHECK(position(s->front)==4346 && s->options.plan.deck.timer.deadline==origin+18000);
+    stage_clear(s);
+    drain();
 }
 
 #ifdef _WIN32
@@ -253,6 +301,7 @@ int main(void)
     manual(&s);
     for (unsigned i=0;i<4;i++) transitions(&s,i);
     sync_test(&s);
+    slow_restore(&s);
     puts("Stage simulation passed: four overlap types, two gains, pause, release, seek and hidden clocks");
     return 0;
 }

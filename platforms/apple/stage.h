@@ -12,7 +12,7 @@ typedef struct {
     MediaTime resume;
     unsigned px,py;
     int index;
-    bool movie,ready,playing,loading_image;
+    bool movie,ready,playing,loading_image,corrected;
 } StageLayer;
 
 struct Stage {
@@ -20,7 +20,7 @@ struct Stage {
     Obj root;
     StageLayer slots[2],*front,*back;
     WdTransition transition;
-    WdHidden hidden;
+    WdResume recovery;
     uint64_t media[WD_STEPS];
     uint64_t generation,release_at;
     dispatch_source_t timer;

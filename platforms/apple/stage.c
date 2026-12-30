@@ -13,6 +13,7 @@ typedef struct {
 
 static void evaluate(Stage *s);
 static void next_duration(Stage *s);
+static void recover(Stage *s,const WdMoment *at,uint64_t now,bool initial);
 
 static void schedule(Stage *s,int ms)
 {
@@ -106,7 +107,7 @@ void stage_clear(Stage *s)
     s->release_at=s->weight=s->metadata=0;
     s->accepted=s->rebuilding=false;
     s->pinned=s->manual;
-    s->hidden=(WdHidden){};
+    s->recovery=(WdResume){};
     s->transition=(WdTransition){};
     memset(s->media,0,sizeof(s->media));
 }
@@ -207,6 +208,7 @@ static void failed(Stage *s,StageLayer *l)
 {
     WdDeck *d=&s->options.plan.deck;
     s->rebuilding=false;
+    s->recovery=(WdResume){};
     if (l==s->back) {
         int target=wd_transition_skip(&s->transition,d,wd_now_ms());
         assign(s,l,target,0);
@@ -364,8 +366,14 @@ static int poll_movie(Stage *s,StageLayer *l,uint64_t now)
     long state=A0(long,l->item,"status");
     if (state==2 || A0(long,l->player,"status")==2 || now>=l->deadline) return -1;
     if (state!=1) return 35;
-    if (millis(l->resume) || l->seek_until) {
+    if (millis(l->resume) || l->seek_until || s->recovery.pass) {
         if (!l->seek_until) {
+            if (s->recovery.pass && now>s->recovery.clock.since) {
+                uint64_t length=s->media[l->index];
+                if (!length) length=millis(wd_duration(l->item));
+                if (length) l->resume=time_at(wd_media_after(millis(l->resume),
+                    now-s->recovery.clock.since,length));
+            }
             MediaTime zero=time_at(0);
             A3(void,l->player,"seekToTime:toleranceBefore:toleranceAfter:",
                MediaTime,l->resume,MediaTime,zero,MediaTime,zero);
@@ -444,24 +452,34 @@ static void evaluate(Stage *s)
     int wait=WD_STAY;
     unsigned fade=(unsigned)s->options.fade_ms;
     if (!prepare(s,a,now,&wait)) return;
-    if (!a->ready) { schedule(s,wait); return; }
+    // Both layers can load and seek at the same time. Neither gets audio
+    // until the pair has been checked against the presentation clock.
+    bool pair=s->rebuilding && t->active;
+    if (pair && !prepare(s,b,now,&wait)) return;
+    if (!a->ready || (pair && !b->ready)) { schedule(s,wait); return; }
     bool notify=!s->accepted || s->rebuilding;
+    if (s->rebuilding && s->active && s->recovery.pass) {
+        WdMoment at;
+        now=wd_now_ms();
+        if (wd_resume_step(&s->recovery,t,d,s->media,now,fade,wd_local_ms(),&at)) {
+            recover(s,&at,now,false);
+            a=s->front;
+            b=s->back;
+            if (!a->ready || (t->active && !b->ready)) { schedule(s,0); return; }
+        }
+    }
+    s->recovery=(WdResume){};
+    s->rebuilding=false;
     if (!s->accepted) {
         wd_deck_ready(d,a->movie,s->media[a->index],now,wd_local_ms());
         s->accepted=true;
     }
-    // A reconstructed blend must not consume any more of the overlap while
-    // either decoder is still seeking to its position.
-    bool run=s->active && !(s->rebuilding && t->active);
-    int target=wd_transition_tick(t,d,now,wd_local_ms(),run,fade);
+    int target=wd_transition_tick(t,d,now,wd_local_ms(),s->active,fade);
     if (target>=0) assign(s,b,target,0);
     if (t->active) {
         if (!prepare(s,b,now,&wait)) return;
         if (b->ready) wd_transition_ready(t,d,now,b->movie,s->media[b->index],!a->movie);
-        if (s->rebuilding && !b->ready) { schedule(s,wait); return; }
-        if (s->rebuilding && s->active) wd_transition_tick(t,d,now,wd_local_ms(),true,fade);
     }
-    s->rebuilding=false;
     int weight=wd_transition_weight(t,now);
     bool blending=weight>=0 && b->ready;
     if (blending && weight>=WD_UNITY) {
@@ -522,10 +540,10 @@ void stage_timing(Stage *s,int fade_ms,bool sync_hidden)
 {
     if (fade_ms<0 || fade_ms>WD_FADE_MAX) return;
     if (s->options.sync_hidden!=sync_hidden) {
-        s->hidden=(WdHidden){};
+        s->recovery=(WdResume){};
         s->options.sync_hidden=sync_hidden;
         if (sync_hidden && !s->active && !s->pinned && s->accepted)
-            wd_hidden_clock(&s->hidden,wd_now_ms(),true);
+            wd_resume_hold(&s->recovery,wd_now_ms(),true);
     }
     // Let a visible blend finish at its original speed. A silent preroll
     // can be rescheduled without changing the displayed frame.
@@ -538,13 +556,24 @@ void stage_timing(Stage *s,int fade_ms,bool sync_hidden)
     if (s->active && s->accepted) evaluate(s);
 }
 
-static void restore(Stage *s,StageLayer *l,int target,uint64_t seek,uint64_t now)
+static void restore(Stage *s,StageLayer *l,int target,uint64_t seek,uint64_t now,bool initial)
 {
     if (target<0 || target!=l->index || (!l->ready && !l->player)) {
         assign(s,l,target,seek);
         return;
     }
     if (!l->player) return;
+    if (!initial && l->ready) {
+        if (!s->recovery.pass || l->corrected) return;
+        uint64_t pos=position(l),duration=s->media[target];
+        uint64_t delta=pos>seek ? pos-seek : seek-pos;
+        if (duration) {
+            delta%=duration;
+            if (duration-delta<delta) delta=duration-delta;
+        }
+        if (delta<=65) return;
+    }
+    l->corrected=!initial;
     play(l,false);
     FLAG(l->player,"setMuted:",true);
     l->ready=false;
@@ -553,12 +582,26 @@ static void restore(Stage *s,StageLayer *l,int target,uint64_t seek,uint64_t now
     l->seek_until=0;
     // A loop may put the cursor precisely at zero. That requires an actual
     // seek when reusing an existing player as well.
-    if (!seek) {
+    if (!seek && !s->recovery.pass) {
         MediaTime zero=time_at(0);
         A3(void,l->player,"seekToTime:toleranceBefore:toleranceAfter:",
            MediaTime,zero,MediaTime,zero,MediaTime,zero);
         l->seek_until=now+2000;
     }
+}
+
+static void recover(Stage *s,const WdMoment *at,uint64_t now,bool initial)
+{
+    int index=wd_current(&at->at);
+    if (s->back->index==index && s->front->index!=index) {
+        StageLayer *old=s->front;
+        s->front=s->back;
+        s->back=old;
+        // The previous lower surface must not cover the new front.
+        dispose(old);
+    }
+    restore(s,s->front,index,at->position_ms,now,initial);
+    restore(s,s->back,at->incoming,at->intro_ms,now,initial);
 }
 
 void stage_activity(Stage *s,bool active,bool manual)
@@ -571,9 +614,8 @@ void stage_activity(Stage *s,bool active,bool manual)
     if (!s->front || s->front->index<0) return;
     if (manual) s->pinned=true;
     uint64_t now=wd_now_ms();
-    bool track=s->options.sync_hidden && !active && !s->pinned && s->accepted;
-    wd_hidden_clock(&s->hidden,now,track);
     if (!active) {
+        wd_resume_hold(&s->recovery,now,s->options.sync_hidden && !s->pinned && s->accepted);
         wd_transition_tick(&s->transition,&s->options.plan.deck,now,wd_local_ms(),false,(unsigned)s->options.fade_ms);
         stage_volume(s,s->options.volume);
         play(s->front,false);
@@ -585,17 +627,16 @@ void stage_activity(Stage *s,bool active,bool manual)
         if (!l->ready && l->player) { l->deadline=now+15000; l->seek_until=0; }
     }
     WdMoment at;
-    if (s->hidden.elapsed && wd_transition_follow(&s->transition,&s->options.plan.deck,s->media,
-            position(s->front),s->hidden.elapsed,(unsigned)s->options.fade_ms,wd_local_ms(),&at)) {
+    if (wd_resume_step(&s->recovery,&s->transition,&s->options.plan.deck,s->media,now,
+                       (unsigned)s->options.fade_ms,wd_local_ms(),&at)) {
         s->rebuilding=true;
-        restore(s,s->front,wd_current(&at.at),at.position_ms,now);
-        restore(s,s->back,at.incoming,at.intro_ms,now);
+        if (manual) s->recovery=(WdResume){};
+        recover(s,&at,now,true);
     } else if (s->options.plan.mode==WD_DAILY && active && s->transition.early && s->transition.active) {
         wd_transition_cancel(&s->transition,&s->options.plan.deck);
         dispose(s->back);
     }
     if (active) s->pinned=false;
-    s->hidden=(WdHidden){};
     evaluate(s);
 }
 
