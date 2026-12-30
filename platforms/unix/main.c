@@ -1,5 +1,6 @@
 #include "options.h"
 #include "export.h"
+#include "release.h"
 #include "times.h"
 #include "appearance.h"
 #include "gui.h"
@@ -507,6 +508,7 @@ static int play(WdOptions *o)
 
 int main(int argc,char **argv)
 {
+    if (argc==2 && !strcmp(argv[1],"--check-updates")) return wd_release_cli();
     if (argc>1 && !strcmp(argv[1],"--upscale")) return wd_export_cli(argc,argv);
     if (argc>1 && !strcmp(argv[1],"--render")) return wd_render_main(argc,argv);
     WdOptions options;

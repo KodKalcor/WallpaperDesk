@@ -29,6 +29,7 @@ static int usage(int rc)
         "  wallpaperdesk [options] --playlist PATH.wdlist\n"
 #ifndef WD_IOS
         "  wallpaperdesk --upscale 2x|720|1080|1440|2160 soft|balanced|sharp INPUT [OUTPUT.mp4]\n"
+        "  wallpaperdesk --check-updates\n"
 #endif
         "  --order loop|shuffle|once|theme    --seconds 0..86400   --volume 0..100\n"
         "  --fit cover|contain|stretch|center    --screen N (1-based)\n"

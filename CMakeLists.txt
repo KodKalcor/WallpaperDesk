@@ -78,7 +78,7 @@ if(NOT WIN32)
         find_path(WD_IMLIB_INCLUDE Imlib2.h REQUIRED)
         add_executable(wallpaperdesk platforms/posix/options.c platforms/unix/main.c
             platforms/unix/player.c platforms/unix/render.c platforms/unix/x11.c platforms/unix/gstreamer.c
-            platforms/unix/times.c
+            platforms/unix/times.c platforms/unix/net.c platforms/posix/release.c
             platforms/unix/appearance.c platforms/unix/session.c platforms/unix/plasma.c platforms/unix/gnome.c)
         target_sources(wallpaperdesk PRIVATE platforms/posix/local.c platforms/posix/export.c)
         find_package(Threads REQUIRED)
@@ -86,6 +86,10 @@ if(NOT WIN32)
         target_include_directories(wallpaperdesk PRIVATE platforms/posix)
         target_include_directories(wallpaperdesk SYSTEM PRIVATE
             ${WD_X11_INCLUDE} ${WD_SHAPE_INCLUDE} ${WD_XINERAMA_INCLUDE} ${WD_IMLIB_INCLUDE})
+        option(WD_UPDATES "Enable signed update checks with libcurl and OpenSSL headers" ON)
+        if(NOT WD_UPDATES)
+            target_compile_definitions(wallpaperdesk PRIVATE WD_NO_UPDATES=1)
+        endif()
         option(WD_WAYLAND "Build native Wayland playback when headers are available" ON)
         if(WD_WAYLAND)
             find_path(WD_EGL_INCLUDE EGL/egl.h)
@@ -155,6 +159,12 @@ if(NOT WIN32)
             add_test(NAME options COMMAND wallpaperdesk --volume 101 --check -- test.png)
             set_tests_properties(options PROPERTIES WILL_FAIL TRUE)
             if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                add_executable(wd_release_test tests/release.c platforms/posix/release.c
+                    platforms/posix/local.c platforms/posix/options.c)
+                target_link_libraries(wd_release_test PRIVATE wd_core)
+                target_include_directories(wd_release_test PRIVATE platforms/posix)
+                target_compile_definitions(wd_release_test PRIVATE _POSIX_C_SOURCE=200809L _XOPEN_SOURCE=700)
+                add_test(NAME signed_updates COMMAND wd_release_test)
                 add_executable(wd_gain_test tests/gain.c)
                 target_include_directories(wd_gain_test PRIVATE platforms/unix)
                 target_link_libraries(wd_gain_test PRIVATE m)
