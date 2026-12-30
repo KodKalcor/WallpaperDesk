@@ -27,7 +27,15 @@ static DWORD WINAPI run_task(void *arg)
                 wd_spawn_path(setup,args,nullptr,&mapping,1,&proc);
         } else wd_spawn(L"DeskLibrary.exe",args,app.job,&mapping,1,&proc);
         if (proc) {
-            if (WaitForSingleObject(proc,INFINITE)==WAIT_OBJECT_0 && GetExitCodeProcess(proc,&rc) &&
+            HANDLE handles[]={proc,app.cancel_update};
+            DWORD outcome=WaitForMultipleObjects(app.cancel_update ? 2 : 1,handles,FALSE,INFINITE);
+            if (outcome==WAIT_OBJECT_0+1) {
+                // Only a transient network worker is cancellable. The
+                // installer explicitly outlives the original controller.
+                TerminateProcess(proc,ERROR_CANCELLED);
+                WaitForSingleObject(proc,2000);
+            }
+            if (outcome==WAIT_OBJECT_0 && GetExitCodeProcess(proc,&rc) &&
                 rc>WD_UP_IDLE && rc<WD_UP_COUNT && job->magic==WD_UPGRADE_MAGIC &&
                 job->owner==GetCurrentProcessId() && job->length<=WD_MANIFEST_LIMIT)
                 *transfer=*job;
@@ -78,9 +86,19 @@ HRESULT wd_upgrade_command(WdOperation op,bool user)
         u->view.state=WD_UP_INSTALLING;
         u->silent=!user;
     } else return WD_E_REJECT;
+    if (u->view.state!=WD_UP_INSTALLING &&
+        !(app.cancel_update=CreateEventW(nullptr,TRUE,FALSE,nullptr))) {
+        u->view.state=WD_UP_FAILED;
+        return WD_E_CRASH;
+    }
     app.transfer=*u;
     app.updater=CreateThread(nullptr,0,run_task,&app.transfer,0,nullptr);
-    if (!app.updater) { u->view.state=WD_UP_FAILED; return WD_E_CRASH; }
+    if (!app.updater) {
+        if (app.cancel_update) CloseHandle(app.cancel_update);
+        app.cancel_update=nullptr;
+        u->view.state=WD_UP_FAILED;
+        return WD_E_CRASH;
+    }
     return S_OK;
 }
 
@@ -122,6 +140,8 @@ void wd_upgrade_result(void)
     GetExitCodeThread(app.updater,&result);
     CloseHandle(app.updater);
     app.updater=nullptr;
+    if (app.cancel_update) CloseHandle(app.cancel_update);
+    app.cancel_update=nullptr;
     app.upgrade=app.transfer;
     WdUpgradeView *view=&app.upgrade.view;
     if (view->state==WD_UP_CHECKING && (result==WD_UP_OFFER || result==WD_UP_CURRENT)) {
@@ -140,6 +160,13 @@ void wd_upgrade_result(void)
 
 void wd_upgrade_end(void)
 {
+    if (app.updater && app.cancel_update) {
+        SetEvent(app.cancel_update);
+        if (WaitForSingleObject(app.updater,2500)==WAIT_OBJECT_0) {
+            CloseHandle(app.cancel_update);
+            app.cancel_update=nullptr;
+        }
+    }
     if (app.updater) CloseHandle(app.updater);
-    else if (app.upgrade.token && app.upgrade.view.state!=WD_UP_INSTALLING) wd_upgrade_clean(app.upgrade.token);
+    if (app.upgrade.token && app.upgrade.view.state!=WD_UP_INSTALLING) wd_upgrade_clean(app.upgrade.token);
 }

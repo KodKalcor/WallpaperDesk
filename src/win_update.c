@@ -169,13 +169,20 @@ static WdUpgradeState download(WdUpgrade *job)
         !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,link,-1,url,WD_LEN(url))) return WD_UP_UNTRUSTED;
     if (!wd_upgrade_path(file,job->token,nullptr) || !CreateDirectoryW(file,nullptr) ||
         !wd_upgrade_path(file,job->token,job->view.portable ? L"package.zip" : L"package.msi")) return WD_UP_DISK;
-    HANDLE output=CreateFileW(file,GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW,
+    HANDLE output=CreateFileW(file,GENERIC_READ|GENERIC_WRITE|DELETE,0,nullptr,CREATE_NEW,
                               FILE_ATTRIBUTE_NORMAL|FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
     if (output==INVALID_HANDLE_VALUE) return WD_UP_DISK;
+    // Keep an incomplete download marked for deletion even if Windows
+    // shuts the application down while the network is stalled.
+    FILE_DISPOSITION_INFO removal={.DeleteFile=TRUE};
     DWORD length=package.size;
-    WdUpgradeState result=wd_fetch_update(url,nullptr,&length,output);
+    WdUpgradeState result=SetFileInformationByHandle(output,FileDispositionInfo,&removal,sizeof(removal)) ?
+        wd_fetch_update(url,nullptr,&length,output) : WD_UP_DISK;
     if (result==WD_UP_READY && !FlushFileBuffers(output)) result=WD_UP_DISK;
     if (result==WD_UP_READY && !wd_verify_file(output,&package)) result=WD_UP_UNTRUSTED;
+    removal.DeleteFile=FALSE;
+    if (result==WD_UP_READY && !SetFileInformationByHandle(output,FileDispositionInfo,&removal,sizeof(removal)))
+        result=WD_UP_DISK;
     CloseHandle(output);
     if (result!=WD_UP_READY) DeleteFileW(file);
     return result;
