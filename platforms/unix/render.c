@@ -28,11 +28,12 @@ static bool report(char event,uint64_t value)
     return true;
 }
 
-static bool control(WdLayer *wayland,WdGst *gst,unsigned char command)
+static bool control(WdLayer *wayland,WdGst *gst,const unsigned char bytes[WD_RENDER_BYTES])
 {
-    if (command && command<=101) {
-        if (wayland) wd_layer_volume(wayland,command-1);
-        else wd_gst_volume(gst,command-1);
+    unsigned command=bytes[0],level=bytes[1],gain=(unsigned)bytes[2]<<8|bytes[3];
+    if (command==WD_RENDER_GAIN && level<=100) {
+        if (wayland) wd_layer_volume(wayland,level,gain);
+        else wd_gst_volume(gst,level,gain);
         return true;
     }
     if (command!=WD_RENDER_PLAY && command!=WD_RENDER_PAUSE) return false;
@@ -45,6 +46,8 @@ static bool control(WdLayer *wayland,WdGst *gst,unsigned char command)
 static int render(int shell,WdLayer *w,WdGst *gst)
 {
     bool ready=false,hidden=false;
+    unsigned char message[WD_RENDER_BYTES];
+    unsigned used=0;
     uint64_t duration=0;
     for (;;) {
         bool started=ready;
@@ -72,7 +75,13 @@ static int render(int shell,WdLayer *w,WdGst *gst)
             ssize_t count=recv(CONTROL,commands,sizeof(commands),0);
             if (count==0) return 0;
             if (count<0 && errno!=EINTR) return 1;
-            for (ssize_t i=0;i<count;i++) if (!control(w,gst,commands[i])) return 1;
+            for (ssize_t i=0;i<count;i++) {
+                message[used++]=commands[i];
+                if (used==sizeof(message)) {
+                    if (!control(w,gst,message)) return 1;
+                    used=0;
+                }
+            }
         }
         for (size_t i=1;i<sizeof(work)/sizeof(*work);i++)
             if (work[i].revents&(POLLHUP|POLLNVAL|POLLERR)) return 1;

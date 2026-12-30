@@ -24,7 +24,8 @@ static inline bool wd_layer_update(WdLayer *w,bool *ready,uint64_t *duration)
 }
 static inline bool wd_layer_hidden(const WdLayer *w,uint64_t now) { (void)w; (void)now; return false; }
 static inline void wd_layer_pause(WdLayer *w,bool paused) { (void)w; (void)paused; }
-static inline void wd_layer_volume(WdLayer *w,int level) { (void)w; (void)level; }
+static inline void wd_layer_volume(WdLayer *w,unsigned level,unsigned gain)
+{ (void)w; (void)level; (void)gain; }
 static inline void wd_layer_close(WdLayer *w) { (void)w; }
 #else
 WdLayer *wd_layer_photo(const char *output,const char *path,WdFit fit);
@@ -39,5 +40,5 @@ int wd_layer_movie_fd(const WdLayer *layer);
 bool wd_layer_update(WdLayer *layer,bool *ready,uint64_t *duration);
 bool wd_layer_hidden(const WdLayer *layer,uint64_t now);
 void wd_layer_pause(WdLayer *layer,bool paused);
-void wd_layer_volume(WdLayer *layer,int level);
+void wd_layer_volume(WdLayer *layer,unsigned level,unsigned gain);
 #endif

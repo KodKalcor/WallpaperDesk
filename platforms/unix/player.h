@@ -14,6 +14,7 @@ typedef struct {
     bool ready,failed,paused,stopped,frame,metadata,discard,closed,sleeping,restoring;
     bool worker,obscured,activated,audio,seeking;
     int gain;
+    unsigned gain_command;
     char line[4096];
 } WdPlayer;
 

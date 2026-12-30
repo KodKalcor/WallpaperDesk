@@ -1,4 +1,5 @@
 #include "movie.h"
+#include "render.h"
 #include <wayland-egl.h>
 #include <EGL/egl.h>
 #include <mpv/client.h>
@@ -68,8 +69,8 @@ typedef struct {
 struct WdMovie {
     mpv_handle *handle;
     mpv_render_context *render;
-    int signal[2],volume;
-    bool started,loaded;
+    int signal[2];
+    bool started,loaded,audio;
     EGLDisplay display;
     EGLConfig config;
     EGLContext context;
@@ -202,6 +203,7 @@ WdMovie *wd_movie_open(const WdOptions *o,int index,struct wl_display *display,W
         snprintf(time,sizeof(time),"%llu.%03u",(unsigned long long)(start_ms/1000),(unsigned)(start_ms%1000));
         if (api.mpv_set_option_string(m->handle,"start",time)<0) goto error;
     }
+    m->audio=o->volume!=0;
     if (api.mpv_initialize(m->handle)<0) goto error;
     if (o->software || !gpu_open(m,display,first)) {
         gpu_close(m);
@@ -284,14 +286,15 @@ void wd_movie_pause(WdMovie *m,bool paused)
     if (m) api.mpv_set_property_string(m->handle,"pause",paused ? "yes" : "no");
 }
 
-void wd_movie_volume(WdMovie *m,int level)
+void wd_movie_volume(WdMovie *m,unsigned level,unsigned gain)
 {
     if (!m) return;
     char volume[16];
-    snprintf(volume,sizeof(volume),"%d",level);
+    unsigned value=wd_mpv_level(level,gain);
+    snprintf(volume,sizeof(volume),"%u.%03u",value/1000,value%1000);
     api.mpv_set_property_string(m->handle,"volume",volume);
-    if (!level || !m->volume) api.mpv_set_property_string(m->handle,"aid",level ? "auto" : "no");
-    m->volume=level;
+    if ((level!=0)!=m->audio) api.mpv_set_property_string(m->handle,"aid",level ? "auto" : "no");
+    m->audio=level!=0;
 }
 
 void wd_movie_close(WdMovie *m)

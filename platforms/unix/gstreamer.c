@@ -204,7 +204,7 @@ bool wd_gst_pause(WdGst *g,bool paused)
            !=GST_STATE_CHANGE_FAILURE;
 }
 
-void wd_gst_volume(WdGst *g,int level)
+void wd_gst_volume(WdGst *g,unsigned level,unsigned gain)
 {
     if (!g->sound) {
         if (level && g->verbose) fputs("GStreamer: no autoaudiosink. Playing without sound.\n",stderr);
@@ -216,7 +216,7 @@ void wd_gst_volume(WdGst *g,int level)
         api.g_object_set(g->play,"flags",flags,nullptr);
         g->flags=flags;
     }
-    if (level) api.g_object_set(g->play,"volume",level/100.,"mute",FALSE,nullptr);
+    if (level) api.g_object_set(g->play,"volume",level*gain/(100.*UINT16_MAX),"mute",FALSE,nullptr);
 }
 
 void wd_gst_close(WdGst *g)
@@ -246,7 +246,7 @@ bool wd_gst_update(WdGst *g,bool *ready,uint64_t *duration)
     return false;
 }
 bool wd_gst_pause(WdGst *g,bool pause) { (void)g; (void)pause; return false; }
-void wd_gst_volume(WdGst *g,int level) { (void)g; (void)level; }
+void wd_gst_volume(WdGst *g,unsigned level,unsigned gain) { (void)g; (void)level; (void)gain; }
 void wd_gst_close(WdGst *g) { (void)g; }
 
 #endif

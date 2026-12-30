@@ -101,10 +101,9 @@ bool wd_set_photo(WdBackend backend,const char *path,WdFit mode)
     return ok;
 }
 
-static bool command(WdPlayer *p,const char *text)
+static bool send_bytes(WdPlayer *p,const void *text,size_t n)
 {
     if (p->socket<0) return false;
-    size_t n=strlen(text);
     ssize_t sent;
     do sent=send(p->socket,text,n,0); while (sent<0 && errno==EINTR);
     if (sent<0 || (size_t)sent!=n) {
@@ -112,6 +111,11 @@ static bool command(WdPlayer *p,const char *text)
         return false;
     }
     return true;
+}
+
+static bool command(WdPlayer *p,const char *text)
+{
+    return send_bytes(p,text,strlen(text));
 }
 
 static bool connect_player(WdPlayer *p,char *const args[],bool optional)
@@ -201,9 +205,11 @@ static bool worker(WdPlayer *p,const WdOptions *o)
     return connect_player(p,args,false);
 }
 
-static void send_control(WdPlayer *p,int code)
+static void send_control(WdPlayer *p,unsigned code,unsigned level,unsigned value)
 {
-    command(p,(char[2]){(char)code,0});
+    unsigned char bytes[WD_RENDER_BYTES]={(unsigned char)code,(unsigned char)level,
+                                         (unsigned char)(value>>8),(unsigned char)value};
+    send_bytes(p,bytes,sizeof(bytes));
 }
 
 bool wd_player_open(WdPlayer *p,const WdOptions *o,int index,const WdPlayer *resume)
@@ -375,7 +381,7 @@ void wd_player_pause(WdPlayer *p,bool pause)
     p->paused=pause;
     if (p->socket<0) return;
     if (p->worker) {
-        send_control(p,pause ? WD_RENDER_PAUSE : WD_RENDER_PLAY);
+        send_control(p,pause ? WD_RENDER_PAUSE : WD_RENDER_PLAY,0,0);
         return;
     }
     command(p,pause ? "{\"command\":[\"set_property\",\"pause\",true]}\n"
@@ -458,18 +464,23 @@ void wd_player_gain(WdPlayer *p,const WdOptions *o,unsigned weight)
     if (!p->ready || p->socket<0 || p->index<0 || !o->video[p->index]) return;
     int gain=(int)(((unsigned)o->volume*weight+WD_UNITY/2)/WD_UNITY);
     bool enable=o->volume!=0;
-    if (p->gain==gain && p->audio==enable) return;
-    if (p->worker) send_control(p,gain+1);
+    unsigned linear=enable ? wd_pack_weight(weight) : 0;
+    unsigned control=((unsigned)o->volume<<16)|linear;
+    if (p->gain>=0 && p->gain_command==control) return;
+    if (p->worker) send_control(p,WD_RENDER_GAIN,(unsigned)o->volume,linear);
     else if (!enable) {
         if (p->audio) command(p,"{\"command\":[\"set_property\",\"aid\",\"no\"]}\n");
     } else {
         char data[100];
-        snprintf(data,sizeof(data),"{\"command\":[\"set_property\",\"volume\",%d]}\n",gain);
+        unsigned value=wd_mpv_level((unsigned)o->volume,linear);
+        snprintf(data,sizeof(data),"{\"command\":[\"set_property\",\"volume\",%u.%03u]}\n",
+                 value/1000,value%1000);
         command(p,data);
         // Keep both tracks open throughout an overlap, including a zero
         // gain endpoint. Turning sound off explicitly releases the track.
         if (!p->audio) command(p,"{\"command\":[\"set_property\",\"aid\",\"auto\"]}\n");
     }
     p->gain=gain;
+    p->gain_command=control;
     p->audio=enable;
 }

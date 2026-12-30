@@ -8,5 +8,5 @@ uint64_t wd_gst_position(WdGst *gst);
 int wd_gst_fd(const WdGst *gst);
 bool wd_gst_update(WdGst *gst,bool *ready,uint64_t *duration);
 bool wd_gst_pause(WdGst *gst,bool paused);
-void wd_gst_volume(WdGst *gst,int level);
+void wd_gst_volume(WdGst *gst,unsigned level,unsigned gain);
 void wd_gst_close(WdGst *gst);

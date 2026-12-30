@@ -588,7 +588,7 @@ void wd_layer_pause(WdLayer *w,bool paused)
     if (w) wd_movie_pause(w->movie,paused);
 }
 
-void wd_layer_volume(WdLayer *w,int level)
+void wd_layer_volume(WdLayer *w,unsigned level,unsigned gain)
 {
-    if (w) wd_movie_volume(w->movie,level);
+    if (w) wd_movie_volume(w->movie,level,gain);
 }
