@@ -99,19 +99,38 @@ static HRESULT transcode(WdScaleWork *w,WdEncode *e,HANDLE map,HANDLE job)
     return e->result;
 }
 
+// A successful import already decoded the movie and checked its metadata.
+// Reuse that result only for the same file identity, size and write time.
+// An unindexed MP4 (e.g. after removing its card) still needs a full probe.
+static HRESULT indexed_copy(WdStore *db,const WCHAR *path,WdSource *out)
+{
+    WdStamp stamp;
+    HANDLE file=wd_open_source(path,&stamp,nullptr);
+    if (file==INVALID_HANDLE_VALUE) return WD_E_MOVED;
+    int64_t id=0;
+    HRESULT hr=wd_store_lookup(db,&stamp,&id);
+    if (hr==S_OK) {
+        hr=wd_store_get(db,id,out);
+        if (SUCCEEDED(hr) && (memcmp(&stamp,&out->stamp,sizeof(stamp)) ||
+            (wcscmp(path,out->path) && wd_changed(out)))) hr=WD_E_MOVED;
+    }
+    CloseHandle(file);
+    return hr;
+}
+
 HRESULT wd_scale_run(WdScaleWork *w,WdStore *db)
 {
     if (!w || !db || w->source<=0 || (unsigned)w->detail>=WD_DETAIL_COUNT ||
         (unsigned)w->target>=WD_SCALE_COUNT || w->destination[WD_PATH-1]) return E_INVALIDARG;
     HRESULT hr=E_OUTOFMEMORY;
     SECURITY_ATTRIBUTES sa={sizeof(sa),nullptr,TRUE};
-    HANDLE job=wd_job();
+    HANDLE job=nullptr;
     HANDLE map=CreateFileMappingW(INVALID_HANDLE_VALUE,&sa,PAGE_READWRITE,0,sizeof(WdEncode),nullptr);
     WdEncode *e=map ? MapViewOfFile(map,FILE_MAP_ALL_ACCESS,0,0,sizeof(*e)) : nullptr;
     WdSource *out=calloc(1,sizeof(*out));
-    WdPoster *poster=calloc(1,sizeof(*poster));
-    WCHAR *temporary=calloc(WD_PATH,sizeof(*temporary));
-    if (!e || !job || !out || !poster || !temporary) goto done;
+    WdPoster *poster=nullptr;
+    WCHAR *temporary=nullptr;
+    if (!e || !out) goto done;
     e->abi=WD_ENCODE_ABI;
     e->target=w->target;
     e->detail=w->detail;
@@ -128,17 +147,31 @@ HRESULT wd_scale_run(WdScaleWork *w,WdStore *db)
     if (FAILED(hr)) goto done;
     int64_t duration=e->source.duration;
     if (w->cancel) { hr=HRESULT_FROM_WIN32(ERROR_CANCELLED); goto done; }
+    if (w->cached) {
+        hr=indexed_copy(db,w->destination,out);
+        if (FAILED(hr)) goto done;
+    }
+    bool indexed=w->cached && hr==S_OK;
+    if (!indexed) {
+        job=wd_job();
+        poster=calloc(1,sizeof(*poster));
+        if (!job || !poster) { hr=E_OUTOFMEMORY; goto done; }
+    }
     if (!w->cached) {
         // Keep ownership of the chosen path outside the writable child map.
+        temporary=calloc(WD_PATH,sizeof(*temporary));
+        if (!temporary) { hr=E_OUTOFMEMORY; goto done; }
         if (!wd_copy(temporary,WD_PATH,e->temporary)) { hr=E_INVALIDARG; goto done; }
         hr=transcode(w,e,map,job);
         if (FAILED(hr)) goto done;
     }
     // Probe the closed file with the same decoder used for wallpaper.
     // A canceled or unsupported export must not leave a visible library entry.
-    if (!wd_copy(out->path,WD_PATH,w->cached ? w->destination : temporary)) { hr=E_INVALIDARG; goto done; }
-    hr=wd_probe_source(job,out,poster,nullptr);
-    if (FAILED(hr)) goto done;
+    if (!indexed) {
+        if (!wd_copy(out->path,WD_PATH,w->cached ? w->destination : temporary)) { hr=E_INVALIDARG; goto done; }
+        hr=wd_probe_source(job,out,poster,nullptr);
+        if (FAILED(hr)) goto done;
+    }
     if (out->kind!=WD_VIDEO || out->width!=w->width || out->height!=w->height ||
         llabs(out->duration-duration)>WD_SECOND/3) { hr=WD_E_VIDEO; goto done; }
     if (w->cancel) { hr=HRESULT_FROM_WIN32(ERROR_CANCELLED); goto done; }
@@ -151,7 +184,7 @@ HRESULT wd_scale_run(WdScaleWork *w,WdStore *db)
         wd_copy(out->path,WD_PATH,w->destination);
         if (wd_changed(out)) { hr=WD_E_MOVED; goto done; }
     }
-    hr=wd_store_add(db,out,poster,0);
+    if (!indexed) hr=wd_store_add(db,out,poster,0);
     if (hr==WD_E_DUPLICATE) hr=S_OK;
     if (SUCCEEDED(hr)) {
         w->output=out->id;

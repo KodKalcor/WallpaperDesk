@@ -55,6 +55,24 @@ try {
     $cached=Invoke-ScaleCommand upscale $id 720 balanced
     if (!$cached.cached -or $cached.frames -or $cached.id -ne $master.id -or $cached.path -ne $master.path -or
         (Get-Item -LiteralPath $master.path).LastWriteTimeUtc -ne $when) {throw 'Rendered twice'}
+    # This directory has no DeskVideo.exe. Only a previously verified and
+    # unchanged copy may succeed without starting the decoder.
+    $only=Join-Path $dir 'wdctl.exe'
+    Copy-Item -LiteralPath $ctl -Destination $only
+    $hit=& $only upscale $id 720 | ConvertFrom-Json
+    if ($LASTEXITCODE -or !$hit.cached -or $hit.frames -or $hit.id -ne $master.id) {
+        throw 'Indexed file unexpectedly required a decoder'
+    }
+    [IO.File]::SetLastWriteTimeUtc($master.path,$when.AddSeconds(5))
+    Test-ScaleRefusal upscale $id 720
+    [IO.File]::SetLastWriteTimeUtc($master.path,$when)
+    Invoke-ScaleCommand remove $master.id | Out-Null
+    & $only upscale $id 720 2>$null | Out-Null
+    if (!$LASTEXITCODE) {throw 'Unindexed file skipped the decoder check'}
+    $master=Invoke-ScaleCommand upscale $id 720
+    if (!$master.cached -or $master.frames -or $master.path -ne $cached.path -or
+        (Get-Item -LiteralPath $master.path).LastWriteTimeUtc -ne $when) {throw 'Could not re-index MP4'}
+    Write-Output 'Indexed hit required no decoder, changed file rejected, removed card re-probed'
     Test-ScaleRefusal upscale $id 2x sharp $inputFile
     Test-ScaleRefusal upscale $id 2x sharp $master.path
     Test-ScaleRefusal upscale $id 720 soft "$dir/bad.webm"
