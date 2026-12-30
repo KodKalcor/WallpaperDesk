@@ -16,6 +16,8 @@ typedef struct {
     DWORD flags;
     LONGLONG pts;
     IMFSample *sample;
+    bool trace;
+    int64_t delivered;
 } Callback;
 
 typedef struct {
@@ -45,6 +47,7 @@ struct WdVideo {
     int64_t frame_time, first_time, last_time, epoch;
     int64_t seek_target;
     uint64_t seek_until;
+    WdSubmitTime *cost;
     bool pending, startup, matroska;
 };
 
@@ -85,6 +88,7 @@ static HRESULT STDMETHODCALLTYPE on_sample(IMFSourceReaderCallback *self, HRESUL
     cb->pts=pts;
     if (sample) IMFSample_AddRef(sample);
     cb->sample=sample;
+    if (cb->trace) cb->delivered=wd_clock();
     SetEvent(cb->event);
     return S_OK;
 }
@@ -422,6 +426,17 @@ HANDLE wd_video_event(WdVideo *v)
     return v->callback->event;
 }
 
+void wd_video_trace(WdVideo *v,WdSubmitTime *cost)
+{
+    v->cost=cost;
+    v->callback->trace=cost!=nullptr;
+}
+
+int64_t wd_video_delivered(const WdVideo *v)
+{
+    return v->callback->delivered;
+}
+
 HRESULT wd_video_request(WdVideo *v)
 {
     if (v->pending) return E_UNEXPECTED;
@@ -553,6 +568,7 @@ HRESULT wd_video_present(WdVideo *v,unsigned mask)
     ID3D11VideoProcessorInputView *input=nullptr;
     UINT sub;
     WD_REQUIRE(v && v->sample && mask && mask<(1u<<WD_MAX_OUTPUTS),E_UNEXPECTED);
+    if (v->cost) *v->cost=(WdSubmitTime){};
     WD_TRY(IMFSample_GetBufferByIndex(v->sample,0,&buffer));
     WD_REQUIRE(SUCCEEDED(IMFMediaBuffer_QueryInterface(buffer,&IID_IMFDXGIBuffer,(void **)&dxgi)),WD_E_DECODER);
     WD_TRY(IMFDXGIBuffer_GetResource(dxgi,&IID_ID3D11Texture2D,(void **)&texture));
@@ -576,11 +592,17 @@ HRESULT wd_video_present(WdVideo *v,unsigned mask)
             WD_TRY(ID3D11VideoDevice_CreateVideoProcessorInputView(v->video,(ID3D11Resource *)texture,
                                                                   screen->formats,&view,&input));
             D3D11_VIDEO_PROCESSOR_STREAM stream={.Enable=TRUE,.pInputSurface=input};
+            int64_t before=v->cost ? wd_clock() : 0;
             WD_TRY(ID3D11VideoContext_VideoProcessorBlt(v->pipeline,screen->processor,screen->view,0,1,&stream));
+            if (v->cost) v->cost->blit+=wd_clock()-before;
             WD_RELEASE_COM(input);
             input=nullptr;
         }
-        if (screen->swap) WD_TRY(IDXGISwapChain_Present(screen->swap,0,0));
+        if (screen->swap) {
+            int64_t before=v->cost ? wd_clock() : 0;
+            WD_TRY(IDXGISwapChain_Present(screen->swap,0,0));
+            if (v->cost) v->cost->swap+=wd_clock()-before;
+        }
     }
     hr=S_OK;
 cleanup:

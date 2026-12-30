@@ -27,6 +27,9 @@ typedef struct {
     WdAudio *audio;
     HANDLE timer;
     int64_t origin, paused_at, pts, deadline;
+    WdTimings *timings;
+    WdSubmitTime cost;
+    int64_t requested, delivered, received, read_time;
     int fps;
     bool reading, armed;
 #endif
@@ -166,6 +169,7 @@ static void count_frame(Host *p,unsigned mask)
 #ifdef WD_VIDEO_HOST
 static HRESULT read_frame(Host *p)
 {
+    if (p->timings) p->requested=wd_clock();
     HRESULT hr=wd_video_request(p->video);
     if (SUCCEEDED(hr)) {
         InterlockedIncrement64(&p->ch->requests);
@@ -188,6 +192,10 @@ static HRESULT first_video(Host *p,HANDLE file)
         ch->codec=info.codec;
     }
     if (FAILED(hr)) return hr;
+    if (ch->mode==WD_MODE_TEST) {
+        p->timings=(WdTimings *)(ch+1);
+        wd_video_trace(p->video,&p->cost);
+    }
     if (ch->resume_at>0 && ch->resume_at<ch->source.duration) {
         hr=wd_video_resume(p->video,ch->resume_at);
         if (FAILED(hr)) return hr;
@@ -209,14 +217,34 @@ static HRESULT first_video(Host *p,HANDLE file)
     return wd_video_present(p->video,p->active);
 }
 
-static void record_interval(Host *p)
+static void record_interval(Host *p,int64_t started,int64_t due,bool timer)
 {
-    WdTimings *t=(WdTimings *)(p->ch+1);
+    WdTimings *t=p->timings;
     int64_t now=wd_clock(), elapsed=now-t->previous, epoch=wd_video_epoch(p->video);
     int64_t ms=(elapsed+9999)/10000;
     size_t i=ms<=0 ? 0 : (size_t)(ms>250 ? 251 : ms);
     t->intervals[i]++;
     if (elapsed>t->longest) t->longest=elapsed;
+    // The sample can arrive while the preceding frame waits for its deadline.
+    // Count only dispatch time during which the player could consume it.
+    int64_t available=p->delivered>t->previous ? p->delivered : t->previous;
+    WdFrameTrace trace={.gap=elapsed,.pts=p->pts,.loop=t->epoch!=epoch,
+        .read=p->read_time,.ready_late=p->delivered-due,.wake=p->received-available,
+        .timer_late=timer ? started-due : 0,.submit=now-started,.blit=p->cost.blit,.swap=p->cost.swap};
+    const int64_t threshold=5*WD_MS_100NS;
+    if (trace.ready_late>threshold) t->reader_late++;
+    if (trace.wake>threshold) t->dispatch_late++;
+    if (trace.timer_late>threshold) t->timer_late++;
+    if (trace.submit>threshold) t->submit_slow++;
+    if (trace.blit>threshold) t->blit_slow++;
+    if (trace.swap>threshold) t->swap_slow++;
+    if (started-due>WD_SECOND/4) t->rebased++;
+    for (unsigned j=0;j<WD_LEN(t->slowest) && trace.gap;j++) {
+        if (trace.gap<=t->slowest[j].gap) continue;
+        WdFrameTrace previous=t->slowest[j];
+        t->slowest[j]=trace;
+        trace=previous;
+    }
     if (t->epoch!=epoch) {
         t->loops++;
         if (elapsed>t->longest_loop) t->longest_loop=elapsed;
@@ -230,6 +258,11 @@ static HRESULT advance(Host *p)
     HRESULT hr;
     if (!p->armed && p->reading) {
         p->reading=false;
+        if (p->timings) {
+            p->delivered=wd_video_delivered(p->video);
+            p->received=wd_clock();
+            p->read_time=p->delivered-p->requested;
+        }
         hr=wd_video_take(p->video,&p->pts);
         if (FAILED(hr)) return hr;
         if (hr==S_FALSE || !wd_frame_due(p->pts,p->fps,&p->deadline)) return read_frame(p);
@@ -240,7 +273,7 @@ static HRESULT advance(Host *p)
             if (FAILED(hr)) return hr;
         }
     }
-    int64_t now=wd_clock(), wait=p->origin+p->pts-now;
+    int64_t now=wd_clock(), due_at=p->origin+p->pts, wait=due_at-now;
     if (wait>0) {
         LARGE_INTEGER due={.QuadPart=-wait};
         if (!SetWaitableTimer(p->timer,&due,0,nullptr,nullptr,FALSE)) return E_FAIL;
@@ -248,12 +281,13 @@ static HRESULT advance(Host *p)
         return S_OK;
     }
     if (wait < -WD_SECOND/4) p->origin=now-p->pts;
+    bool timer=p->armed;
     p->armed=false;
     hr=reveal_panels(p,p->active);
     if (FAILED(hr)) return hr;
     hr=wd_video_present(p->video,p->active);
     if (FAILED(hr)) return hr;
-    if (p->ch->mode==WD_MODE_TEST) record_interval(p);
+    if (p->timings) record_interval(p,now,due_at,timer);
     count_frame(p,p->active);
     InterlockedExchange64(&p->ch->last_pts,p->pts);
     InterlockedExchange64(&p->ch->position,wd_video_position(p->video));

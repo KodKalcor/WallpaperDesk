@@ -44,6 +44,17 @@ static bool timings(const WdTimings *t,int64_t frames)
            (unsigned long long)count,percentile(t,count,50),percentile(t,count,95),percentile(t,count,99),
            t->longest/1e4,(unsigned long long)slow);
     printf("loops %u, longest loop interval %.2f ms\n",t->loops,t->longest_loop/1e4);
+    printf("stages over 5 ms: reader-late %u, dispatch %u, timer-late %u, submit %u, "
+           "blit %u, present %u, clock resets %u\n",t->reader_late,t->dispatch_late,
+           t->timer_late,t->submit_slow,t->blit_slow,t->swap_slow,t->rebased);
+    for (unsigned i=0;i<WD_LEN(t->slowest);i++) {
+        const WdFrameTrace *r=&t->slowest[i];
+        if (!r->gap) break;
+        if ((i && r->gap>t->slowest[i-1].gap) || r->read<0 || r->submit<0 || r->wake<0) return false;
+        printf("frame ms: pts %.2f, gap %.2f, loop %u, read %.2f, sample-vs-due %+.2f, "
+               "dispatch %.2f, timer %.2f, submit %.2f, blit %.2f, present %.2f\n",r->pts/1e4,r->gap/1e4,r->loop,
+               r->read/1e4,r->ready_late/1e4,r->wake/1e4,r->timer_late/1e4,r->submit/1e4,r->blit/1e4,r->swap/1e4);
+    }
     return frames>=1 && count==(uint64_t)(frames-1);
 }
 

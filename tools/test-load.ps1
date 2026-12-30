@@ -7,7 +7,8 @@ param(
     [ValidateSet(15,24,30,60)][int]$Fps=30,
     [ValidateRange(1,8192)][int]$Width=1920,
     [ValidateRange(1,8192)][int]$Height=1080,
-    [string]$File
+    [string]$File,
+    [switch]$NoGpuCounters
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
@@ -35,7 +36,7 @@ $runner=Start-Process -FilePath $program -WindowStyle Hidden -PassThru -Redirect
 $rows=[Collections.Generic.List[object]]::new()
 $prior=@{}
 $target=$null
-$gpu=$true
+$gpu=!$NoGpuCounters
 $watch=[Diagnostics.Stopwatch]::StartNew()
 while (!$runner.HasExited -and $watch.Elapsed.TotalSeconds -lt 12) {
     Start-Sleep -Milliseconds 120
