@@ -12,6 +12,17 @@ target_compile_definitions(wd_options INTERFACE WD_VERSION="${PROJECT_VERSION}")
 add_library(wd_core STATIC src/core.c src/playlist.c src/deck.c src/plan.c src/update.c)
 target_link_libraries(wd_core PUBLIC wd_options)
 
+add_library(wd_scale STATIC src/upscale.c)
+target_link_libraries(wd_scale PUBLIC wd_options)
+if(NOT WIN32)
+    target_link_libraries(wd_scale PUBLIC m)
+endif()
+if(BUILD_TESTING)
+    add_executable(wd_upscale_test tests/upscale.c)
+    target_link_libraries(wd_upscale_test PRIVATE wd_scale)
+    add_test(NAME upscale COMMAND wd_upscale_test)
+endif()
+
 if(NOT WIN32)
     if(APPLE)
         add_library(wd_apple STATIC platforms/posix/options.c platforms/apple/album.c
