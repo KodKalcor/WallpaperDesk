@@ -217,8 +217,10 @@ void ui_layouts_action(Library *ui,int id)
             ui->layout_list=0;
         }
     } else if (id==UI_LAYOUT_ALL) ui->layout_mask=(1u<<ui->status.count)-1;
-    else if (ui->layout_busy) return;
+    // Applying a choice only needs the selected IDs. Loading the list of
+    // saved profiles or the thumbnail must not swallow a fast Apply click.
     else if (id==UI_LAYOUT_APPLY) apply(ui);
+    else if (ui->layout_busy) return;
     else if (id==UI_LAYOUT_SOURCE || id==UI_PROFILE_PICK || id==UI_LAYOUT_CHOOSE) choose(ui,id);
     else if (id==UI_LAYOUT_SAVE) request(ui,JOB_PROFILE_SAVE);
     else if (id==UI_PROFILE_APPLY && ui->profile)
