@@ -3,7 +3,7 @@ from argparse import ArgumentParser
 import gzip
 import io
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import tarfile
 
@@ -13,9 +13,18 @@ from release_targets import linux, validate_linux
 epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "0"))
 
 
-def tar(entries):
+def tar(entries, *, directories=False):
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w", format=tarfile.GNU_FORMAT) as stream:
+        if directories:
+            # dpkg creates directories from tar members. Extracting a single
+            # file with tar or dpkg-deb can hide a missing parent directory.
+            parents = {parent for path, _, _ in entries for parent in PurePosixPath(path).parents}
+            for parent in sorted(parents, key=lambda p: (len(p.parts), p.as_posix())):
+                item = tarfile.TarInfo("./" + parent.as_posix() if parent.parts else ".")
+                item.type, item.mode, item.mtime = tarfile.DIRTYPE, 0o755, epoch
+                item.uname = item.gname = "root"
+                stream.addfile(item)
         for path, content, mode in sorted(entries):
             item = tarfile.TarInfo(path)
             item.size, item.mode, item.mtime = len(content), mode, epoch
@@ -56,7 +65,7 @@ def package(binary, arch, dest, deb):
     if deb:
         files = [("bin/wallpaperdesk", code, 0o755), ("share/doc/wallpaperdesk/copyright", license_text, 0o644),
                  ("share/doc/wallpaperdesk/README.md", help_text, 0o644)]
-        payload = tar([("./usr/" + path, data, mode) for path, data, mode in files + assets])
+        payload = tar([("./usr/" + path, data, mode) for path, data, mode in files + assets], directories=True)
         glibc = max(tuple(map(int, tag.split(b"."))) for tag in re.findall(rb"GLIBC_([\d.]+)", code))
         minimum = ".".join(map(str, glibc))
         installed = sum((len(data) + 1023) // 1024 for _, data, _ in files + assets)

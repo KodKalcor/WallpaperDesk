@@ -73,17 +73,45 @@ def verify_zip(file, names, samples):
 
 
 def binary(data, filename):
+    deb = filename.startswith("./usr/")
+    executable = PurePosixPath(filename)
+    if deb:
+        assets = {
+            PurePosixPath("usr/share/doc/wallpaperdesk/copyright"): root / "LICENSE",
+            PurePosixPath("usr/share/doc/wallpaperdesk/README.md"): root / "platforms/unix/START.md",
+            PurePosixPath("usr/share/applications/wallpaperdesk.desktop"): root / "platforms/unix/wallpaperdesk.desktop",
+            PurePosixPath("usr/share/icons/hicolor/scalable/apps/wallpaperdesk.svg"): root / "res/mark.svg",
+        }
+        expected = set(assets) | {executable}
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-        files = archive.getmembers()
-        require(len(files) == len({p.name for p in files}) and
-                all(p.isfile() and not p.name.startswith("/") and ".." not in p.name.split("/") for p in files),
-                "Invalid tar member")
+        seen, dirs = set(), set()
+        for item in archive:
+            path = PurePosixPath(item.name)
+            require(path not in seen and not path.is_absolute() and ".." not in path.parts and
+                    (item.isfile() or (deb and item.isdir())), f"Invalid tar member {item.name}")
+            if deb:
+                require(item.uid == item.gid == 0, f"Wrong owner for {item.name}")
+                if path.parts:
+                    require(path.parts[0] == "usr" and path.parent in dirs,
+                            f"Missing or misplaced Debian directory for {item.name}")
+                if item.isdir():
+                    require(item.mode == 0o755, f"Invalid directory permissions for {item.name}")
+                    dirs.add(path)
+                elif path != executable:
+                    require(path in assets and item.mode == 0o644, f"Unexpected Debian asset {item.name}")
+                    require(archive.extractfile(item).read() == assets[path].read_bytes(),
+                            f"Outdated Debian asset {item.name}")
+            seen.add(path)
+        if deb:
+            require(seen - dirs == expected and dirs == {p for f in expected for p in f.parents},
+                    "Unexpected Debian package contents")
+        require(executable in seen, f"Missing executable in {filename}")
         item = archive.getmember(filename)
-        require(item.mode & 0o111 == 0o111, f"Missing executable bit in {filename}")
+        require(item.isfile() and item.mode == 0o755, f"Invalid executable permissions in {filename}")
         return archive.extractfile(item).read()
 
 
-def deb_binary(data):
+def deb_binary(data, arch=None):
     require(data.startswith(b"!<arch>\n"), "Invalid ar signature")
     i = 8
     for part in ("debian-binary", "control.tar.gz", "data.tar.gz"):
@@ -91,6 +119,17 @@ def deb_binary(data):
         size = int(data[i+48:i+58])
         i += 60
         content = data[i:i+size]
+        require(size > 0 and len(content) == size, f"Truncated {part}")
+        if part == "debian-binary":
+            require(content == b"2.0\n", "Incorrect Debian package format")
+        elif part == "control.tar.gz":
+            with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as control:
+                require(control.getnames() == ["./control"] and control.getmember("./control").isfile(),
+                        "Unexpected Debian control files")
+                lines = control.extractfile("./control").read().decode().splitlines()
+                require("Package: wallpaperdesk" in lines and f"Version: {version}" in lines and
+                        (arch is None or f"Architecture: {linux[arch][0]}" in lines),
+                        "Incorrect Debian package metadata")
         i += size + (size & 1)
     require(i == len(data), "Inconsistent .deb length")
     return binary(content, "./usr/bin/wallpaperdesk")
@@ -117,7 +156,8 @@ def verify(folder):
             require(version.encode() in code, f"Wrong executable in {label}")
         elif label.endswith(".deb"):
             archive = folder / (prefix + label.removesuffix(".deb") + ".tar.gz")
-            require(deb_binary(raw) == binary(archive.read_bytes(), "WallpaperDesk/wallpaperdesk"),
+            arch = label.removeprefix("linux-").removesuffix(".deb")
+            require(deb_binary(raw, arch) == binary(archive.read_bytes(), "WallpaperDesk/wallpaperdesk"),
                     f"Binary mismatch for {label}")
         elif label.endswith(".msi"):
             require(raw.startswith(bytes.fromhex("D0CF11E0A1B11AE1")), f"Invalid MSI header in {label}")
