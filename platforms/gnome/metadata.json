@@ -1,0 +1,10 @@
+{
+    "uuid": "wallpaperdesk@kodkalcor.github.io",
+    "name": "WallpaperDesk",
+    "description": "Place WallpaperDesk photo and video playlists on the GNOME Wayland desktop. Requires the native WallpaperDesk player.\nDeveloper — KodKalcor\nPublisher — VARNETH INTERACTIVE (https://varneth.ru/)",
+    "url": "https://github.com/KodKalcor/WallpaperDesk",
+    "shell-version": ["49", "50", "51"],
+    "session-modes": ["user", "unlock-dialog"],
+    "version": 1,
+    "version-name": "0.4.0"
+}

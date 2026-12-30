@@ -1,6 +1,7 @@
 #include "wayland.h"
 #include "x11.h"
 #include "movie.h"
+#include "gnome.h"
 #include <wayland-client.h>
 #include "shared.h"
 #include <errno.h>
@@ -44,6 +45,28 @@ static const Message layer_calls[]={
 static const Message layer_events[]={{"configure","uuu",scalars},{"closed","",scalars}};
 static const Interface layer_type={"zwlr_layer_surface_v1",1,8,layer_calls,2,layer_events};
 
+// GNOME uses xdg-shell v1. Only create a toplevel after the extension has
+// registered our D-Bus peer. The extension, not the client, assigns its layer.
+static const Interface *base_types[2],*xdg_types[1];
+static const Message base_calls[]={
+    {"destroy","",scalars},{"create_positioner","n",scalars},
+    {"get_xdg_surface","no",base_types},{"pong","u",scalars}
+};
+static const Message base_events[]={{"ping","u",scalars}};
+static const Interface base_type={"xdg_wm_base",1,4,base_calls,1,base_events};
+static const Message xdg_calls[]={
+    {"destroy","",scalars},{"get_toplevel","n",xdg_types},{"get_popup","n?oo",scalars},
+    {"set_window_geometry","iiii",scalars},{"ack_configure","u",scalars}
+};
+static const Message xdg_events[]={{"configure","u",scalars}};
+static const Interface xdg_type={"xdg_surface",1,5,xdg_calls,1,xdg_events};
+static const Message top_calls[]={
+    {"destroy","",scalars},{"set_parent","?o",scalars},
+    {"set_title","s",scalars},{"set_app_id","s",scalars}
+};
+static const Message top_events[]={{"configure","iia",scalars},{"close","",scalars}};
+static const Interface top_type={"xdg_toplevel",1,4,top_calls,2,top_events};
+
 static bool load_wayland(void)
 {
     static bool loaded;
@@ -62,6 +85,9 @@ static bool load_wayland(void)
     shell_types[0]=&layer_type;
     shell_types[1]=wl.wl_surface_interface;
     shell_types[2]=wl.wl_output_interface;
+    base_types[0]=&xdg_type;
+    base_types[1]=wl.wl_surface_interface;
+    xdg_types[0]=&top_type;
     loaded=true;
     return true;
 }
@@ -76,11 +102,11 @@ typedef struct {
 
 typedef struct {
     WdLayer *layer;
-    Proxy *output,*surface,*role;
-    uint32_t global,width,height;
+    Proxy *output,*surface,*role,*xdg;
+    uint32_t global,width,height,mode_w,mode_h,pending_w,pending_h;
     int scale;
-    char name[WD_DISPLAY];
-    bool shown,dirty;
+    char name[WD_DISPLAY],title[WD_DISPLAY+72];
+    bool shown,dirty,rotated;
     Frame buffers[2];
     Proxy *feedback;
     uint64_t waiting;
@@ -89,7 +115,7 @@ typedef struct {
 struct WdLayer {
     struct wl_display *display;
     Proxy *registry,*compositor,*shm,*shell;
-    const char *path,*output;
+    const char *path,*output,*token;
     WdFit fit;
     Head heads[WD_MAX_OUTPUTS];
     bool failed,video,started;
@@ -268,7 +294,8 @@ static void release_head(Head *head)
     if (head->feedback) wl.wl_proxy_destroy(head->feedback);
     for (size_t i=0;i<2;i++) drop_frame(head->buffers+i);
     if (head->layer) wd_movie_forget(head->layer->movie,(unsigned)(head-head->layer->heads));
-    if (head->role) DROP(head->role,7);
+    if (head->role) DROP(head->role,head->xdg ? 0u : 7u);
+    if (head->xdg) DROP(head->xdg,0);
     if (head->surface) DROP(head->surface,WL_SURFACE_DESTROY);
     if (head->output) wl.wl_proxy_destroy(head->output);
     *head=(Head){};
@@ -284,6 +311,38 @@ static int head_event(const void *data,void *object,uint32_t opcode,const Messag
         if (!strcmp(msg->name,"scale") && args[0].i>0 && args[0].i<=8) {
             if (head->scale!=args[0].i && head->shown) head->dirty=true;
             head->scale=args[0].i;
+        }
+        if (head->layer->token && !strcmp(msg->name,"mode") && (args[0].u&WL_OUTPUT_MODE_CURRENT)
+            && args[1].i>0 && args[2].i>0) {
+            head->mode_w=(uint32_t)args[1].i;
+            head->mode_h=(uint32_t)args[2].i;
+        }
+        if (head->layer->token && !strcmp(msg->name,"geometry"))
+            head->rotated=(args[7].i&1)!=0;
+    } else if (object==head->xdg) {
+        // A zero-size configure lets the client choose. Start at the current
+        // mode, then accept the compositor's logical size, including fractions.
+        uint32_t scale=(uint32_t)head->scale;
+        uint32_t width=head->pending_w ? head->pending_w : (head->rotated ? head->mode_h : head->mode_w)/scale;
+        uint32_t height=head->pending_h ? head->pending_h : (head->rotated ? head->mode_w : head->mode_h)/scale;
+        CALL(head->xdg,4,args[0].u);
+        if (head->title[0]) {
+            if (!wd_shell_confirm(head->title)) {
+                head->layer->failed=true;
+                return 0;
+            }
+            head->title[0]=0;
+        }
+        if (!width || !height) head->layer->failed=true;
+        if (width!=head->width || height!=head->height) head->dirty=true;
+        head->width=width;
+        head->height=height;
+    } else if (object==head->role && head->xdg) {
+        if (!strcmp(msg->name,"close")) {
+            release_head(head);
+        } else if (!strcmp(msg->name,"configure")) {
+            head->pending_w=args[0].i>0 ? (uint32_t)args[0].i : 0;
+            head->pending_h=args[1].i>0 ? (uint32_t)args[1].i : 0;
         }
     } else if (object==head->role) {
         if (!strcmp(msg->name,"closed")) {
@@ -303,6 +362,10 @@ static int registry_event(const void *data,void *object,uint32_t opcode,const Me
     (void)object;
     (void)opcode;
     WdLayer *w=(WdLayer *)data;
+    if (object==w->shell) {
+        CALL(w->shell,3,args[0].u);
+        return 0;
+    }
     uint32_t id=args[0].u;
     if (!strcmp(msg->name,"global_remove")) {
         for (size_t i=0;i<WD_MAX_OUTPUTS;i++) if (w->heads[i].global==id) release_head(&w->heads[i]);
@@ -313,7 +376,12 @@ static int registry_event(const void *data,void *object,uint32_t opcode,const Me
     if (!strcmp(type,"wl_compositor") && v>=3 && !w->compositor)
         w->compositor=bind_global(w,id,wl.wl_compositor_interface,3);
     if (!strcmp(type,"wl_shm") && !w->shm) w->shm=bind_global(w,id,wl.wl_shm_interface,1);
-    if (!strcmp(type,shell_type.name) && !w->shell) w->shell=bind_global(w,id,&shell_type,1);
+    const Interface *protocol=w->token ? &base_type : &shell_type;
+    if (!strcmp(type,protocol->name) && !w->shell) {
+        w->shell=bind_global(w,id,protocol,1);
+        if (w->token && (!w->shell || wl.wl_proxy_add_dispatcher(w->shell,registry_event,w,nullptr)))
+            w->failed=true;
+    }
     if (!strcmp(type,"wl_output")) for (size_t i=0;i<WD_MAX_OUTPUTS;i++) {
         Head *head=&w->heads[i];
         if (head->output) continue;
@@ -335,6 +403,19 @@ static bool attach(Head *head)
     if (!region) return false;
     CALL(head->surface,WL_SURFACE_SET_INPUT_REGION,region);
     DROP(region,WL_REGION_DESTROY);
+    if (w->token) {
+        if (!head->name[0]) return false;
+        head->xdg=CREATE(w->shell,2,&xdg_type,head->surface);
+        if (!head->xdg || wl.wl_proxy_add_dispatcher(head->xdg,head_event,head,nullptr)) return false;
+        head->role=CREATE(head->xdg,1,&top_type);
+        if (!head->role || wl.wl_proxy_add_dispatcher(head->role,head_event,head,nullptr)) return false;
+        static unsigned sequence;
+        snprintf(head->title,sizeof(head->title),"WallpaperDesk %s %u %s",w->token,++sequence,head->name);
+        CALL(head->role,3,"io.github.kodkalcor.WallpaperDesk.Wallpaper");
+        CALL(head->role,2,head->title);
+        CALL(head->surface,WL_SURFACE_COMMIT);
+        return true;
+    }
     head->role=CREATE(w->shell,0,&layer_type,head->surface,head->output,0u,"wallpaperdesk");
     if (!head->role || wl.wl_proxy_add_dispatcher(head->role,head_event,head,nullptr)) return false;
     CALL(head->role,0,0u,0u);
@@ -348,7 +429,8 @@ static bool reconcile(WdLayer *w)
 {
     for (size_t i=0;i<WD_MAX_OUTPUTS;i++) {
         Head *head=&w->heads[i];
-        if (!head->output) continue;
+        // Hot-plug: wl_output.name arrives after the initial registry event.
+        if (!head->output || (w->token && !head->name[0])) continue;
         if (!head->role && (!strcmp(w->output,"*") || !strcmp(w->output,head->name)))
             if (!attach(head)) return false;
         if (head->dirty && !w->video && !paint(head)) return false;
@@ -361,7 +443,8 @@ static WdLayer *open_layer(const char *output,const char *path,WdFit fit,const W
     if (!load_wayland()) return nullptr;
     WdLayer *w=calloc(1,sizeof(*w));
     if (!w) return nullptr;
-    *w=(WdLayer){.display=wl.wl_display_connect(nullptr),.path=path,.fit=fit,.output=output,.video=o!=nullptr};
+    *w=(WdLayer){.display=wl.wl_display_connect(nullptr),.path=path,.fit=fit,.output=output,
+                 .token=wd_shell_token(),.video=o!=nullptr};
     if (!w->display) goto error;
     w->registry=CREATE((Proxy *)w->display,WL_DISPLAY_GET_REGISTRY,wl.wl_registry_interface);
     if (!w->registry || wl.wl_proxy_add_dispatcher(w->registry,registry_event,w,nullptr) ||
@@ -403,7 +486,8 @@ void wd_layer_close(WdLayer *w)
         wd_movie_close(w->movie);
         w->movie=nullptr;
         for (size_t i=0;i<WD_MAX_OUTPUTS;i++) release_head(&w->heads[i]);
-        if (w->shell) wl.wl_proxy_destroy(w->shell);
+        if (w->shell && w->token) DROP(w->shell,0);
+        else if (w->shell) wl.wl_proxy_destroy(w->shell);
         if (w->shm) wl.wl_proxy_destroy(w->shm);
         if (w->compositor) wl.wl_proxy_destroy(w->compositor);
         if (w->registry) wl.wl_proxy_destroy(w->registry);

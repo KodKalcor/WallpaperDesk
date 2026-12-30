@@ -438,6 +438,8 @@ static void finished(GPid pid,int result,gpointer data)
     controls(p);
     if (p->restart) { p->restart=false; start(p); return; }
     if (stopped) status(p,"Показ остановлен");
+    else if (WIFEXITED(result) && WEXITSTATUS(result)==WD_EXIT_SHELL)
+        status(p,"Включите расширение WallpaperDesk в GNOME и проверьте имя экрана");
     else if (!WIFEXITED(result) || WEXITSTATUS(result))
         status(p,"Проверьте файлы, рабочий стол и зависимости");
     else status(p,"Готово");
@@ -448,7 +450,7 @@ static void start(Panel *p)
     if (!valid(p)) return;
     WdBackend backend=(WdBackend)ui.gtk_combo_box_get_active(COMBO("backend"));
     const char *screen=ui.gtk_entry_get_text(ENTRY("screen"));
-    bool wayland=backend==WD_WAYLAND || backend==WD_PLASMA || (backend==WD_DESKTOP && getenv("WAYLAND_DISPLAY"));
+    bool wayland=backend==WD_WAYLAND || backend==WD_PLASMA || backend==WD_SHELL || (backend==WD_DESKTOP && getenv("WAYLAND_DISPLAY"));
     bool x=backend==WD_X11 || (backend==WD_DESKTOP && !wayland);
     if (x && *screen && wd_decimal(screen,64)<1) {
         status(p,"Укажите номер экрана X11 или оставьте поле пустым");
@@ -456,7 +458,7 @@ static void start(Panel *p)
     }
     if (backend==WD_GNOME || backend==WD_KDE)
         for (unsigned i=0;i<p->o->plan.deck.count;i++) if (p->o->video[i]) {
-            status(p,"Этот режим только для фото. Для видео в KDE выберите «Plasma 6».");
+            status(p,"Для видео выберите «GNOME Shell» или «Plasma 6» с дополнением.");
             return;
         }
     if (p->pid>0) { p->restart=true; stop(p); return; }

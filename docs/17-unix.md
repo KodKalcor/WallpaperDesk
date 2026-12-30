@@ -6,7 +6,7 @@
 
 Издатель — [VARNETH INTERACTIVE](https://varneth.ru/)
 
-Запускайте приложение от имени пользователя рабочего стола. В режиме X11 и в режиме Wayland при выходе окно обоев исчезает. Настройки системного фона остаются прежними. Для GNOME и Plasma доступны отдельные команды, сохраняющие фотографию в настройках рабочего стола. В Plasma 6 можно воспроизводить видео и смешанные плейлисты через [модуль WallpaperDesk](26-plasma.md).
+Запускайте приложение от имени пользователя рабочего стола. В режиме X11 и в режиме Wayland при выходе окно обоев исчезает. Настройки системного фона остаются прежними. Для GNOME и Plasma доступны отдельные команды, сохраняющие фотографию в настройках рабочего стола. Для видео и смешанных плейлистов установите [расширение GNOME Shell](27-gnome.md) или [модуль Plasma 6](26-plasma.md).
 
 ## Редактор
 
@@ -22,6 +22,7 @@
 | --- | --- | --- |
 | X11 | Окно рабочего стола под обычными окнами. Фото, видео и расписание, пауза при полном перекрытии | libX11, libXext, Imlib2, mpv для видео. Для отдельных мониторов нужна Xinerama |
 | Wayland с `zwlr_layer_shell_v1` | Слой фона на выбранном выходе или на всех. Фото и видео | libwayland-client, Imlib2, libmpv. Для вывода через OpenGL ES нужны libEGL и libwayland-egl |
+| [GNOME Shell 49–51](27-gnome.md) | Фото и видео под окнами, звук и пауза при блокировке | Wayland, расширение `gnome-shell.zip`, libdbus-1, Imlib2 и libmpv |
 | GNOME | Сохранение фотографии для светлой и тёмной тем, списки из фото | gsettings и схема org.gnome.desktop.background |
 | [KDE Plasma 6](26-plasma.md) | Фото и видео через модуль обоев, расписание, громкость и пауза | Модуль `plasma6.zip`, Qt Multimedia, libdbus-1, сеанс Plasma |
 | KDE Plasma | Установка фотографий с заданным масштабом | plasma-apply-wallpaperimage с параметром `--fill-mode` |
@@ -65,6 +66,8 @@ kill -TERM "$desk"  # Завершить показ
 ```sh
 ./wallpaperdesk --backend gnome --fit cover -- "./examples/Горное озеро.png"
 ./wallpaperdesk --backend kde --fit contain -- "./examples/Морской ветер.png"
+# В GNOME Wayland с включённым расширением WallpaperDesk
+./wallpaperdesk --backend shell --playlist ./examples/Tour.wdlist
 # При выбранном типе обоев WallpaperDesk в Plasma 6
 ./wallpaperdesk --backend plasma --playlist ./examples/Tour.wdlist
 ```
@@ -91,7 +94,7 @@ kill -TERM "$desk"  # Завершить показ
 
 ## Сборка
 
-Нужны CMake 3.21+, компилятор с поддержкой финального стандарта C23, заголовки X11, Xext, Xinerama, Imlib2, libmpv, Wayland и EGL. Например, в Debian-подобных системах эти заголовки входят в `libx11-dev libxext-dev libxinerama-dev libimlib2-dev libmpv-dev libwayland-dev libegl-dev`. Для сборки редактора добавьте pkg-config и заголовки GTK 3.24 (`libgtk-3-dev`). Если `pkg-config --exists gtk+-3.0` завершается с ошибкой, проверьте наличие `shared-mime-info`. Эта зависимость понадобилась в чистой системе Alpine Linux. Для отслеживания темы и работы модуля Plasma 6 установите заголовки `dbus-1` (`libdbus-1-dev` в Debian). Утилита `dbus-run-session` нужна для тестов портала и модуля Plasma. Для сборки без этой интеграции передайте `-DWD_DBUS=OFF`. Компилятор должен поддерживать `#embed`. Если нужны только команды терминала, можно передать CMake параметр `-DWD_GTK=OFF`. Для запуска также нужен соответствующий набор библиотек из таблицы.
+Нужны CMake 3.21+, компилятор с поддержкой финального стандарта C23, заголовки X11, Xext, Xinerama, Imlib2, libmpv, Wayland и EGL. Например, в Debian-подобных системах эти заголовки входят в `libx11-dev libxext-dev libxinerama-dev libimlib2-dev libmpv-dev libwayland-dev libegl-dev`. Для сборки редактора добавьте pkg-config и заголовки GTK 3.24 (`libgtk-3-dev`). Если `pkg-config --exists gtk+-3.0` завершается с ошибкой, проверьте наличие `shared-mime-info`. Эта зависимость понадобилась в чистой системе Alpine Linux. Для отслеживания темы, работы модуля Plasma 6 и расширения GNOME Shell установите заголовки `dbus-1` (`libdbus-1-dev` в Debian). Утилита `dbus-run-session` нужна для тестов портала, Plasma и GNOME Shell. Для сборки без этой интеграции передайте `-DWD_DBUS=OFF`. Компилятор должен поддерживать `#embed`. Если нужны только команды терминала, можно передать CMake параметр `-DWD_GTK=OFF`. Для запуска также нужен соответствующий набор библиотек из таблицы.
 
 ```sh
 CC=clang cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

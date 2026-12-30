@@ -169,11 +169,11 @@ bool wd_player_open(WdPlayer *p,const WdOptions *o,int index)
             return true;
         }
     }
-    if (o->backend==WD_WAYLAND) {
+    if (o->backend==WD_WAYLAND || o->backend==WD_SHELL) {
         p->wayland=o->video[index] ? wd_layer_video(o,index) : wd_layer_photo(o->output,path,fit);
         p->ready=p->wayland && !o->video[index];
         p->deadline=wd_now_ms()+20000;
-        if (!p->wayland) fputs("Check Wayland layer shell support, output and media libraries.\n",stderr);
+        if (!p->wayland) fputs("Check the Wayland protocol, output name and media libraries.\n",stderr);
         return p->wayland!=nullptr;
     }
     return video(p,o,path,fit);

@@ -4,6 +4,7 @@
 #include <sys/socket.h>
 #include "player.h"
 #include "plasma.h"
+#include "gnome.h"
 #include "x11.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -49,15 +50,15 @@ static bool choose(WdOptions *o)
     if (o->backend==WD_DESKTOP) {
         const char *session=getenv("XDG_SESSION_TYPE"),*desktop=getenv("XDG_CURRENT_DESKTOP");
         bool wayland=(session && !strcmp(session,"wayland")) || (!session && getenv("WAYLAND_DISPLAY"));
-        if (wayland && desktop && (strstr(desktop,"GNOME") || strstr(desktop,"KDE"))) {
+        if (wayland && desktop && strstr(desktop,"KDE")) {
             fputs("Choose --backend gnome or kde for system photos (persistent), "
-                  "--backend plasma with the WallpaperDesk plug-in, or --backend preview for a window.\n",stderr);
+                  "--backend shell or plasma with the WallpaperDesk add-on, or --backend preview for a window.\n",stderr);
             return false;
         }
-        o->backend=wayland ? WD_WAYLAND : WD_X11;
+        o->backend=wayland && desktop && strstr(desktop,"GNOME") ? WD_SHELL : wayland ? WD_WAYLAND : WD_X11;
     }
-    if (o->backend!=WD_WAYLAND && o->backend!=WD_PLASMA && strcmp(o->output,"*")) {
-        fputs("--output requires Wayland or Plasma.\n",stderr);
+    if (o->backend!=WD_WAYLAND && o->backend!=WD_PLASMA && o->backend!=WD_SHELL && strcmp(o->output,"*")) {
+        fputs("--output requires Wayland, GNOME Shell or Plasma.\n",stderr);
         return false;
     }
     if (o->backend!=WD_X11 && o->screen) {
@@ -118,7 +119,15 @@ static int display(WdOptions *o,int channel,int x)
     WdPlayer current=WD_IDLE_PLAYER,next=WD_IDLE_PLAYER;
     WdDeck *deck=&o->plan.deck;
     bool covered=false,manual=false,previous=false;
-    int appearance=-1,plasma=-1;
+    int appearance=-1,plasma=-1,shell=-1;
+    if (o->backend==WD_SHELL) {
+        shell=wd_shell_open(o->output);
+        if (shell<0) {
+            fputs("GNOME Shell needs Wayland, a valid output, libdbus-1 and the enabled WallpaperDesk extension.\n"
+                  "Use --backend gnome for persistent photos or --backend preview for a window.\n",stderr);
+            return WD_EXIT_SHELL;
+        }
+    }
     if (o->backend==WD_PLASMA) {
         plasma=wd_plasma_open(o);
         if (plasma<0) {
@@ -168,7 +177,8 @@ static int display(WdOptions *o,int channel,int x)
             wd_player_close(&next);
             requested=wd_deck_skip(deck);
         }
-        bool paused=manual || wd_plasma_hidden() || (o->auto_pause && (covered || wd_layer_hidden(current.wayland,now)));
+        bool paused=manual || wd_plasma_hidden() || wd_shell_paused(o->auto_pause)
+                    || (o->auto_pause && (covered || wd_layer_hidden(current.wayland,now)));
         if (plasma>=0) wd_plasma_set(paused,o->volume);
         if (next.ready) {
             wd_player_pause(&current,true);
@@ -211,11 +221,17 @@ static int display(WdOptions *o,int channel,int x)
                               {wd_layer_fd(current.wayland),POLLIN,0},{o->control,POLLIN,0},
                               {wd_layer_movie_fd(current.wayland),POLLIN,0},
                               {wd_layer_fd(next.wayland),POLLIN,0},{wd_layer_movie_fd(next.wayland),POLLIN,0},
+                              {shell,POLLIN,0},
                               {plasma,wd_plasma_pending() ? POLLIN|POLLOUT : POLLIN,0},
                               {appearance,POLLIN,0}};
         int timeout=held && next.index<0 ? -1 : delay_ms(deck,&next,wd_now_ms());
         size_t handles=sizeof(work)/sizeof(*work);
         int count=poll(work,handles,timeout);
+        if (count>0 && work[handles-3].revents &&
+            ((work[handles-3].revents&(POLLHUP|POLLNVAL|POLLERR)) || !wd_shell_dispatch())) {
+            if (o->verbose) fputs("GNOME Shell extension stopped.\n",stderr);
+            break;
+        }
         if (count>0 && work[handles-2].revents &&
             ((work[handles-2].revents&(POLLHUP|POLLNVAL|POLLERR)) || !wd_plasma_dispatch())) {
             rc=1;
@@ -234,6 +250,7 @@ static int display(WdOptions *o,int channel,int x)
     wd_player_close(&next);
     wd_player_close(&current);
     wd_plasma_close();
+    wd_shell_close();
     return rc;
 }
 

@@ -63,7 +63,7 @@ if(NOT WIN32)
         find_path(WD_IMLIB_INCLUDE Imlib2.h REQUIRED)
         add_executable(wallpaperdesk platforms/posix/options.c platforms/unix/main.c
             platforms/unix/player.c platforms/unix/x11.c platforms/unix/wayland.c platforms/unix/movie.c
-            platforms/unix/appearance.c platforms/unix/session.c platforms/unix/plasma.c)
+            platforms/unix/appearance.c platforms/unix/session.c platforms/unix/plasma.c platforms/unix/gnome.c)
         target_link_libraries(wallpaperdesk PRIVATE wd_core ${CMAKE_DL_LIBS})
         target_include_directories(wallpaperdesk PRIVATE platforms/posix)
         target_include_directories(wallpaperdesk SYSTEM PRIVATE

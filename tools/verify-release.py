@@ -26,6 +26,7 @@ required = {
                             "WallpaperDesk.app/Contents/_CodeSignature/CodeResources"},
     "chromeos.zip": {"manifest.json", "WallpaperDesk.html", "chromeos.js", "LICENSE"},
     "web.zip": {"WallpaperDesk.html", "LICENSE"},
+    "gnome-shell.zip": {"metadata.json", "extension.js", "README.md", "LICENSE"},
     "plasma6.zip": {"metadata.json", "contents/ui/main.qml", "contents/ui/DesktopView.qml",
                     "contents/ui/VideoLayer.qml", "contents/ui/PhotoLayer.qml", "contents/images/idle.png",
                     "README.md", "LICENSE"},
@@ -53,6 +54,15 @@ def verify_zip(file, names, samples):
                          p.suffix.lower() in {".pfx", ".p12", ".pem", ".key", ".jks", ".keystore", ".pdb"}),
                     f"{file.name}: unexpected file {name}")
         require(z.testzip() is None, f"{file.name}: CRC failure")
+        if file.name.endswith("-gnome-shell.zip"):
+            manifest = json.loads(z.read("metadata.json"))
+            require(manifest["uuid"] == "wallpaperdesk@kodkalcor.github.io" and
+                    manifest["shell-version"] == ["49", "50", "51"] and
+                    manifest["version-name"] == version, "Incorrect GNOME Shell metadata")
+            require(set(items) == names, "Unexpected GNOME extension payload")
+            for name in ("metadata.json", "extension.js"):
+                require(z.read(name) == (root / "platforms" / "gnome" / name).read_bytes(),
+                        f"Outdated GNOME component {name}")
         if file.name.endswith("-plasma6.zip"):
             manifest = json.loads(z.read("metadata.json"))
             require(manifest["KPackageStructure"] == "Plasma/Wallpaper" and
