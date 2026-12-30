@@ -31,6 +31,7 @@ static bool report(char event,uint64_t value)
 static bool control(WdLayer *wayland,WdGst *gst,const unsigned char bytes[WD_RENDER_BYTES])
 {
     unsigned command=bytes[0],level=bytes[1],gain=(unsigned)bytes[2]<<8|bytes[3];
+    if (command==WD_RENDER_OPACITY) return wd_layer_opacity(wayland,gain);
     if (command==WD_RENDER_GAIN && level<=100) {
         if (wayland) wd_layer_volume(wayland,level,gain);
         else wd_gst_volume(gst,level,gain);
@@ -54,9 +55,9 @@ static int render(int shell,WdLayer *w,WdGst *gst)
         if (w && !wd_layer_update(w,&ready,&duration)) return 1;
         if (gst && !wd_gst_update(gst,&ready,&duration)) return 1;
         if (ready && !started) {
-            // Wait for the controller to retire the preceding step before
-            // starting its successor's clock and sound. GStreamer prerolls paused.
+            // A prepared surface stays silent and transparent until its cue.
             if (w) wd_layer_pause(w,true);
+            if (wd_layer_can_blend(w) && !report('A',1)) return 1;
             if (!report('R',duration)) return 1;
         }
         bool covered=w && wd_layer_hidden(w,wd_now_ms());

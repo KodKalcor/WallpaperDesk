@@ -55,6 +55,14 @@ static const Message crop_calls[]={
 };
 static const Interface crop_type={"wp_viewport",1,3,crop_calls,0,nullptr};
 
+// wp_alpha_modifier_v1 multiplies the existing surface in the compositor.
+// One property commit per step, no re-upload of either still or video.
+static const Interface *modifier_types[2];
+static const Message modifier_calls[]={{"destroy","",scalars},{"get_surface","no",modifier_types}};
+static const Interface modifier_type={"wp_alpha_modifier_v1",1,2,modifier_calls,0,nullptr};
+static const Message alpha_calls[]={{"destroy","",scalars},{"set_multiplier","u",scalars}};
+static const Interface alpha_type={"wp_alpha_modifier_surface_v1",1,2,alpha_calls,0,nullptr};
+
 // GNOME uses xdg-shell v1. Only create a toplevel after the extension has
 // registered our D-Bus peer. The extension, not the client, assigns its layer.
 static const Interface *base_types[2],*xdg_types[1];
@@ -100,6 +108,8 @@ static bool load_wayland(void)
     xdg_types[0]=&top_type;
     view_types[0]=&crop_type;
     view_types[1]=wl.wl_surface_interface;
+    modifier_types[0]=&alpha_type;
+    modifier_types[1]=wl.wl_surface_interface;
     loaded=true;
     return true;
 }
@@ -114,7 +124,7 @@ typedef struct {
 
 typedef struct {
     WdLayer *layer;
-    Proxy *output,*surface,*role,*xdg,*viewport;
+    Proxy *output,*surface,*role,*xdg,*viewport,*alpha;
     uint32_t global,width,height,mode_w,mode_h,pending_w,pending_h;
     int scale;
     char name[WD_DISPLAY],title[WD_DISPLAY+72];
@@ -126,7 +136,8 @@ typedef struct {
 
 struct WdLayer {
     struct wl_display *display;
-    Proxy *registry,*compositor,*shm,*shell,*viewporter;
+    Proxy *registry,*compositor,*shm,*shell,*viewporter,*modifier;
+    uint32_t opacity;
     const char *path,*output,*token;
     WdFit fit;
     Head heads[WD_MAX_OUTPUTS];
@@ -321,6 +332,7 @@ static bool draw_video(Head *h)
 static void release_head(Head *head)
 {
     if (head->feedback) wl.wl_proxy_destroy(head->feedback);
+    if (head->alpha) DROP(head->alpha,0);
     if (head->viewport) DROP(head->viewport,0);
     for (size_t i=0;i<2;i++) drop_frame(head->buffers+i);
     if (head->layer) wd_movie_forget(head->layer->movie,(unsigned)(head-head->layer->heads));
@@ -408,6 +420,8 @@ static int registry_event(const void *data,void *object,uint32_t opcode,const Me
     if (!strcmp(type,"wl_shm") && !w->shm) w->shm=bind_global(w,id,wl.wl_shm_interface,1);
     if (!w->path && !strcmp(type,view_type.name) && !w->viewporter)
         w->viewporter=bind_global(w,id,&view_type,1);
+    if (w->path && !w->token && !strcmp(type,modifier_type.name) && !w->modifier)
+        w->modifier=bind_global(w,id,&modifier_type,1);
     const Interface *protocol=w->token ? &base_type : &shell_type;
     if (!strcmp(type,protocol->name) && !w->shell) {
         w->shell=bind_global(w,id,protocol,1);
@@ -431,6 +445,11 @@ static bool attach(Head *head)
     WdLayer *w=head->layer;
     head->surface=CREATE(w->compositor,WL_COMPOSITOR_CREATE_SURFACE,wl.wl_surface_interface);
     if (!head->surface) return false;
+    if (w->modifier) {
+        head->alpha=CREATE(w->modifier,1,&alpha_type,head->surface);
+        if (!head->alpha) return false;
+        CALL(head->alpha,1,w->opacity);
+    }
     Proxy *region=CREATE(w->compositor,WL_COMPOSITOR_CREATE_REGION,wl.wl_region_interface);
     if (!region) return false;
     CALL(head->surface,WL_SURFACE_SET_INPUT_REGION,region);
@@ -521,6 +540,7 @@ void wd_layer_close(WdLayer *w)
         if (w->shell && w->token) DROP(w->shell,0);
         else if (w->shell) wl.wl_proxy_destroy(w->shell);
         if (w->viewporter) DROP(w->viewporter,0);
+        if (w->modifier) DROP(w->modifier,0);
         if (w->shm) wl.wl_proxy_destroy(w->shm);
         if (w->compositor) wl.wl_proxy_destroy(w->compositor);
         if (w->registry) wl.wl_proxy_destroy(w->registry);
@@ -575,12 +595,33 @@ bool wd_layer_update(WdLayer *w,bool *ready,uint64_t *duration)
 
 bool wd_layer_hidden(const WdLayer *w,uint64_t now)
 {
+    if (w && w->modifier && !w->opacity) return false;
     if (!w || (w->path && (!w->video || !w->started))) return false;
     for (size_t i=0;i<WD_MAX_OUTPUTS;i++) {
         const Head *h=&w->heads[i];
         if (h->surface && (!h->feedback || (w->video && now<h->waiting+900))) return false;
     }
     return true;
+}
+
+bool wd_layer_can_blend(const WdLayer *w)
+{
+    return w && w->modifier;
+}
+
+bool wd_layer_opacity(WdLayer *w,unsigned opacity)
+{
+    if (!wd_layer_can_blend(w)) return false;
+    uint32_t factor=opacity*UINT32_C(65537);
+    if (factor==w->opacity) return true;
+    w->opacity=factor;
+    for (size_t i=0;i<WD_MAX_OUTPUTS;i++) {
+        Head *head=w->heads+i;
+        if (!head->alpha) continue;
+        CALL(head->alpha,1,factor);
+        CALL(head->surface,WL_SURFACE_COMMIT);
+    }
+    return wl.wl_display_flush(w->display)>=0 || errno==EAGAIN;
 }
 
 void wd_layer_pause(WdLayer *w,bool paused)

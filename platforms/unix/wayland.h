@@ -23,6 +23,8 @@ static inline bool wd_layer_update(WdLayer *w,bool *ready,uint64_t *duration)
     return false;
 }
 static inline bool wd_layer_hidden(const WdLayer *w,uint64_t now) { (void)w; (void)now; return false; }
+static inline bool wd_layer_can_blend(const WdLayer *w) { (void)w; return false; }
+static inline bool wd_layer_opacity(WdLayer *w,unsigned opacity) { (void)w; (void)opacity; return false; }
 static inline void wd_layer_pause(WdLayer *w,bool paused) { (void)w; (void)paused; }
 static inline void wd_layer_volume(WdLayer *w,unsigned level,unsigned gain)
 { (void)w; (void)level; (void)gain; }
@@ -39,6 +41,8 @@ uint64_t wd_layer_position(WdLayer *layer);
 int wd_layer_movie_fd(const WdLayer *layer);
 bool wd_layer_update(WdLayer *layer,bool *ready,uint64_t *duration);
 bool wd_layer_hidden(const WdLayer *layer,uint64_t now);
+bool wd_layer_can_blend(const WdLayer *w);
+bool wd_layer_opacity(WdLayer *w,unsigned opacity);
 void wd_layer_pause(WdLayer *layer,bool paused);
 void wd_layer_volume(WdLayer *layer,unsigned level,unsigned gain);
 #endif

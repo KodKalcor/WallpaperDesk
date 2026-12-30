@@ -14,7 +14,8 @@ typedef struct {
     bool ready,failed,paused,stopped,frame,metadata,discard,closed,sleeping,restoring;
     bool worker,obscured,activated,audio,seeking;
     int gain;
-    unsigned gain_command;
+    unsigned gain_command,opacity;
+    bool can_blend;
     char line[4096];
 } WdPlayer;
 
@@ -29,3 +30,4 @@ void wd_player_reaped(WdPlayer *p,pid_t pid,int status);
 bool wd_set_photo(WdBackend backend,const char *path,WdFit mode);
 void wd_player_gain(WdPlayer *p,const WdOptions *options,unsigned weight);
 bool wd_player_seek(WdPlayer *p,uint64_t position);
+void wd_player_opacity(WdPlayer *p,unsigned weight);

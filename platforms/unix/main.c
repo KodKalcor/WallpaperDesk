@@ -169,7 +169,7 @@ static void restore(WdPlayer *p,const WdOptions *o,int index,uint64_t position)
 
 static void announce(const WdOptions *o,WdPlayer *p)
 {
-    if (p->restoring && o->verbose)
+    if (p->restoring && o->verbose && o->video[p->index])
         fprintf(stderr,"restored step=%d start_ms=%llu\n",p->index+1,(unsigned long long)p->position);
     p->restoring=false;
     report(o,WD_READY_STEP,p->index);
@@ -224,6 +224,7 @@ static bool follow(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,
 static void overlay(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,unsigned weight)
 {
     if (current->layer && next->layer) wd_x_blend(current->layer,next->layer,weight);
+    wd_player_opacity(next,weight);
     wd_player_gain(current,o,WD_UNITY-weight);
     wd_player_gain(next,o,weight);
     if (o->verbose && (!timing->started || (!timing->midpoint && weight>=WD_UNITY/2)))
@@ -287,7 +288,7 @@ static int display(WdOptions *o,int channel,int x)
         if (old_delay!=o->unload_seconds) next.release_at=0;
         if (!old_sync && o->sync_hidden && current.activated)
             wd_lengths_start(&timing.lengths,o,current.index);
-        unsigned fade=o->backend==WD_X11 ? (unsigned)o->fade_ms : 0;
+        unsigned fade=o->backend==WD_X11 || current.can_blend ? (unsigned)o->fade_ms : 0;
         if (!o->sync_hidden) timing.hidden=(WdHidden){};
         if (old_fade!=o->fade_ms && mix->active && mix->early && !mix->blend.started) {
             wd_transition_cancel(mix,deck);
@@ -296,6 +297,7 @@ static int display(WdOptions *o,int channel,int x)
         uint64_t now=wd_now_ms();
         wd_player_update(&current,o,now);
         wd_player_update(&next,o,now);
+        if (current.can_blend) fade=(unsigned)o->fade_ms;
         if (current.closed && o->backend==WD_PREVIEW) break;
         if (current.failed || current.closed) {
             fprintf(stderr,"Step %d: media player stopped.\n",current.index+1);
@@ -354,8 +356,10 @@ static int display(WdOptions *o,int channel,int x)
                 continue;
             }
         }
+        bool covered_video=current.obscured || (next.obscured && next.opacity>0)
+                           || (next.sleeping && wd_layer_hidden(next.wayland,now));
         bool hidden=wd_plasma_hidden() || wd_shell_paused(o->auto_pause)
-                    || (o->auto_pause && (covered || current.obscured || wd_layer_hidden(current.wayland,now)));
+                    || (o->auto_pause && (covered || covered_video || wd_layer_hidden(current.wayland,now)));
         bool paused=manual || hidden;
         if (plasma>=0) wd_plasma_set(paused,manual,o->volume);
         bool follow_enabled=o->sync_hidden && !wd_photo_backend(o->backend) &&

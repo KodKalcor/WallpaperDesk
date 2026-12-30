@@ -249,6 +249,7 @@ bool wd_player_open(WdPlayer *p,const WdOptions *o,int index,const WdPlayer *res
         if (o->video[index]) return worker(p,o);
         p->wayland=wd_layer_photo(o->output,path,fit);
         p->ready=p->wayland!=nullptr;
+        p->can_blend=wd_layer_can_blend(p->wayland);
         p->deadline=wd_now_ms()+20000;
         if (!p->wayland) fputs("Check the Wayland protocol, output name and media libraries.\n",stderr);
         return p->wayland!=nullptr;
@@ -285,7 +286,8 @@ static void event(WdPlayer *p)
         else if (p->line[0]=='R' && !p->ready) {
             p->duration=(uint64_t)value;
             p->ready=true;
-        } else if (p->line[0]=='P') p->position=(uint64_t)value;
+        } else if (p->line[0]=='A' && value==1 && !p->ready) p->can_blend=true;
+        else if (p->line[0]=='P') p->position=(uint64_t)value;
         else if (p->line[0]=='H' && value<=1) p->obscured=value!=0;
         else p->failed=true;
         return;
@@ -347,11 +349,22 @@ void wd_player_update(WdPlayer *p,const WdOptions *o,uint64_t now)
     if (!p->ready && now>=p->deadline) p->failed=true;
 }
 
+void wd_player_opacity(WdPlayer *p,unsigned weight)
+{
+    if (!p->can_blend || !p->ready || p->sleeping) return;
+    unsigned value=wd_pack_weight(weight);
+    if (p->opacity==value) return;
+    if (p->worker) send_control(p,WD_RENDER_OPACITY,0,value);
+    else if (!wd_layer_opacity(p->wayland,value)) p->failed=true;
+    p->opacity=value;
+}
+
 void wd_player_activate(WdPlayer *p,const WdOptions *o)
 {
     (void)o;
     if (p->plasma) wd_plasma_activate(p->plasma);
     if (p->layer) wd_x_raise(p->layer);
+    wd_player_opacity(p,WD_UNITY);
     p->activated=true;
 }
 
