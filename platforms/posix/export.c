@@ -10,6 +10,9 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef WD_IOS
+#include "release.h"
+#endif
 
 #define INPUT_OPTIONS "-protocol_whitelist","file","-format_whitelist","mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg"
 #ifdef __APPLE__
@@ -18,12 +21,10 @@
 #define MTIME(s) ((s).st_mtim)
 #endif
 
-typedef struct {
-    int w,h,turn;
-    uint64_t ms;
-    bool video,audio,aac,h264,hdr,anamorphic;
-} Movie;
+typedef WdMovie Movie;
+static WdToolResult probe(const char *path,Movie *m,const atomic_bool *cancel);
 
+#ifndef WD_IOS
 typedef struct {
     char text[32768];
     size_t size;
@@ -56,7 +57,7 @@ static uint64_t millis(const char *value)
     return ms;
 }
 
-static WdToolResult probe(const char *path,Movie *m,const atomic_bool *cancel)
+static WdToolResult probe_external(const char *path,Movie *m,const atomic_bool *cancel)
 {
     char *argv[]={"ffprobe","-v","error",INPUT_OPTIONS,"-show_entries",
         "stream=codec_name,codec_type,width,height,duration,color_transfer,sample_aspect_ratio:"
@@ -141,7 +142,7 @@ static bool progress(void *context,const void *bytes,size_t size)
     return true;
 }
 
-static WdToolResult encode(WdExport *job,const Movie *before,char *input,char *output)
+static WdToolResult encode_external(WdExport *job,const Movie *before,char *input,char *output)
 {
     // One decoding path keeps original PTS for variable frame rate material.
     // Tone and chroma are untouched by the optional luma sharpening pass.
@@ -158,6 +159,41 @@ static WdToolResult encode(WdExport *job,const Movie *before,char *input,char *o
     Progress stream={.job=job,.length=before->ms};
     return wd_tool(argv,120000,&job->cancel,progress,&stream);
 }
+#endif
+
+static WdToolResult probe(const char *path,Movie *m,const atomic_bool *cancel)
+{
+    if (atomic_load(cancel)) return WD_TOOL_CANCELLED;
+#ifdef __APPLE__
+    Movie info={};
+    if (wd_av_probe(path,&info)) {
+#ifndef WD_IOS
+        if (info.audio && !info.aac) return probe_external(path,m,cancel);
+#endif
+        info.native=true;
+        *m=info;
+        return WD_TOOL_OK;
+    }
+#endif
+#ifdef WD_IOS
+    return WD_TOOL_FAILED;
+#else
+    return probe_external(path,m,cancel);
+#endif
+}
+
+static WdToolResult encode(WdExport *job,const Movie *before,char *input,char *output)
+{
+#ifdef __APPLE__
+    if (before->native)
+        return wd_av_encode(job,before,input,output) ? WD_TOOL_OK : WD_TOOL_FAILED;
+#endif
+#ifdef WD_IOS
+    return WD_TOOL_FAILED;
+#else
+    return encode_external(job,before,input,output);
+#endif
+}
 
 static bool same_input(const char *path,const struct stat *a)
 {
@@ -168,7 +204,21 @@ static bool same_input(const char *path,const struct stat *a)
 
 static char *cache_name(const char *path,const struct stat *s,const WdExport *job)
 {
+    const char *names[]={"Мягко","Баланс","Чётко"};
+#ifdef WD_IOS
+    (void)s;
+    // The portable iOS playlist stores leaf names, so keep completed files
+    // directly in Documents. Hash file contents locally, never a URL.
+    unsigned char hash[WD_DIGEST_BYTES];
+    int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if (fd<0) return nullptr;
+    bool read_ok=wd_net_open() && wd_net_digest(fd,&job->cancel,hash);
+    close(fd);
+    if (!read_ok) return nullptr;
+    char *dir=wd_child_path(getenv("HOME"),"Documents");
+#else
     char *dir=wd_folder("Upscaled");
+#endif
     if (!dir) return nullptr;
     char name[256];
     const char *base=strrchr(path,'/');
@@ -180,6 +230,15 @@ static char *cache_name(const char *path,const struct stat *s,const WdExport *jo
         size=80;
         while (size && ((unsigned char)base[size]&0xc0)==0x80) size--;
     }
+#ifdef WD_IOS
+    char stamp[25];
+    for (unsigned i=0;i<12;i++) snprintf(stamp+2*i,3,"%02x",(unsigned)hash[i]);
+    snprintf(name,sizeof(name),"%.*s · %d×%d · %s · %s.mp4",
+             (int)size,base,job->width,job->height,names[job->detail],stamp);
+    char *result=wd_child_path(dir,name);
+    free(dir);
+    return result;
+#else
     snprintf(name,sizeof(name),"v1-%llx-%llx-%llx-%llx-%lx-%u",
             (unsigned long long)s->st_dev,(unsigned long long)s->st_ino,
             (unsigned long long)s->st_size,(unsigned long long)MTIME(*s).tv_sec,
@@ -189,11 +248,11 @@ static char *cache_name(const char *path,const struct stat *s,const WdExport *jo
     struct stat st;
     if (!bucket || (mkdir(bucket,0700) && errno!=EEXIST) || lstat(bucket,&st) || !S_ISDIR(st.st_mode) ||
         st.st_uid!=geteuid() || (st.st_mode&0022)) { free(bucket); return nullptr; }
-    const char *names[]={"Мягко","Баланс","Чётко"};
     snprintf(name,sizeof(name),"%.*s · %d×%d · %s.mp4",(int)size,base,job->width,job->height,names[job->detail]);
     char *result=wd_child_path(bucket,name);
     free(bucket);
     return result;
+#endif
 }
 
 static bool valid_copy(const char *file,const Movie *before,const WdExport *job)
@@ -219,6 +278,7 @@ WdExportResult wd_export(WdExport *job)
     WdToolResult check=probe(input,&movie,&job->cancel);
     if (check==WD_TOOL_MISSING) { result=WD_EXPORT_TOOLS; goto done; }
     if (check!=WD_TOOL_OK || movie.hdr || movie.turn%90 || movie.anamorphic) goto done;
+    if (movie.native && movie.audio && !movie.aac) { result=WD_EXPORT_AUDIO; goto done; }
     if (!wd_scale_dimensions(movie.w,movie.h,job->target,&job->width,&job->height)) {
         result=WD_EXPORT_SIZE;
         goto done;
@@ -295,13 +355,15 @@ const char *wd_export_message(WdExportResult result)
         "Выберите разрешение выше исходного в пределах 4K. Нужны чётные размеры кадра.",
         "Проверьте свободное место и права на папку. Для копии нужен файл MP4.",
         "Файл уже существует. Выберите другое имя.",
-        "Не удалось записать MP4. Проверьте место на диске и поддержку libx264 в FFmpeg.",
+        "Не удалось записать MP4. Проверьте свободное место и поддержку кодирования H.264.",
         "Исходное видео изменилось. Повторите обработку.",
-        "Проверка готового видео не пройдена. Исходный файл сохранён."
+        "Проверка готового видео не пройдена. Исходный файл сохранён.",
+        "Для сохранения звука на этом устройстве нужна дорожка AAC."
     };
     return (unsigned)result<sizeof(text)/sizeof(*text) ? text[result] : text[WD_EXPORT_ENCODE];
 }
 
+#ifndef WD_IOS
 static WdExport cli;
 
 static void stop(int unused)
@@ -337,3 +399,5 @@ usage:
     fputs("wallpaperdesk --upscale 2x|720|1080|1440|2160 soft|balanced|sharp INPUT [OUTPUT.mp4]\n",stderr);
     return 2;
 }
+
+#endif

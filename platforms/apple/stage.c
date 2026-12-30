@@ -268,8 +268,7 @@ static void duration_work(void *context)
 {
     Job *job=context;
     Obj pool=NEW("NSAutoreleasePool");
-    Obj url=wd_file_url(job->file);
-    Obj asset=url ? A1(Obj,CLS("AVURLAsset"),"assetWithURL:",Obj,url) : nullptr;
+    Obj asset=wd_media_asset(job->file);
     if (asset) job->duration=millis(wd_duration(asset));
     wd_drop(pool);
     dispatch_async_f(dispatch_get_main_queue(),job,duration_done);
@@ -341,9 +340,9 @@ static bool start_image(Stage *s,StageLayer *l)
 
 static bool start_movie(Stage *s,StageLayer *l,uint64_t now)
 {
-    Obj url=wd_file_url(s->options.plan.paths[l->index]);
-    if (!url) return false;
-    l->item=wd_keep(A1(Obj,CLS("AVPlayerItem"),"playerItemWithURL:",Obj,url));
+    Obj asset=wd_media_asset(s->options.plan.paths[l->index]);
+    if (!asset) return false;
+    l->item=wd_keep(A1(Obj,CLS("AVPlayerItem"),"playerItemWithAsset:",Obj,asset));
     if (!l->item) return false;
     l->player=wd_keep(A1(Obj,CLS("AVPlayer"),"playerWithPlayerItem:",Obj,l->item));
     if (!l->player) return false;

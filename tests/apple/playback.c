@@ -72,6 +72,7 @@ Apple oc={.class_named=name,.image_source=source,.thumbnail=thumbnail,.image_wid
 Obj wd_keep(Obj x) { return x; }
 void wd_drop(Obj x) { (void)x; }
 Obj wd_file_url(const char *path) { return path && *path ? &test_root : nullptr; }
+Obj wd_media_asset(const char *path) { return wd_file_url(path); }
 MediaTime wd_duration(Obj item) { CHECK(item); return (MediaTime){10000,1000,1,0}; }
 MediaTime wd_time_of(Obj obj,const char *key)
 {

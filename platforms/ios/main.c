@@ -128,8 +128,12 @@ static void scene_event(Obj self,Sel cmd,Obj scene)
     ui.active=cmd==SEL("sceneDidBecomeActive:");
     mobile_updates_active();
     mobile_activity();
-    if (cmd==SEL("sceneDidEnterBackground:")) stage_background(&stage);
+    if (cmd==SEL("sceneDidEnterBackground:")) {
+        mobile_scale_stop(false);
+        stage_background(&stage);
+    }
     if (cmd!=SEL("sceneDidDisconnect:")) return;
+    mobile_scale_stop(true);
     ui.connected=false;
     PUT(GET(CLS("NSNotificationCenter"),"defaultCenter"),"removeObserver:",self);
     stage_clear(&stage);

@@ -166,6 +166,19 @@ void mobile_editor(void)
     ui.time=field("Время");
     const char *fits[]={"Заполнить","Целиком","Растянуть","Центр"};
     ui.fit=segments(fits,4);
+    button(ui.scroll,UPSCALE,"Апскейл видео");
+    const char *sizes[]={"2×","720p","1080p","1440p","4K"};
+    const char *details[]={"Мягко","Баланс","Чётко"};
+    bind(segments(sizes,5),SCALE_TARGET,true);
+    bind(segments(details,3),SCALE_DETAIL,true);
+    A1(void,ui.controls[SCALE_TARGET],"setSelectedSegmentIndex:",long,0);
+    A1(void,ui.controls[SCALE_DETAIL],"setSelectedSegmentIndex:",long,1);
+    PUT(ui.controls[SCALE_TARGET],"setAccessibilityLabel:",wd_string("Разрешение копии"));
+    PUT(ui.controls[SCALE_DETAIL],"setAccessibilityLabel:",wd_string("Резкость"));
+    ui.scale_hint=label(ui.scroll,"",14,false);
+    A1(void,ui.scale_hint,"setNumberOfLines:",long,3);
+    button(ui.scroll,SCALE_START,"Создать копию");
+    button(ui.scroll,SCALE_USE,"Использовать в шаге");
     ui.level=label(ui.scroll,"",15,true);
     Obj slider=attach(ui.scroll,NEW("UISlider"));
     PUT(slider,"setAccessibilityLabel:",wd_string("Громкость"));
@@ -295,26 +308,37 @@ void mobile_size(void)
     frame(ui.seconds,0,426,content/2-5,42);
     frame(ui.time,content/2+5,426,content/2-5,42);
     frame(ui.fit,0,482,content,36);
-    frame(ui.level,0,532,108,48);
-    frame(ui.controls[VOLUME],112,532,content-116,48);
-    frame(ui.unload,0,588,content,26);
-    frame(ui.controls[UNLOAD_AFTER],0,620,content,36);
-    frame(ui.fade,0,672,content,26);
-    frame(ui.controls[FADE],0,704,content,36);
-    frame(ui.sync,0,752,content-68,44);
-    frame(ui.controls[SYNC_HIDDEN],content-55,758,51,31);
-    row(APPLY,2,0,808,content);
-    frame(ui.hint,0,862,content,58);
-    frame(ui.credit,0,928,content,48);
-    row(ABOUT,2,0,981,content);
+    frame(ui.controls[UPSCALE],0,524,content,44);
+    for (int i=SCALE_TARGET;i<=SCALE_USE;i++) FLAG(ui.controls[i],"setHidden:",!ui.scale_open);
+    FLAG(ui.scale_hint,"setHidden:",!ui.scale_open);
+    if (ui.scale_open) {
+        frame(ui.controls[SCALE_TARGET],0,575,content,36);
+        frame(ui.controls[SCALE_DETAIL],0,618,content,36);
+        frame(ui.scale_hint,0,660,content,60);
+        frame(ui.controls[SCALE_START],0,722,content,44);
+        frame(ui.controls[SCALE_USE],0,768,content,44);
+    }
+    double extra=ui.scale_open ? 290 : 48;
+    frame(ui.level,0,532+extra,108,48);
+    frame(ui.controls[VOLUME],112,532+extra,content-116,48);
+    frame(ui.unload,0,588+extra,content,26);
+    frame(ui.controls[UNLOAD_AFTER],0,620+extra,content,36);
+    frame(ui.fade,0,672+extra,content,26);
+    frame(ui.controls[FADE],0,704+extra,content,36);
+    frame(ui.sync,0,752+extra,content-68,44);
+    frame(ui.controls[SYNC_HIDDEN],content-55,758+extra,51,31);
+    row(APPLY,2,0,808+extra,content);
+    frame(ui.hint,0,862+extra,content,58);
+    frame(ui.credit,0,928+extra,content,48);
+    row(ABOUT,2,0,981+extra,content);
     bool about=ui.information==ABOUT,updates=ui.information==UPDATES;
     FLAG(ui.version,"setHidden:",!about && !updates);
-    frame(ui.version,0,1038,content,32);
+    frame(ui.version,0,1038+extra,content,32);
     FLAG(ui.about,"setHidden:",!about);
-    frame(ui.about,0,1078,content,108);
+    frame(ui.about,0,1078+extra,content,108);
     for (int i=AUTHOR;i<=CODE;i++) {
         FLAG(ui.controls[i],"setHidden:",!about);
-        frame(ui.controls[i],0,1192+(i-AUTHOR)*48,content,44);
+        frame(ui.controls[i],0,1192+extra+(i-AUTHOR)*48,content,44);
     }
     FLAG(ui.policy,"setHidden:",!updates);
     FLAG(ui.result,"setHidden:",!updates);
@@ -322,14 +346,14 @@ void mobile_size(void)
     for (int i=UPDATE_MODE;i<COUNT;i++) {
         if (!updates || i==UPDATE_MODE || i==UPDATE_GO) FLAG(ui.controls[i],"setHidden:",!updates);
     }
-    frame(ui.controls[UPDATE_MODE],0,1082,content,36);
-    frame(ui.policy,0,1124,content,74);
-    frame(ui.result,0,1203,content,126);
-    row(UPDATE_YES,2,0,1334,content);
-    frame(ui.controls[UPDATE_GO],0,1385,content-74,44);
-    frame(ui.controls[UPDATE_LATER],content-72,1385,72,44);
-    frame(ui.controls[RELEASES],0,updates ? 1437 : 1336,content,44);
-    Extent size={content,updates ? 1506 : about ? 1408 : ui.typing ? 1356 : 1052};
+    frame(ui.controls[UPDATE_MODE],0,1082+extra,content,36);
+    frame(ui.policy,0,1124+extra,content,74);
+    frame(ui.result,0,1203+extra,content,126);
+    row(UPDATE_YES,2,0,1334+extra,content);
+    frame(ui.controls[UPDATE_GO],0,1385+extra,content-74,44);
+    frame(ui.controls[UPDATE_LATER],content-72,1385+extra,72,44);
+    frame(ui.controls[RELEASES],0,updates ? 1437+extra : 1336+extra,content,44);
+    Extent size={content,updates ? 1506+extra : about ? 1408+extra : ui.typing ? 1356+extra : 1052+extra};
     A1(void,ui.scroll,"setContentSize:",Extent,size);
 }
 
@@ -387,6 +411,7 @@ void mobile_refresh(unsigned index)
     PUT(ui.seconds,"setText:",wd_string(seconds));
     PUT(ui.time,"setText:",wd_string(time));
     A1(void,ui.fit,"setSelectedSegmentIndex:",long,fit);
+    mobile_scale_update();
 }
 
 static long rows(Obj self,Sel cmd,Obj list,long section)
@@ -492,6 +517,11 @@ static void command(Obj self,Sel cmd,Obj view)
         information(action);
         return;
     }
+    if (action==UPSCALE || action==SCALE_TARGET || action==SCALE_DETAIL) {
+        mobile_scale(action);
+        return;
+    }
+    if (action==SCALE_START && mobile_scale_stop(false)) return;
     if (action==FADE || action==SYNC_HIDDEN) {
         long index=A0(long,ui.controls[FADE],"selectedSegmentIndex");
         if (index<0 || index>=FADE_COUNT) return;
@@ -567,6 +597,7 @@ static void command(Obj self,Sel cmd,Obj view)
     unsigned i=ui.row;
     switch (action) {
     case ADD: mobile_choose(false); return;
+    case SCALE_START: case SCALE_USE: mobile_scale(action); return;
     case EXPORT: mobile_share(false); return;
     case ORDER: album_order(&ui.draft,(int)A0(long,view,"selectedSegmentIndex")); break;
     case UP: if (album_move(&ui.draft,i,-1)) i--; break;

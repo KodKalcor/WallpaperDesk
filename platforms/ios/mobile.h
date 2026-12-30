@@ -7,6 +7,7 @@
 enum MobileCommand {
     EXAMPLES,PREVIOUS,PAUSE,NEXT,EXPAND,ADD,OPEN,EXPORT,ORDER,
     UP,DOWN,REPEAT,REMOVE,APPLY,SHARE,VOLUME,NEW_LIST,UNLOAD_AFTER,FADE,SYNC_HIDDEN,
+    UPSCALE,SCALE_TARGET,SCALE_DETAIL,SCALE_START,SCALE_USE,
     ABOUT,UPDATES,AUTHOR,PUBLISHER,CODE,RELEASES,UPDATE_MODE,UPDATE_GO,UPDATE_LATER,
     UPDATE_YES,UPDATE_NO,COUNT
 };
@@ -14,12 +15,12 @@ typedef struct {
     Obj scene,window,controller,root,delegate;
     Obj title,preview,status,scroll,list,header,caption,credit,level,hint;
     Obj controls[COUNT],seconds,time,fit,unload,fade,sync;
-    Obj version,about,policy,result;
+    Obj version,about,policy,result,scale_hint;
     Obj documents,examples,current;
     WdOptions draft;
     unsigned row;
     int information;
-    bool active,paused,expanded,picking_plan,connected,busy,typing;
+    bool active,paused,expanded,picking_plan,connected,busy,typing,scale_open;
 } Mobile;
 
 extern Mobile ui;
@@ -39,6 +40,9 @@ void mobile_size(void);
 void mobile_run(bool remember);
 void mobile_activity(void);
 void mobile_updates_active(void);
+void mobile_scale_update(void);
+void mobile_scale(int action);
+bool mobile_scale_stop(bool disconnect);
 void mobile_choose(bool plan);
 void mobile_share(bool frame);
 void mobile_picked(Obj self,Sel selector,Obj picker,Obj urls);

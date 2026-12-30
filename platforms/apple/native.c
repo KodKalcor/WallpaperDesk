@@ -102,6 +102,11 @@ Box wd_box(Obj obj,const char *selector)
     LARGE(Box,obj,selector)
 }
 
+WdTransform wd_transform_of(Obj obj,const char *selector)
+{
+    LARGE(WdTransform,obj,selector)
+}
+
 MediaTime wd_time_of(Obj obj,const char *selector)
 {
     LARGE(MediaTime,obj,selector)
@@ -121,6 +126,18 @@ Obj wd_file_url(const char *path)
 {
     Obj file=wd_string(path);
     return file ? A1(Obj,CLS("NSURL"),"fileURLWithPath:",Obj,file) : nullptr;
+}
+
+Obj wd_media_asset(const char *path)
+{
+    Obj url=path && *path=='/' ? wd_file_url(path) : nullptr;
+    Obj key=wd_constant("AVURLAssetReferenceRestrictionsKey");
+    // AVAssetReferenceRestrictionForbidAll confines every referenced
+    // media track to the selected local container.
+    Obj value=A1(Obj,CLS("NSNumber"),"numberWithUnsignedLong:",unsigned long,0xffff);
+    if (!url || !key || !value) return nullptr;
+    Obj options=A2(Obj,CLS("NSDictionary"),"dictionaryWithObject:forKey:",Obj,value,Obj,key);
+    return options ? A2(Obj,CLS("AVURLAsset"),"URLAssetWithURL:options:",Obj,url,Obj,options) : nullptr;
 }
 
 Obj wd_keep(Obj obj) { return GET(obj,"retain"); }

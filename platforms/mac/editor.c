@@ -365,7 +365,7 @@ static void export_tick(void *context)
         bool success=export_job.result==WD_EXPORT_READY;
         PUT(mac.upscale,"setTitle:",wd_string(success ? "Копия готова" : "Апскейл видео"));
         PUT(mac.upscale,"setToolTip:",wd_string(success ? export_job.work.path :
-            "Создать отдельное видео с помощью FFmpeg"));
+            "Создать отдельную копию видео на этом Mac"));
         mac_info(success && export_job.work.cached ? "Использована готовая копия" : wd_export_message(export_job.result));
         int i=mac.selected;
         FLAG(mac.upscale,"setEnabled:",success || (i>=0 && (unsigned)i<mac.draft.plan.deck.count && mac.draft.video[i]));
@@ -414,14 +414,14 @@ static void upscale(void)
         free(export_job.work.path);
         export_job.work.path=nullptr;
         PUT(mac.upscale,"setTitle:",wd_string("Апскейл видео"));
-        PUT(mac.upscale,"setToolTip:",wd_string("Создать отдельное видео с помощью FFmpeg"));
+        PUT(mac.upscale,"setToolTip:",wd_string("Создать отдельную копию видео на этом Mac"));
         reload(i);
         return;
     }
     if (i<0 || (unsigned)i>=plan->deck.count || !mac.draft.video[i] || !plan->paths[i]) return;
     Obj alert=NEW("NSAlert");
     PUT(alert,"setMessageText:",wd_string("Апскейл видео"));
-    PUT(alert,"setInformativeText:",wd_string("FFmpeg создаст копию MP4 на этом компьютере. Оригинал сохранится."));
+    PUT(alert,"setInformativeText:",wd_string("На этом Mac будет создана копия MP4. Оригинал сохранится. Для некоторых форматов нужен FFmpeg."));
     (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Создать копию"));
     (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Отмена"));
     Obj panel=A1(Obj,GET(CLS("NSView"),"alloc"),"initWithFrame:",Box,box(0,0,310,72));
@@ -630,7 +630,7 @@ static void create_editor(void)
     Obj system=button("Установить фото в macOS",SYSTEM_PHOTO,box(19,23,244,36));
     PUT(system,"setToolTip:",wd_string("Поменять системный фон. Фотография останется после закрытия приложения."));
     mac.upscale=button("Апскейл видео",UPSCALE,box(270,23,191,36));
-    PUT(mac.upscale,"setToolTip:",wd_string("Создать отдельное видео с помощью FFmpeg"));
+    PUT(mac.upscale,"setToolTip:",wd_string("Создать отдельную копию видео на этом Mac"));
     button("Просмотр",PREVIEW,box(510,23,138,36));
     Obj start=button("Применить обои",APPLY,box(651,23,184,36));
     PUT(start,"setKeyEquivalent:",wd_string("\r"));

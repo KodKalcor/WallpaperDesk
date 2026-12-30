@@ -490,7 +490,8 @@ static bool callback_class(void)
 
 int main(int argc,char **argv)
 {
-    if (argc>1 && !strcmp(argv[1],"--upscale")) return wd_export_cli(argc,argv);
+    if (argc>1 && !strcmp(argv[1],"--upscale"))
+        return wd_apple_init() ? wd_export_cli(argc,argv) : 1;
     if (argc==2 && !strcmp(argv[1],"--check-updates")) {
         if (!wd_apple_init()) return 1;
         Obj pool=NEW("NSAutoreleasePool");

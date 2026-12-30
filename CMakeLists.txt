@@ -26,6 +26,10 @@ if(BUILD_TESTING)
         target_include_directories(wd_stage_test PRIVATE tests/apple platforms/apple platforms/posix)
         target_link_libraries(wd_stage_test PRIVATE wd_core)
         add_test(NAME stage_simulation COMMAND wd_stage_test)
+        add_executable(wd_avexport_test tests/apple/avexport.c)
+        target_include_directories(wd_avexport_test PRIVATE platforms/apple platforms/posix)
+        target_link_libraries(wd_avexport_test PRIVATE wd_scale)
+        add_test(NAME avexport_simulation COMMAND wd_avexport_test)
         foreach(platform mac ios)
             add_executable(wd_${platform}_approvals tests/apple/approvals.c)
             target_include_directories(wd_${platform}_approvals PRIVATE tests/apple platforms/apple platforms/posix)
@@ -40,10 +44,10 @@ if(NOT WIN32)
     if(APPLE)
         add_library(wd_apple STATIC platforms/posix/options.c platforms/apple/album.c
             platforms/apple/native.c platforms/apple/stage.c platforms/apple/net.c platforms/apple/updates.c
-            platforms/posix/local.c platforms/posix/release.c)
+            platforms/posix/local.c platforms/posix/release.c platforms/posix/export.c platforms/apple/avexport.c)
         target_include_directories(wd_apple PUBLIC platforms/posix platforms/apple)
-        target_link_libraries(wd_apple PUBLIC wd_core)
-        target_compile_options(wd_apple PRIVATE -Wall -Wextra -Wpedantic)
+        target_link_libraries(wd_apple PUBLIC wd_core wd_scale)
+        target_compile_options(wd_apple PRIVATE -Wall -Wextra -Wpedantic -fblocks)
         if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
             configure_file(platforms/mac/Info.plist.in macos-Info.plist @ONLY)
             file(GLOB WD_EXAMPLES CONFIGURE_DEPENDS examples/*.png examples/*.mp4 examples/*.wdlist)
@@ -54,7 +58,6 @@ if(NOT WIN32)
             set_target_properties(wallpaperdesk PROPERTIES OUTPUT_NAME WallpaperDesk
                 MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/macos-Info.plist"
                 XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "io.github.kodkalcor.wallpaperdesk")
-            target_sources(wallpaperdesk PRIVATE platforms/posix/export.c)
             target_link_libraries(wallpaperdesk PRIVATE wd_apple wd_scale)
             target_compile_options(wallpaperdesk PRIVATE -Wall -Wextra -Wpedantic)
             install(TARGETS wallpaperdesk BUNDLE DESTINATION .)
@@ -66,7 +69,7 @@ if(NOT WIN32)
             set_source_files_properties(platforms/ios/Assets.xcassets platforms/ios/PrivacyInfo.xcprivacy
                 LICENSE PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
             add_executable(wallpaperdesk MACOSX_BUNDLE platforms/ios/main.c platforms/ios/editor.c
-                platforms/ios/share.c platforms/ios/files.c platforms/ios/Assets.xcassets
+                platforms/ios/share.c platforms/ios/files.c platforms/ios/enlarge.c platforms/ios/Assets.xcassets
                 platforms/ios/PrivacyInfo.xcprivacy LICENSE ${WD_EXAMPLES})
             set_target_properties(wallpaperdesk PROPERTIES OUTPUT_NAME WallpaperDesk
                 MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/ios-Info.plist"
@@ -76,7 +79,8 @@ if(NOT WIN32)
                 XCODE_ATTRIBUTE_SUPPORTS_MACCATALYST NO)
             target_link_libraries(wallpaperdesk PRIVATE wd_apple "-framework UIKit"
                 "-framework UniformTypeIdentifiers" "-framework Foundation" "-framework AVFoundation"
-                "-framework QuartzCore" "-framework ImageIO" "-framework CoreGraphics" "-framework Security")
+                "-framework QuartzCore" "-framework ImageIO" "-framework CoreGraphics" "-framework Security"
+                "-framework CoreMedia" "-framework CoreVideo")
             target_compile_options(wallpaperdesk PRIVATE -Wall -Wextra -Wpedantic)
         endif()
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")

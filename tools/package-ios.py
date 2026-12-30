@@ -13,10 +13,10 @@ privacy = "platforms/ios/PrivacyInfo.xcprivacy"
 assets = "platforms/ios/Assets.xcassets"
 icon = assets + "/AppIcon.appiconset"
 sources = {
-    "src": "core playlist deck plan update",
-    "platforms/posix": "options local release",
-    "platforms/apple": "album native stage net updates",
-    "platforms/ios": "main editor files share",
+    "src": "core playlist deck plan update upscale",
+    "platforms/posix": "options local release export",
+    "platforms/apple": "album native stage net updates avexport",
+    "platforms/ios": "main editor files share enlarge",
 }
 code = [f"{folder}/{name}.c" for folder, names in sources.items() for name in names.split()]
 headers = [p[:-1] + "h" for p in code if (root / (p[:-1] + "h")).exists()]
@@ -75,14 +75,14 @@ resources = [reference("examples", "folder"), reference(assets, "folder.assetcat
              reference(privacy, "text.xml"), reference("LICENSE", "text")]
 frameworks = [reference(f"System/Library/Frameworks/{x}.framework", "wrapper.framework", "SDKROOT")
               for x in ["Foundation", "UIKit", "UniformTypeIdentifiers", "CoreGraphics",
-                        "ImageIO", "AVFoundation", "QuartzCore", "Security"]]
+                      "ImageIO", "AVFoundation", "QuartzCore", "Security", "CoreMedia", "CoreVideo"]]
 product = add("PBXFileReference", explicitFileType="wrapper.application", includeInIndex=0,
               path="WallpaperDesk.app", sourceTree="BUILT_PRODUCTS_DIR")
 tree = group("WallpaperDesk", [group("Sources", units + includes),
                                group("Resources", resources + [reference(info, "text.plist.xml")]),
                                group("Frameworks", frameworks), group("Products", [product])])
 project_config = configuration_list(SDKROOT="iphoneos", IPHONEOS_DEPLOYMENT_TARGET="16.0",
-                                    GCC_C_LANGUAGE_STANDARD="c23", CLANG_ENABLE_MODULES="YES",
+                                    GCC_C_LANGUAGE_STANDARD="c23", CLANG_ENABLE_MODULES="YES", OTHER_CFLAGS=["$(inherited)", "-fblocks"],
                                     ENABLE_STRICT_OBJC_MSGSEND="YES")
 target_config = configuration_list(
     PRODUCT_NAME="WallpaperDesk", PRODUCT_BUNDLE_IDENTIFIER="io.github.kodkalcor.wallpaperdesk",
