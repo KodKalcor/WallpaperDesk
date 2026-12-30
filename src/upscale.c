@@ -16,10 +16,14 @@ typedef struct {
     Kernel *horizontal,*vertical;
 } Filter;
 
+typedef struct { uint8_t low,high; } Bounds;
+
 struct WdUpscale {
     Filter luma,chroma;
     int16_t *rows;
     uint8_t *lines;
+    uint16_t *index;
+    Bounds *cells,*bounds;
     int w,h,width,height;
     WdDetail detail;
 };
@@ -125,6 +129,9 @@ void wd_upscale_free(WdUpscale *p)
     free(p->chroma.vertical);
     free(p->rows);
     free(p->lines);
+    free(p->index);
+    free(p->cells);
+    free(p->bounds);
     free(p);
 }
 
@@ -140,11 +147,19 @@ WdUpscale *wd_upscale_new(int w,int h,int width,int height,WdDetail detail)
     p->luma=(Filter){coefficients(w,width),coefficients(h,height)};
     p->chroma=(Filter){coefficients(w/2,width/2),coefficients(h/2,height/2)};
     p->rows=malloc((size_t)width*TAPS*sizeof(*p->rows));
-    p->lines=malloc((size_t)width*3);
-    if (!p->rows || !p->lines || !p->luma.horizontal || !p->luma.vertical ||
+    p->lines=malloc((size_t)(width+2)*3);
+    p->index=malloc((size_t)width*sizeof(*p->index));
+    p->cells=malloc((size_t)(w+1)*sizeof(*p->cells));
+    p->bounds=malloc((size_t)width*sizeof(*p->bounds));
+    if (!p->rows || !p->lines || !p->index || !p->cells || !p->bounds ||
+        !p->luma.horizontal || !p->luma.vertical ||
         !p->chroma.horizontal || !p->chroma.vertical) {
         wd_upscale_free(p);
         return nullptr;
+    }
+    for (int x=0;x<width;x++) {
+        const uint16_t *at=p->luma.horizontal[x].at;
+        p->index[x]=at[2]==at[3] && at[2] ? (uint16_t)w : at[3];
     }
     return p;
 }
@@ -154,7 +169,17 @@ static inline uint8_t clamp(int value)
     return (uint8_t)(value<0 ? 0 : value>255 ? 255 : value);
 }
 
-static void horizontal(const Kernel *filters,const uint8_t *src,int16_t *row,int width,int channels)
+// Compile the same integer kernels twice on Windows x86. The generic path
+// keeps the platform's minimum ISA. Only call the AVX2 variant after the
+// compiler runtime has checked both CPU features and OS vector support.
+#if defined(_WIN32) && defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__)) && !defined(WD_BASELINE_SCALE)
+#define WD_VECTOR_SCALE 1
+#define KERNEL [[gnu::always_inline]] static inline
+#else
+#define KERNEL static inline
+#endif
+
+KERNEL void horizontal(const Kernel *filters,const uint8_t *src,int16_t *row,int width,int channels)
 {
     for (int x=0;x<width;x+=channels,filters++) {
         int a=0,b=0;
@@ -168,7 +193,56 @@ static void horizontal(const Kernel *filters,const uint8_t *src,int16_t *row,int
     }
 }
 
-static void vertical(const int16_t *const rows[TAPS],const int16_t k[TAPS],
+static inline int16_t convolve(const int16_t *k,const uint8_t *s,int c)
+{
+    int v=k[0]*s[0]+k[1]*s[c]+k[2]*s[2*c]+k[3]*s[3*c]+k[4]*s[4*c]+k[5]*s[5*c];
+    return (int16_t)((v+128)>>8);
+}
+
+// At 2x every source pixel contributes the same two phases. Away from the
+// six boundary samples both windows are contiguous, one pixel apart.
+KERNEL void double_row(const Kernel *f,const uint8_t *restrict src,int16_t *restrict row,
+                       int width,int channels)
+{
+    int n=width/channels;
+    horizontal(f,src,row,6*channels,channels);
+    const int16_t *a=f[6].coefficient,*b=f[7].coefficient;
+    if (channels==1) {
+        for (int i=0;i<n/2-6;i++) {
+            row[6+i*2]=convolve(a,src+i,1);
+            row[7+i*2]=convolve(b,src+i+1,1);
+        }
+    } else for (int i=0;i<n/2-6;i++) {
+        row[12+i*4]=convolve(a,src+i*2,2);
+        row[13+i*4]=convolve(a,src+i*2+1,2);
+        row[14+i*4]=convolve(b,src+i*2+2,2);
+        row[15+i*4]=convolve(b,src+i*2+3,2);
+    }
+    horizontal(f+n-6,src,row+width-6*channels,6*channels,channels);
+}
+
+// 720p to 1080p and 360p to 1080p have three repeating luma phases.
+// Leave the first and last three groups to the clamped boundary kernel.
+KERNEL void triple_phase(const Kernel *f,const uint8_t *restrict src,int16_t *restrict row,
+                         int width,int step)
+{
+    horizontal(f,src,row,9,1);
+    const int16_t *a=f[9].coefficient,*b=f[10].coefficient,*c=f[11].coefficient;
+    if (step==1) {
+        for (int i=0;i<width/3-6;i++) {
+            row[9+i*3]=convolve(a,src+i,1);
+            row[10+i*3]=convolve(b,src+i+1,1);
+            row[11+i*3]=convolve(c,src+i+1,1);
+        }
+    } else for (int i=0;i<width/3-6;i++) {
+        row[9+i*3]=convolve(a,src+2*i+3,1);
+        row[10+i*3]=convolve(b,src+2*i+4,1);
+        row[11+i*3]=convolve(c,src+2*i+5,1);
+    }
+    horizontal(f+width-9,src,row+width-9,9,1);
+}
+
+KERNEL void vertical(const int16_t *const rows[TAPS],const int16_t k[TAPS],
                      uint8_t *restrict dst,int width)
 {
     for (int x=0;x<width;x++) {
@@ -181,31 +255,59 @@ static void vertical(const int16_t *const rows[TAPS],const int16_t k[TAPS],
 static inline int least(int a,int b) { return a<b ? a : b; }
 static inline int most(int a,int b) { return a>b ? a : b; }
 
-// Limit ringing against the source cell. Restrict detail enhancement to
-// luma, suppress small changes in flat areas and cap strong-edge gain.
-static void finish(const WdUpscale *p,int y,const uint8_t *in,size_t stride,uint8_t *dst)
+// A source cell can cover many output samples. Derive its anti-ringing
+// limits only once, then reuse the expanded row until the cell changes.
+static inline Bounds limits(int a,int b,int c,int d)
 {
-    int w=p->width;
-    const uint8_t *row=p->lines+(y%3)*w;
-    const uint8_t *above=y ? p->lines+((y+2)%3)*w : row;
-    const uint8_t *below=y+1<p->height ? p->lines+((y+1)%3)*w : row;
-    const uint8_t *a=in+p->luma.vertical[y].at[2]*stride;
-    const uint8_t *b=in+p->luma.vertical[y].at[3]*stride;
-    int strength=(int)p->detail;
+    int low=least(least(a,b),least(c,d)),high=most(most(a,b),most(c,d));
+    int margin=1+(high-low)/24;
+    return (Bounds){clamp(low-margin),clamp(high+margin)};
+}
+
+KERNEL void expand(Bounds *restrict cells,Bounds *restrict bounds,const uint16_t *index,
+                   const uint8_t *a,const uint8_t *b,int source,int width)
+{
+    cells[0]=limits(a[0],a[0],b[0],b[0]);
+    for (int x=1;x<source;x++) cells[x]=limits(a[x-1],a[x],b[x-1],b[x]);
+    cells[source]=limits(a[source-1],a[source-1],b[source-1],b[source-1]);
+    for (int x=0;x<width;x++) bounds[x]=cells[index[x]];
+}
+
+KERNEL void enhance(const Bounds *bounds,const uint8_t *row,const uint8_t *above,const uint8_t *below,
+                    int w,int strength,uint8_t *restrict dst)
+{
+    if (!strength) {
+        for (int x=0;x<w;x++)
+            dst[x]=(uint8_t)least(bounds[x].high,most(bounds[x].low,row[x]));
+        return;
+    }
     for (int x=0;x<w;x++) {
-        int i=p->luma.horizontal[x].at[2],j=p->luma.horizontal[x].at[3];
-        int low=least(least(a[i],a[j]),least(b[i],b[j]));
-        int high=most(most(a[i],a[j]),most(b[i],b[j]));
-        int margin=1+(high-low)/24;
         int value=row[x];
-        int laplace=4*value-above[x]-below[x]-row[x ? x-1 : 0]-row[x+1<w ? x+1 : x];
+        int laplace=4*value-above[x]-below[x]-row[x-1]-row[x+1];
         int detail=least(12,most(0,abs(laplace)-5)*strength/8);
         value+=laplace<0 ? -detail : detail;
-        dst[x]=clamp(least(high+margin,most(low-margin,value)));
+        dst[x]=(uint8_t)least(bounds[x].high,most(bounds[x].low,value));
     }
 }
 
-static void plane(WdUpscale *p,const uint8_t *in,size_t stride,uint8_t *out,bool chroma)
+static uint8_t *line(const WdUpscale *p,int y)
+{
+    return p->lines+1+(y%3)*(p->width+2);
+}
+
+KERNEL void finish(const WdUpscale *p,int y,const uint8_t *in,size_t stride,uint8_t *dst)
+{
+    const uint16_t *at=p->luma.vertical[y].at;
+    if (!y || at[2]!=p->luma.vertical[y-1].at[2] || at[3]!=p->luma.vertical[y-1].at[3])
+        expand(p->cells,p->bounds,p->index,in+at[2]*stride,in+at[3]*stride,p->w,p->width);
+    uint8_t *row=line(p,y);
+    row[-1]=row[0];
+    row[p->width]=row[p->width-1];
+    enhance(p->bounds,row,y ? line(p,y-1) : row,y+1<p->height ? line(p,y+1) : row,
+            p->width,(int)p->detail,dst);
+}
+
+KERNEL void plane(WdUpscale *p,const uint8_t *in,size_t stride,uint8_t *out,bool chroma)
 {
     int width=p->width,height=chroma ? p->height/2 : p->height;
     const Filter *f=chroma ? &p->chroma : &p->luma;
@@ -214,27 +316,49 @@ static void plane(WdUpscale *p,const uint8_t *in,size_t stride,uint8_t *out,bool
         const Kernel *k=&f->vertical[y];
         const int16_t *rows[TAPS];
         for (int j=0;j<TAPS;j++) {
-            int line=k->at[j],slot=line%TAPS;
+            int source=k->at[j],slot=source%TAPS;
             int16_t *row=p->rows+slot*width;
-            if (cache[slot]!=line) {
-                horizontal(f->horizontal,in+line*stride,row,width,chroma ? 2 : 1);
-                cache[slot]=line;
+            if (cache[slot]!=source) {
+                if (width==p->w*2 && width>=32)
+                    double_row(f->horizontal,in+source*stride,row,width,chroma ? 2 : 1);
+                else if (!chroma && width>=36 && (width==p->w*3 || width*2==p->w*3))
+                    triple_phase(f->horizontal,in+source*stride,row,width,width==p->w*3 ? 1 : 2);
+                else horizontal(f->horizontal,in+source*stride,row,width,chroma ? 2 : 1);
+                cache[slot]=source;
             }
             rows[j]=row;
         }
-        vertical(rows,k->coefficient,chroma ? out+y*width : p->lines+(y%3)*width,width);
+        vertical(rows,k->coefficient,chroma ? out+y*width : line(p,y),width);
         if (!chroma && y) finish(p,y-1,in,stride,out+(y-1)*width);
     }
     if (!chroma) finish(p,height-1,in,stride,out+(height-1)*width);
 }
+
+static void filter_frame(WdUpscale *p,const uint8_t *y,const uint8_t *uv,size_t stride,uint8_t *out)
+{
+    plane(p,y,stride,out,false);
+    plane(p,uv,stride,out+p->width*p->height,true);
+}
+
+#ifdef WD_VECTOR_SCALE
+[[gnu::target("avx2")]] static void filter_avx2(WdUpscale *p,const uint8_t *y,const uint8_t *uv,
+                                               size_t stride,uint8_t *out)
+{
+    plane(p,y,stride,out,false);
+    plane(p,uv,stride,out+p->width*p->height,true);
+}
+#endif
 
 bool wd_upscale_nv12(WdUpscale *p,const uint8_t *y,const uint8_t *uv,size_t stride,
                      uint8_t *packed,size_t capacity)
 {
     if (!p || !y || !uv || !packed || stride<(unsigned)p->w || stride>SIZE_MAX/(unsigned)p->h ||
         capacity<(size_t)p->width*p->height*3/2) return false;
-    plane(p,y,stride,packed,false);
-    plane(p,uv,stride,packed+p->width*p->height,true);
+#ifdef WD_VECTOR_SCALE
+    if (__builtin_cpu_supports("avx2")) filter_avx2(p,y,uv,stride,packed);
+    else
+#endif
+    filter_frame(p,y,uv,stride,packed);
     return true;
 }
 

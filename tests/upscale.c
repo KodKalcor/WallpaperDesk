@@ -5,6 +5,37 @@
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr,"upscale:%d %s\n",__LINE__,#test); return 1; } } while (0)
 
+// Repeating phases on both sides of the short-row boundary, padded inputs,
+// both chroma channels and all sharpening settings. Fingerprint the entire
+// result so a vectorized path cannot change rounding or read stale edges.
+static int phases(void)
+{
+    uint64_t check=0;
+    uint32_t random=0x5b4aa9d1;
+    uint8_t input[144*36*3/2],output[384*72*3/2];
+    for (int ratio=0;ratio<3;ratio++) for (int w=2;w<=128;w+=2) {
+        if (ratio==2 && (w%4)) continue;
+        int target=ratio==0 ? 2*w : ratio==1 ? 3*w : 3*w/2;
+        int h=2+2*(w%18),stride=w+11;
+        size_t length=(size_t)target*(2*h)*3/2;
+        for (int mode=0;mode<WD_DETAIL_COUNT;mode++) {
+            WdUpscale *p=wd_upscale_new(w,h,target,2*h,(WdDetail)mode);
+            CHECK(p);
+            for (int turn=0;turn<2;turn++) {
+                for (int i=0;i<stride*h*3/2;i++) {
+                    random=random*1664525u+1013904223u;
+                    input[i]=(uint8_t)(random>>24);
+                }
+                CHECK(wd_upscale_nv12(p,input,input+stride*h,stride,output,length));
+                for (size_t i=0;i<length;i++) check=check*257+output[i];
+            }
+            wd_upscale_free(p);
+        }
+    }
+    CHECK(check==UINT64_C(0xdaa9ee3a4ae9b36a));
+    return 0;
+}
+
 #ifdef _WIN32
 int wmain(void)
 #else
@@ -12,6 +43,7 @@ int main(void)
 #endif
 {
     int w,h;
+    CHECK(!phases());
     CHECK(wd_scale_dimensions(640,360,WD_SCALE_FHD,&w,&h) && w==1920 && h==1080);
     CHECK(wd_scale_dimensions(480,640,WD_SCALE_QHD,&w,&h) && w==1440 && h==1920);
     CHECK(wd_scale_dimensions(360,640,WD_SCALE_UHD,&w,&h) && w==2160 && h==3840);
@@ -83,6 +115,6 @@ int main(void)
         free(input);
         free(out);
     }
-    puts("NV12 dimensions, planar and interleaved YUV, rotation, 399 padded frames and edges OK");
+    puts("NV12 dimensions, planar and interleaved YUV, rotation, 960 phase checks, 399 padded frames and edges OK");
     return 0;
 }
