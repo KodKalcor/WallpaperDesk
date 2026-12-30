@@ -3,6 +3,15 @@
 #include <X11/Xatom.h>
 #include <X11/extensions/shape.h>
 #include <X11/extensions/Xinerama.h>
+#if __has_include(<X11/extensions/Xcomposite.h>) && __has_include(<X11/extensions/Xrender.h>)
+#include <X11/extensions/Xcomposite.h>
+#include <X11/extensions/Xrender.h>
+#define WD_X_BLEND 1
+#define COMPOSITE_API(F) F(XCompositeQueryExtension) F(XCompositeQueryVersion) \
+    F(XCompositeRedirectWindow) F(XCompositeUnredirectWindow) F(XCompositeNameWindowPixmap)
+#define RENDER_API(F) F(XRenderQueryVersion) F(XRenderFindVisualFormat) F(XRenderCreatePicture) \
+    F(XRenderFreePicture) F(XRenderCreateSolidFill) F(XRenderComposite)
+#endif
 #include <Imlib2.h>
 #include "shared.h"
 #include <fcntl.h>
@@ -19,7 +28,7 @@
     F(XGetWindowProperty) F(XGetWindowAttributes) F(XTranslateCoordinates) F(XSetErrorHandler) \
     F(XLowerWindow) F(XMapWindow) F(XRaiseWindow) F(XCreateSimpleWindow) F(XDestroyWindow) \
     F(XChangeWindowAttributes) F(XMoveResizeWindow) F(XSync) F(XCreatePixmap) F(XFreePixmap) F(XSetWindowBackgroundPixmap) \
-    F(XClearWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) F(XGetGeometry)
+    F(XClearWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) F(XGetGeometry) F(XFlush)
 #define SHAPE_API(F) F(XShapeQueryExtension) F(XShapeCombineRectangles)
 #define SCREEN_API(F) F(XineramaQueryScreens) F(XineramaIsActive)
 #define IMAGE_API(F) F(imlib_load_image_without_cache) \
@@ -34,6 +43,10 @@ static struct {
     SHAPE_API(DECLARE)
     SCREEN_API(DECLARE)
     IMAGE_API(DECLARE)
+#ifdef WD_X_BLEND
+    COMPOSITE_API(DECLARE)
+    RENDER_API(DECLARE)
+#endif
 } api;
 
 static Display *display;
@@ -272,9 +285,121 @@ bool wd_x_connect_layer(unsigned long layer)
     return true;
 }
 
+// A wallpaper is one desktop window with two child windows. Redirect only
+// these children, not the desktop or other clients. The server composes its
+// own pixmaps directly. No screenshots or XGetImage transfers are required.
+#ifdef WD_X_BLEND
+static struct {
+    Window a,b,overlay;
+    Pixmap map[3];
+    Picture paint[3];
+    bool disabled;
+} mix;
+static bool blend_error;
+static XErrorHandler blend_previous;
+
+static int blend_failure(Display *d,XErrorEvent *error)
+{
+    if (d!=display) return blend_previous ? blend_previous(d,error) : 0;
+    blend_error=true;
+    return 0;
+}
+
+static bool load_blend(void)
+{
+    void *lib=library("libXcomposite.so.1","libXcomposite.so");
+    if (!lib) return false;
+    COMPOSITE_API(LOAD)
+    lib=library("libXrender.so.1","libXrender.so");
+    if (!lib) return false;
+    RENDER_API(LOAD)
+    int event,error,major,minor;
+    if (!api.XCompositeQueryExtension(display,&event,&error) ||
+        !api.XCompositeQueryVersion(display,&major,&minor) || (!major && minor<2)) return false;
+    return api.XRenderQueryVersion(display,&major,&minor) && (major>0 || minor>=10);
+}
+
+static void end_blend(void)
+{
+    if (!mix.a) return;
+    XErrorHandler old=api.XSetErrorHandler(blend_failure);
+    if (mix.overlay && desktop) api.XDestroyWindow(display,mix.overlay);
+    for (unsigned i=0;i<3;i++) {
+        if (mix.paint[i]) api.XRenderFreePicture(display,mix.paint[i]);
+        if (mix.map[i]) api.XFreePixmap(display,mix.map[i]);
+    }
+    api.XCompositeUnredirectWindow(display,mix.a,CompositeRedirectAutomatic);
+    api.XCompositeUnredirectWindow(display,mix.b,CompositeRedirectAutomatic);
+    api.XSync(display,False);
+    api.XSetErrorHandler(old);
+    mix=(typeof(mix)){};
+}
+
+static bool begin_blend(Window bottom,Window top)
+{
+    static bool tried,loaded;
+    if (!tried) { tried=true; loaded=load_blend(); }
+    if (!loaded || !desktop || !bottom || !top || bottom==top) return false;
+    int screen=DefaultScreen(display);
+    XRenderPictFormat *visual=api.XRenderFindVisualFormat(display,DefaultVisual(display,screen));
+    if (!visual) return false;
+    api.XSync(display,False);
+    blend_error=false;
+    blend_previous=api.XSetErrorHandler(blend_failure);
+    mix.a=bottom;
+    mix.b=top;
+    for (unsigned i=0;i<2;i++) {
+        Window id=i ? top : bottom;
+        api.XCompositeRedirectWindow(display,id,CompositeRedirectAutomatic);
+        mix.map[i]=api.XCompositeNameWindowPixmap(display,id);
+    }
+    mix.map[2]=api.XCreatePixmap(display,desktop,(unsigned)bounds.w,(unsigned)bounds.h,
+                                (unsigned)DefaultDepth(display,screen));
+    for (unsigned i=0;i<3;i++) mix.paint[i]=api.XRenderCreatePicture(display,mix.map[i],visual,0,nullptr);
+    mix.overlay=api.XCreateSimpleWindow(display,desktop,0,0,(unsigned)bounds.w,(unsigned)bounds.h,0,0,0);
+    api.XSetWindowBackgroundPixmap(display,mix.overlay,mix.map[2]);
+    api.XSync(display,False);
+    if (blend_error) end_blend();
+    api.XSetErrorHandler(blend_previous);
+    return mix.overlay!=None;
+}
+
+bool wd_x_blend(unsigned long bottom,unsigned long top,unsigned weight)
+{
+    if (!display || !desktop || mix.disabled) return false;
+    bool first=bottom!=mix.a || top!=mix.b;
+    if (first) {
+        end_blend();
+        if (!begin_blend(bottom,top)) {
+            mix.disabled=true;
+            fputs("X11: XComposite and XRender are required for image blending.\n",stderr);
+            return false;
+        }
+    }
+    XRenderColor color={.alpha=(unsigned short)(weight>=WD_UNITY ? 65535 : weight)};
+    Picture mask=api.XRenderCreateSolidFill(display,&color);
+    unsigned w=(unsigned)bounds.w,h=(unsigned)bounds.h;
+    api.XRenderComposite(display,PictOpSrc,mix.paint[0],None,mix.paint[2],0,0,0,0,0,0,w,h);
+    api.XRenderComposite(display,PictOpOver,mix.paint[1],mask,mix.paint[2],0,0,0,0,0,0,w,h);
+    api.XRenderFreePicture(display,mask);
+    if (first) api.XMapWindow(display,mix.overlay);
+    else api.XClearWindow(display,mix.overlay);
+    api.XFlush(display);
+    return true;
+}
+#else
+static void end_blend(void) {}
+bool wd_x_blend(unsigned long bottom,unsigned long top,unsigned weight)
+{
+    (void)bottom; (void)top; (void)weight;
+    return false;
+}
+#endif
+
 void wd_x_close(void)
 {
     if (display) {
+        end_blend();
         if (desktop) api.XDestroyWindow(display,desktop);
         api.XCloseDisplay(display);
     }
@@ -367,6 +492,7 @@ void wd_x_raise(unsigned long layer)
 {
     if (desktop && layer) {
         api.XRaiseWindow(display,layer);
+        end_blend();
         api.XSync(display,False);
     }
 }
@@ -374,6 +500,7 @@ void wd_x_raise(unsigned long layer)
 void wd_x_drop(unsigned long layer)
 {
     if (desktop && layer) {
+        end_blend();
         api.XDestroyWindow(display,layer);
         api.XSync(display,False);
     }

@@ -10,6 +10,7 @@ unsigned long wd_x_layer(void);
 unsigned long wd_x_video_window(unsigned long layer);
 bool wd_x_video_fit(unsigned long child,int width,int height,WdFit mode);
 void wd_x_raise(unsigned long layer);
+bool wd_x_blend(unsigned long bottom,unsigned long top,unsigned weight);
 void wd_x_drop(unsigned long layer);
 bool wd_x_photo(unsigned long layer,const char *path,WdFit mode);
 bool wd_photo_pixels(const char *path,WdFit mode,int width,int height,uint32_t *pixels);
