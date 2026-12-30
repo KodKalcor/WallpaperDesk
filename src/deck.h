@@ -13,6 +13,7 @@ typedef struct {
     WdStep steps[WD_STEPS];
     WdSequence sequence;
     WdTimer timer;
+    uint64_t duration;
     unsigned count, attempts;
     int scheduled, direction;
     bool prepared, finished;
@@ -28,3 +29,8 @@ int wd_deck_skip(WdDeck *deck);
 int wd_deck_tick(WdDeck *deck,uint64_t now,unsigned local_ms,bool active);
 void wd_deck_ready(WdDeck *deck,bool video,uint64_t media_ms,uint64_t now,unsigned local_ms);
 int wd_deck_wait(const WdDeck *deck,uint64_t now);
+int wd_deck_delay(const WdDeck *deck,uint64_t now,unsigned fade_ms);
+int wd_deck_cue(WdDeck *deck,WdBlend *mix,uint64_t now,unsigned local_ms,unsigned fade_ms);
+uint64_t wd_deck_duration(const WdDeck *deck,bool video,uint64_t media_ms);
+void wd_deck_accept(WdDeck *deck,bool video,uint64_t media_ms,uint64_t now,unsigned local_ms,
+                    unsigned played_ms);

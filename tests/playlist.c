@@ -63,6 +63,25 @@ int main(void)
     list[1].minute=1440;
     CHECK(!wd_steps_valid(list,3,WD_LOOP));
     CHECK(wd_schedule(list,3,1000,&until)==-1);
+    CHECK(wd_fade_span(5000,10000,10000)==5000);
+    CHECK(wd_fade_span(5000,12000,4000)==2000 && wd_fade_span(5000,1201,6000)==600);
+    CHECK(!wd_fade_span(0,10000,10000) && !wd_fade_lead(0,10000));
+    CHECK(wd_fade_span(99999,WD_DAY,WD_DAY)==WD_FADE_MAX);
+    WdBlend mix;
+    wd_blend_plan(&mix,5000,10000,5750,4250);
+    CHECK(wd_blend_wait(&mix,4250)==750 && !wd_blend_start(&mix,4999));
+    CHECK(!wd_blend_weight(&mix,4999) && wd_blend_start(&mix,5000));
+    CHECK(!wd_blend_start(&mix,5001) && wd_blend_weight(&mix,7500)==WD_UNITY/2);
+    CHECK(!wd_timer_due(&mix.end,7500,false) && wd_blend_wait(&mix,7800)==-1);
+    CHECK(wd_blend_weight(&mix,17500)==WD_UNITY/2);
+    CHECK(!wd_timer_due(&mix.end,17500,true) && wd_blend_wait(&mix,17500)==2500);
+    CHECK(wd_blend_weight(&mix,20000)==WD_UNITY && wd_blend_wait(&mix,21000)==0);
+    wd_blend_plan(&mix,5000,12000,5750,1000);
+    wd_blend_limit(&mix,4000);
+    CHECK(wd_blend_wait(&mix,1000)==3750 && !wd_blend_start(&mix,4000));
+    CHECK(wd_blend_start(&mix,4900) && mix.span==1850);
+    wd_blend_plan(&mix,5000,300,150,1000);
+    CHECK(wd_blend_start(&mix,5000) && mix.span==150);
     puts("playlist OK");
     return 0;
 }

@@ -171,6 +171,25 @@ int main(void)
     wd_pcm_gain(output,input,5,0);
     for (int i=0;i<5;i++) CHECK(!output[i]);
     CHECK(!wd_defaults().sound && wd_defaults().volume==25 && wd_defaults().speaker==0);
+    CHECK(wd_weight(0,0)==WD_UNITY && wd_weight(5000,5000)==WD_UNITY);
+    CHECK(wd_weight(2500,5000)==WD_UNITY/2 && wd_weight(0,5000)==0);
+    int16_t pcm[960],up[960],down[960];
+    for (unsigned i=0;i<960;i++) pcm[i]=(i&1) ? -32000 : 32000;
+    for (unsigned i=0;i<500;i++) {
+        unsigned begin=wd_weight(i,500),end=wd_weight(i+1,500);
+        wd_pcm_ramp(up,pcm,480,2,63,begin,end);
+        wd_pcm_ramp(down,pcm,480,2,63,WD_UNITY-begin,WD_UNITY-end);
+        for (unsigned j=0;j<960;j+=2) {
+            CHECK(up[j]==-up[j+1] && down[j]==-down[j+1]);
+            CHECK(up[j]+down[j]>=20159 && up[j]+down[j]<=20160);
+            if (j) CHECK(up[j]>=up[j-2] && down[j]<=down[j-2]);
+        }
+        if (i==250) CHECK(up[0]==10080 && down[0]==10080);
+    }
+    wd_pcm_ramp(output,input,5,1,100,WD_UNITY,WD_UNITY);
+    for (int i=0;i<5;i++) CHECK(output[i]==input[i]);
+    wd_pcm_ramp(output,input,5,1,100,0,0);
+    for (int i=0;i<5;i++) CHECK(!output[i]);
     puts("geometry, policy, timing and PCM volume OK");
     return 0;
 }

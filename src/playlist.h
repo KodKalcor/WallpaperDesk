@@ -28,6 +28,14 @@ typedef struct {
     bool running;
 } WdTimer;
 
+// The outgoing layer remains opaque. After preroll, use weight for the
+// new layer and its audio, and WD_UNITY - weight for outgoing audio only.
+typedef struct {
+    WdTimer end;
+    unsigned span;
+    bool started;
+} WdBlend;
+
 bool wd_sequence(WdSequence *s,unsigned count,WdOrder mode,uint32_t seed,int start);
 int wd_current(const WdSequence *s);
 bool wd_advance(WdSequence *s,int direction);
@@ -37,3 +45,10 @@ int wd_schedule(const WdStep *steps,unsigned count,unsigned local_ms,unsigned *u
 void wd_timer_set(WdTimer *timer,uint64_t delay);
 bool wd_timer_due(WdTimer *timer,uint64_t now,bool active);
 uint64_t wd_timer_left(const WdTimer *timer,uint64_t now);
+unsigned wd_fade_span(unsigned request_ms,uint64_t outgoing_ms,uint64_t incoming_ms);
+unsigned wd_fade_lead(unsigned request_ms,uint64_t outgoing_ms);
+void wd_blend_plan(WdBlend *mix,unsigned request_ms,uint64_t outgoing_ms,uint64_t left,uint64_t now);
+void wd_blend_limit(WdBlend *mix,uint64_t incoming_ms);
+int wd_blend_wait(const WdBlend *mix,uint64_t now);
+bool wd_blend_start(WdBlend *mix,uint64_t now);
+unsigned wd_blend_weight(const WdBlend *mix,uint64_t now);

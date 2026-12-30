@@ -133,3 +133,59 @@ bool wd_timer_due(WdTimer *t,uint64_t now,bool active)
     }
     return active && now>=t->deadline;
 }
+
+unsigned wd_fade_span(unsigned request_ms,uint64_t outgoing_ms,uint64_t incoming_ms)
+{
+    if (request_ms>WD_FADE_MAX) request_ms=WD_FADE_MAX;
+    // Reserve room at both ends of a short clip. Never need a third layer.
+    if (request_ms>outgoing_ms/2) request_ms=(unsigned)(outgoing_ms/2);
+    if (request_ms>incoming_ms/2) request_ms=(unsigned)(incoming_ms/2);
+    return request_ms;
+}
+
+unsigned wd_fade_lead(unsigned request_ms,uint64_t outgoing_ms)
+{
+    unsigned span=wd_fade_span(request_ms,outgoing_ms,WD_DAY);
+    return span ? span+WD_PREROLL_MS : 0;
+}
+
+void wd_blend_plan(WdBlend *mix,unsigned request_ms,uint64_t outgoing_ms,uint64_t left,uint64_t now)
+{
+    *mix=(WdBlend){.span=wd_fade_span(request_ms,outgoing_ms,WD_DAY)};
+    wd_timer_set(&mix->end,left);
+    wd_timer_due(&mix->end,now,true);
+}
+
+void wd_blend_limit(WdBlend *mix,uint64_t incoming_ms)
+{
+    if (!mix->started && mix->span>incoming_ms/2) mix->span=(unsigned)(incoming_ms/2);
+}
+
+int wd_blend_wait(const WdBlend *mix,uint64_t now)
+{
+    if (!mix->end.running) return -1;
+    uint64_t left=wd_timer_left(&mix->end,now);
+    if (!mix->started) left=left>mix->span ? left-mix->span : 0;
+    return left>WD_DAY ? WD_DAY : (int)left;
+}
+
+bool wd_blend_start(WdBlend *mix,uint64_t now)
+{
+    if (mix->started || wd_blend_wait(mix,now)!=0) return false;
+    uint64_t left=wd_timer_left(&mix->end,now);
+    // A very slow decoder can miss the intended start. Prefer a brief
+    // dissolve to a flash, while staying inside both clips' limits.
+    unsigned minimum=mix->span<WD_FADE_MANUAL ? mix->span : WD_FADE_MANUAL;
+    mix->span=left<minimum ? minimum : (unsigned)left;
+    wd_timer_set(&mix->end,mix->span);
+    wd_timer_due(&mix->end,now,true);
+    mix->started=true;
+    return true;
+}
+
+unsigned wd_blend_weight(const WdBlend *mix,uint64_t now)
+{
+    if (!mix->started) return 0;
+    uint64_t left=wd_timer_left(&mix->end,now);
+    return wd_weight(left>mix->span ? 0 : mix->span-left,mix->span);
+}

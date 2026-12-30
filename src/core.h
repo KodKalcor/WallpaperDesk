@@ -8,6 +8,8 @@
 
 enum { WD_MAX_OUTPUTS = 8, WD_PATH = 32768, WD_DISPLAY = 256,
        WD_TITLE = 520, WD_UNLOAD_DEFAULT = 30, WD_UNLOAD_MAX = 3600, WD_RETRY_MS = 5000 };
+enum { WD_FADE_DEFAULT = 5000, WD_FADE_MAX = 10000, WD_FADE_MANUAL = 300,
+       WD_PREROLL_MS = 750, WD_UNITY = 65536 };
 typedef enum { WD_PHOTO, WD_VIDEO } WdKind;
 typedef enum { WD_SOUND_OFF, WD_SOUND_OPENING, WD_SOUND_PLAYING, WD_SOUND_MISSING, WD_SOUND_ERROR } WdSound;
 typedef enum { WD_GPU_DISPLAY, WD_GPU_POWER, WD_GPU_SPEED } WdGpuMode;
@@ -60,3 +62,6 @@ bool wd_valid_bitmap(unsigned w, unsigned h);
 typedef struct { int64_t next; int fps; } WdCadence;
 bool wd_frame_due(int64_t pts,int fps,WdCadence *clock);
 void wd_pcm_gain(int16_t *out,const int16_t *in,size_t samples,unsigned volume);
+unsigned wd_weight(uint64_t elapsed,uint64_t duration);
+void wd_pcm_ramp(int16_t *out,const int16_t *in,unsigned frames,unsigned channels,
+                 unsigned volume,unsigned first,unsigned after);

@@ -186,3 +186,35 @@ void wd_pcm_gain(int16_t *out,const int16_t *in,size_t samples,unsigned volume)
     int gain=volume<=100 ? (int)volume : 0;
     for (size_t i=0;i<samples;i++) out[i]=(int16_t)((int)in[i]*gain/100);
 }
+
+// Fixed-point opacity and gain share the same envelope. Complementary linear
+// gains keep even two identical full-scale tracks within the original peak.
+unsigned wd_weight(uint64_t elapsed,uint64_t duration)
+{
+    if (elapsed>=duration) return WD_UNITY;
+    if (duration>UINT64_MAX/WD_UNITY) {
+        duration>>=16;
+        elapsed>>=16;
+    }
+    return (unsigned)(elapsed*WD_UNITY/duration);
+}
+
+// 'after' is the weight of the first frame in the next buffer. Both channels
+// in one stereo frame must receive the same gain, including at a packet seam.
+void wd_pcm_ramp(int16_t *out,const int16_t *in,unsigned frames,unsigned channels,
+                 unsigned volume,unsigned first,unsigned after)
+{
+    if (!frames || !channels || channels>2) return;
+    if (volume>100 || first>WD_UNITY || after>WD_UNITY) volume=0;
+    if (!volume || (first==WD_UNITY && after==WD_UNITY)) {
+        wd_pcm_gain(out,in,(size_t)frames*channels,volume);
+        return;
+    }
+    int64_t delta=(int64_t)after-first;
+    for (unsigned i=0;i<frames;i++) {
+        int64_t weight=(int64_t)first+delta*i/frames;
+        int64_t gain=weight*volume;
+        for (unsigned ch=0;ch<channels;ch++)
+            *out++=(int16_t)((*in++)*gain/(100*WD_UNITY));
+    }
+}
