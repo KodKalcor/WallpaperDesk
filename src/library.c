@@ -63,6 +63,7 @@ void ui_catalog(Library *ui,int64_t selected)
 
 void ui_reset(Library *ui)
 {
+    ui->scale.visible=false;
     ui->layouts=ui->playlists=ui->settings=ui->details=ui->favorites=false;
     ui->kind=ui->order=ui->access=ui->scroll=0;
     ui->query[0]=0;
@@ -103,6 +104,12 @@ static void catalog_loaded(Library *ui,Task *job)
     ui->after_load=0;
     wd_sort(ui);
     wd_choose(ui,ui->active);
+    if (ui->screenshot && ui->scale.visible && !ui->scale.source) {
+        for (int i=0;i<ui->count;i++) if (ui->visible[i]->kind==WD_VIDEO) {
+            ui_scale_open(ui,ui->visible[i]);
+            break;
+        }
+    }
     if (ui->layouts && !ui->layout_busy) {
         if (ui->screenshot) ui_layouts_reset(ui);
         ui_layouts_load(ui);
@@ -411,6 +418,7 @@ void ui_key(Library *ui,WPARAM key)
     bool shift=GetKeyState(VK_SHIFT)<0;
     if (key==VK_TAB) { tab(ui,shift); return; }
     if (ctrl && key=='F') {
+        ui->scale.visible=false;
         ui->layouts=ui->playlists=ui->settings=ui->details=false;
         ui->focus=UI_SEARCH;
         ui_redraw(ui);
@@ -419,6 +427,7 @@ void ui_key(Library *ui,WPARAM key)
         return;
     }
     if (ctrl && key=='R') { ui_activate(ui,UI_RULES); return; }
+    if (ctrl && key=='U') { ui_activate(ui,UI_SCALE); return; }
     if (ctrl && key=='K') { ui_activate(ui,UI_KEYS); return; }
     if (ctrl && key=='M') { ui_activate(ui,UI_LAYOUTS); return; }
     if (ctrl && key=='L') { ui_activate(ui,UI_PLAYLISTS); return; }
@@ -433,6 +442,7 @@ void ui_key(Library *ui,WPARAM key)
     if (key==VK_F1) { ui_activate(ui,UI_INFO); return; }
     if (key==VK_ESCAPE) {
         if (ui->toast[0]) ui->toast[0]=0;
+        else if (ui->scale.visible) ui_activate(ui,UI_SCALE_BACK);
         else if (ui->settings && ui->settings_page!=UI_GENERAL) ui_activate(ui,UI_GENERAL);
         else if (ui->layouts || ui->settings || ui->details || ui->playlists) ui->layouts=ui->playlists=ui->settings=ui->details=false;
         else if (ui->query[0]) SetWindowTextW(ui->edit,L"");
@@ -459,6 +469,7 @@ void ui_key(Library *ui,WPARAM key)
         ui_activate(ui,ui->focus);
         return;
     }
+    if (ui->scale.visible) return;
     if (ui->layouts) {
         if (key>='1' && key<'1'+(WPARAM)ui->status.count) ui_activate(ui,UI_LAYOUT_NUM+(int)key-'1');
         else if (ctrl && key=='S') ui_activate(ui,UI_LAYOUT_SAVE);
@@ -727,9 +738,10 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp)
         KillTimer(window,wp);
         if (wp==UI_TOAST) { ui->toast[0]=0; ui_redraw(ui); }
         if (wp==UI_NUMBERS) ui_numbers_end(ui);
+        if (wp==UI_SCALE_TIMER) ui_scale_tick(ui);
         if (wp==CAPTURE_TIMER && ui->screenshot) { result_code=6; PostMessageW(window,WM_CLOSE,0,0); }
         return 0;
-    case WM_CLOSE: PostQuitMessage(0); return 0;
+    case WM_CLOSE: if (ui_scale_confirm_close(ui)) PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(window,msg,wp,lp);
 }
@@ -739,7 +751,7 @@ static bool dispatch_key(Library *ui,MSG *msg)
     if (msg->message!=WM_KEYDOWN || ui->preview || !IsWindowEnabled(ui->window)) return false;
     WPARAM key=msg->wParam;
     if (GetFocus()==ui->edit && key!=VK_TAB && key!=VK_ESCAPE && key!=VK_RETURN && key!=VK_DOWN &&
-        !(GetKeyState(VK_CONTROL)<0 && (key=='F' || key=='O' || key=='P' || key=='L' || key=='K' || key=='R' || key=='M'))) return false;
+        !(GetKeyState(VK_CONTROL)<0 && (key=='F' || key=='O' || key=='P' || key=='L' || key=='K' || key=='R' || key=='M' || key=='U'))) return false;
     ui_key(ui,key);
     return true;
 }
@@ -824,6 +836,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
         ui->settings=ui->settings_page!=UI_GENERAL || (argc>=4 && !wcscmp(args[3],L"settings"));
         ui->layouts=argc>=4 && !wcscmp(args[3],L"layouts");
         ui->playlists=argc>=4 && !wcscmp(args[3],L"playlists");
+        ui->scale.visible=argc>=4 && !wcscmp(args[3],L"upscale");
         if (argc>=6) {
             capture_width=_wtoi(args[4]);
             capture_height=_wtoi(args[5]);
@@ -847,6 +860,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
         UpdateWindow(ui->window);
     }
     messages(ui);
+    ui_scale_close(ui);
     ui_end_preview(ui);
     ui_numbers_end(ui);
     wd_batch_free(ui->batch);

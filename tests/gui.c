@@ -124,7 +124,56 @@ static double cpu(HANDLE p)
             (((uint64_t)kernel.dwHighDateTime<<32)|kernel.dwLowDateTime))/1e4;
 }
 
-int wmain(void)
+// Optional 640x360 movie. Exercise the real asynchronous encoder through
+// the same button proxies used by keyboard and screen-reader navigation.
+static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE job)
+{
+    bool ok=false;
+    WdSource *src=calloc(1,sizeof(*src)),*out=calloc(1,sizeof(*out));
+    WdPoster *poster=calloc(1,sizeof(*poster));
+    WdStatus state={};
+    CHECK(src && out && poster);
+    CHECK(wd_join(src->path,WD_PATH,dir,L"Движение.mp4") && CopyFileW(file,src->path,TRUE));
+    CHECK(wd_probe_source(job,src,poster,nullptr)==S_OK && src->width==640 && src->height==360);
+    CHECK(wd_store_add(db,src,poster,0)==S_OK && src->id==2);
+    CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_REFRESH},nullptr)));
+    CHECK(invoke(L"Движение") && invoke(L"Апскейл видео"));
+    CHECK(invoke(L"1080p") && invoke(L"Чётко") && invoke(L"Создать копию"));
+    CHECK(wait_button(L"Отменить") && !button(L"Баланс") && invoke(L"Назад в библиотеку"));
+    CHECK(wait_button(L"Движение") && invoke(L"Апскейл видео"));
+    Sleep(180);
+    CHECK(invoke(L"Отменить") && wait_button(L"Создать копию"));
+    CHECK(FAILED(wd_store_get(db,3,out)) && status(&state,0,30,WD_AUTO));
+    CHECK(invoke(L"720p") && invoke(L"Создать копию"));
+    for (int i=0;i<500 && !button(L"Открыть в библиотеке");i++) Sleep(30);
+    CHECK(status(&state,0,30,WD_AUTO) && invoke(L"Открыть в библиотеке"));
+    CHECK(wait_button(L"Движение · 1280×720 · чётко") && wd_store_get(db,3,out)==S_OK);
+    CHECK(out->width==1280 && out->height==720 && out->kind==WD_VIDEO);
+    CHECK(invoke(L"Применить к экрану 1") && status(&state,3,30,WD_AUTO));
+    CHECK(invoke(L"Снять обои с экрана") && status(&state,0,30,WD_AUTO));
+    CHECK(invoke(L"Движение") && invoke(L"Апскейл видео") && invoke(L"В 2 раза") &&
+          invoke(L"Чётко") && invoke(L"Создать копию") && invoke(L"Открыть в библиотеке"));
+    CHECK(FAILED(wd_store_get(db,4,src)));
+    size_t n=wcslen(dir);
+    CHECK(!wcsncmp(out->path,dir,n) && !wcsncmp(out->path+n,L"\\Upscaled\\v1-",13));
+    CHECK(DeleteFileW(out->path));
+    WCHAR *end=wcsrchr(out->path,L'\\');
+    CHECK(end && end>out->path+n+12);
+    *end=0;
+    // Both directories must be empty, including after cancellation.
+    CHECK(RemoveDirectoryW(out->path));
+    CHECK(wd_join(out->path,WD_PATH,dir,L"Upscaled") && RemoveDirectoryW(out->path));
+    CHECK(wd_join(src->path,WD_PATH,dir,L"Движение.mp4") && DeleteFileW(src->path));
+    puts("Scale panel navigation, cancellation, cached result and explicit apply OK");
+    ok=true;
+cleanup:
+    free(poster);
+    free(src);
+    free(out);
+    return ok;
+}
+
+int wmain(int argc,WCHAR **argv)
 {
     wd_initialize();
     if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 1;
@@ -345,6 +394,7 @@ int wmain(void)
     CHECK(invoke(L"Библиотека") && wait_button(L"Применить к группе"));
     CHECK(invoke(L"Снять обои с группы") && status(&snapshot,0,30,WD_AUTO));
     CHECK(!snapshot.screen[1].asset.id && !snapshot.screen[2].asset.id);
+    if (argc==2) CHECK(scale_movie(argv[1],dir,db,job));
     Sleep(200);
     double start_cpu=cpu(ui);
     Sleep(800);

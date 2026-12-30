@@ -492,6 +492,8 @@ void ui_menu(Library *ui,int id)
     case UI_MORE:
         if (!v) break;
         AppendMenuW(menu,MF_STRING,UI_PREVIEW,L"Предпросмотр\tПробел");
+        if (v->kind==WD_VIDEO && !v->missing)
+            AppendMenuW(menu,MF_STRING,UI_SCALE,L"Апскейл видео…\tCtrl+U");
         AppendMenuW(menu,MF_STRING,UI_FAVORITE,v->favorite ? L"Убрать из избранного\tF" : L"В избранное\tF");
         AppendMenuW(menu,MF_STRING,UI_LAYOUTS,L"Выбрать экраны…\tCtrl+M");
         AppendMenuW(menu,MF_STRING,UI_LIST_FROM_FILE,L"Добавить в плейлист…");
@@ -512,6 +514,7 @@ void ui_menu(Library *ui,int id)
         AppendMenuW(menu,MF_STRING,UI_KEYS,L"Горячие клавиши…\tCtrl+K");
         AppendMenuW(menu,MF_STRING,MENU_RESCAN,L"Обновить библиотеку\tF5");
         AppendMenuW(menu,MF_STRING,MENU_EXAMPLES,L"Добавить примеры");
+        if (ui->scale.source) AppendMenuW(menu,MF_STRING,UI_SCALE_PROGRESS,L"Апскейл видео…");
         AppendMenuW(menu,MF_STRING,MENU_REPORT,L"Сохранить отчёт…");
         AppendMenuW(menu,MF_STRING,UI_UPDATES,L"Обновления");
         AppendMenuW(menu,MF_STRING,UI_INFO,L"О программе\tF1");
@@ -630,7 +633,8 @@ static void confirm_update(Library *ui,bool install)
 {
     WdUpgradeView v=ui->status.update;
     if (v.state!=(install ? WD_UP_READY : WD_UP_OFFER)) return;
-    if (install && (ui->batch || ui->writing_prefs || ui->list_busy || ui->layout_busy || ui->preview)) {
+    if (install && (ui->batch || ui->writing_prefs || ui->list_busy || ui->layout_busy || ui->preview ||
+                    ui->scale.thread)) {
         ui_toast(ui,L"Завершите текущую операцию перед установкой.",true);
         return;
     }
@@ -651,7 +655,11 @@ void ui_activate(Library *ui,int id)
 {
     WdItem *v=wd_selected(ui);
     bool filter=false;
-    if (id>=UI_UPDATE_MODE && id<UI_UPDATE_MODE+WD_UPDATE_COUNT) {
+    if (id==UI_LIBRARY || id==UI_PLAYLISTS || id==UI_PREFS || id==UI_LAYOUTS || id==UI_INFO ||
+        id==UI_UPDATES || id==UI_GENERAL || id==UI_LIST_FROM_FILE) ui->scale.visible=false;
+    if ((id>=UI_SCALE && id<=UI_SCALE_PROGRESS) ||
+        (id>=UI_SCALE_SIZE && id<UI_SCALE_DETAIL+WD_DETAIL_COUNT)) ui_scale_action(ui,id);
+    else if (id>=UI_UPDATE_MODE && id<UI_UPDATE_MODE+WD_UPDATE_COUNT) {
         ui->update_choice=(WdUpdateMode)(id-UI_UPDATE_MODE);
         ui->update_edit=ui->update_choice!=ui->status.prefs.updates;
     } else if (id>=UI_LAYOUTS && id<UI_LAYOUT_END) ui_layouts_action(ui,id);
@@ -763,7 +771,7 @@ void ui_activate(Library *ui,int id)
     case UI_AUTOSTART: set_prefs(ui,id); break;
     case MENU_RESCAN: ui_catalog(ui,ui->selected); break;
     case MENU_WINDOWS: keep_in_windows(ui,v); break;
-    case MENU_QUIT: ui_command(ui,WD_QUIT); break;
+    case MENU_QUIT: if (ui_scale_confirm_close(ui)) { ui_scale_close(ui); ui_command(ui,WD_QUIT); } break;
     case UI_MINIMIZE: ShowWindow(ui->window,SW_MINIMIZE); break;
     case UI_MAXIMIZE: ShowWindow(ui->window,IsZoomed(ui->window) ? SW_RESTORE : SW_MAXIMIZE); break;
     case UI_CLOSE: PostMessageW(ui->window,WM_CLOSE,0,0); break;

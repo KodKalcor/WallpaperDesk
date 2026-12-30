@@ -413,6 +413,13 @@ static void inspector(Library *ui,int left,int bottom)
     preview(ui,BOX(x+(w-pw)/2,py,pw,ph),v,s);
     int y=py+ph+(bottom<530 ? 8 : 20);
     wd_text(c,BOX(x,y,w,23),L"Масштаб",14,WD_BOLD,WD_LEFT,p.ink);
+    if (v->kind==WD_VIDEO && !v->missing) {
+        WdRect link=BOX(x+w-140,y-3,140,28);
+        wd_fill(c,link,7,ui->hot==UI_SCALE ? p.hover : p.tint);
+        wd_glyph(c,BOX(link.x+10,link.y,20,28),FULL,13,p.blue);
+        wd_text(c,BOX(link.x+35,link.y,104,28),L"Апскейл видео",13,WD_BOLD,WD_LEFT,p.blue);
+        action(ui,UI_SCALE,link,L"Апскейл видео");
+    }
     dropdown(ui,UI_MODE,BOX(x,y+30,w,39),0,wd_fit_name(ui->fit));
     y+=80;
     wd_text(c,BOX(x,y,w-100,34),L"Цвет полей",14,WD_NORMAL,WD_LEFT,p.muted);
@@ -1132,6 +1139,147 @@ static void layouts_view(Library *ui,int bottom)
            compact ? L"Сохранить" : L"Сохранить текущую",false);
 }
 
+static void scale_options(Library *ui,WdRect r,const WdItem *source,bool size)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    ScalePanel *page=&ui->scale;
+    const WCHAR *sizes[]={L"В 2 раза",L"720p",L"1080p",L"1440p",L"4K"};
+    const WCHAR *detail[]={L"Мягко",L"Баланс",L"Чётко"};
+    int n=size ? WD_SCALE_COUNT : WD_DETAIL_COUNT;
+    int first=size ? UI_SCALE_SIZE : UI_SCALE_DETAIL;
+    int value=size ? (int)page->target : (int)page->detail;
+    int gap=ui->width<650 ? 6 : 10;
+    for (int i=0;i<n;i++) {
+        int a=(r.w+gap)*i/n,b=(r.w+gap)*(i+1)/n;
+        WdRect option=BOX(r.x+a,r.y,b-a-gap,r.h);
+        int x,y;
+        bool enabled=!size || wd_scale_dimensions(source->width,source->height,(WdScaleTarget)i,&x,&y);
+        bool selected=i==value && enabled;
+        unsigned bg=selected ? p.tint : enabled && ui->hot==first+i && !page->thread ? p.hover : p.panel;
+        if (p.contrast && selected) bg=p.blue;
+        wd_fill(c,option,9,bg);
+        wd_border(c,option,9,selected ? p.blue : p.line,selected ? 1.5f : 1);
+        unsigned ink=selected ? (p.contrast ? p.on_blue : p.blue) : enabled ? p.ink : p.faint;
+        const WCHAR *name=size ? sizes[i] : detail[i];
+        wd_text(c,option,name,14,WD_BOLD,WD_MIDDLE,ink);
+        if (enabled && !page->thread) action(ui,first+i,option,name);
+    }
+}
+
+static void scale_view(Library *ui,int bottom)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    ScalePanel *page=&ui->scale;
+    WdItem *v=wd_find_item(ui,page->source);
+    bool dense=bottom<609,narrow=ui->width<720;
+    int width=ui->width<856 ? ui->width-40 : 816;
+    int x=(ui->width-width)/2,right=x+width,y=dense ? 69 : 82;
+    icon(ui,UI_SCALE_BACK,BOX(x,y,36,36),BACK,18,L"Назад в библиотеку",false);
+    wd_text(c,BOX(x+48,y,width-48,36),L"Апскейл видео",dense ? 21 : 25,WD_BOLD,WD_LEFT,p.ink);
+    if (!narrow) {
+        wd_glyph(c,BOX(right-167,y,22,36),MONITOR,15,p.muted);
+        wd_text(c,BOX(right-138,y,138,36),L"На этом компьютере",13,WD_NORMAL,WD_LEFT,p.muted);
+    }
+    y+=dense ? 44 : 56;
+    if (!v || v->kind!=WD_VIDEO) {
+        wd_text(c,BOX(x,y,width,38),L"Исходное видео недоступно.",16,WD_NORMAL,WD_LEFT,p.danger);
+        if (page->thread) button(ui,UI_SCALE_CANCEL,BOX(x,y+54,145,40),0,L"Отменить",false);
+        if (page->output) button(ui,UI_SCALE_RESULT,BOX(x,y+54,205,40),0,L"Открыть в библиотеке",true);
+        return;
+    }
+    int w,h;
+    bool valid=wd_scale_dimensions(v->width,v->height,page->target,&w,&h);
+    uint64_t bytes=valid ? ((uint64_t)wd_scale_bitrate(w,h,v->fps1000)+200000)*
+        (uint64_t)(v->duration/WD_MS_100NS)/8000 : 0;
+    bool large=bytes>4096ull*1024*1024;
+    int card=dense ? 80 : 132,pad=dense ? 10 : 16;
+    int thumb=card-2*pad,pw=thumb*16/9;
+    wd_fill(c,BOX(x,y,width,card),13,p.panel);
+    wd_border(c,BOX(x,y,width,card),13,p.line,1);
+    picture(ui,v->id,BOX(x+pad,y+pad,pw,thumb),8);
+    int left=x+pad+pw+(dense ? 14 : 21),tw=right-left-pad;
+    WCHAR name[WD_TITLE],text[160];
+    wd_text(c,BOX(left,y+pad,tw,dense ? 26 : 31),wd_title(v,name),dense ? 16 : 19,WD_BOLD,WD_LEFT,p.ink);
+    if (valid) swprintf(text,WD_LEN(text),L"%d × %d    →    %d × %d",v->width,v->height,w,h);
+    else swprintf(text,WD_LEN(text),L"%d × %d",v->width,v->height);
+    wd_text(c,BOX(left,y+pad+(dense ? 28 : 33),tw,29),text,15,WD_BOLD,WD_LEFT,p.blue);
+    if (!dense) {
+        swprintf(text,WD_LEN(text),L"%ld:%02ld   ·   %d кадр/с   ·   %.1f МБ",
+                 (long)(v->duration/WD_SECOND/60),(long)(v->duration/WD_SECOND%60),
+                 (v->fps1000+500)/1000,v->stamp.bytes/1048576.);
+        wd_text(c,BOX(left,y+pad+66,tw,28),text,14,WD_NORMAL,WD_LEFT,p.muted);
+    }
+    y+=card+(dense ? 8 : 18);
+    int label=dense ? 24 : 32,height=dense ? 38 : 45;
+    wd_text(c,BOX(x,y,width,label),L"Размер копии",15,WD_BOLD,WD_LEFT,p.ink);
+    if (!narrow) wd_text(c,BOX(x+190,y,width-190,label),L"Пропорции исходного видео сохранятся",
+                         13,WD_NORMAL,WD_RIGHT,p.muted);
+    scale_options(ui,BOX(x,y+label+(dense ? 2 : 5),width,height),v,true);
+    y+=label+height+(dense ? 10 : 21);
+    wd_text(c,BOX(x,y,width,label),L"Резкость",15,WD_BOLD,WD_LEFT,p.ink);
+    if (!narrow) {
+        const WCHAR *hints[]={L"Без дополнительного усиления контуров",L"Лёгкое подчёркивание деталей",
+                              L"Сильнее выделяет контуры и шум"};
+        wd_text(c,BOX(x+170,y,width-170,label),hints[page->detail],13,WD_NORMAL,WD_RIGHT,p.muted);
+    }
+    scale_options(ui,BOX(x,y+label+(dense ? 2 : 5),width,height),v,false);
+    y+=label+height+(dense ? 15 : 29);
+    int box=dense ? 95 : 98;
+    wd_fill(c,BOX(x,y,width,box),12,p.panel);
+    wd_border(c,BOX(x,y,width,box),12,p.line,1);
+    int bw=page->output ? 202 : page->thread ? 125 : 163;
+    int bx=right-bw-pad,available=bx-x-pad-12;
+    if (page->thread) {
+        LONG progress=InterlockedCompareExchange(&page->work->progress,0,0);
+        LONG frames=InterlockedCompareExchange(&page->work->frames,0,0);
+        swprintf(text,WD_LEN(text),L"Обработка   ·   %ld %%",progress/10);
+        wd_text(c,BOX(x+pad,y+9,available,26),page->stopping ? L"Остановка…" :
+                progress>=990 ? L"Проверка копии…" : text,15,WD_BOLD,WD_LEFT,p.ink);
+        wd_fill(c,BOX(x+pad,y+43,available,6),3,p.soft);
+        if (progress>0) wd_fill(c,BOX(x+pad,y+43,MulDiv(available,progress,1000),6),3,p.blue);
+        swprintf(text,WD_LEN(text),L"Готово кадров   ·   %ld",frames);
+        wd_text(c,BOX(x+pad,y+57,available,25),text,13,WD_NORMAL,WD_LEFT,p.muted);
+        if (!page->stopping) button(ui,UI_SCALE_CANCEL,BOX(bx,y+box/2-21,bw,42),0,L"Отменить",false);
+        return;
+    }
+    bool cancelled=page->error==HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    const WCHAR *title=L"Создать отдельный MP4";
+    const WCHAR *note=L"Исходный файл сохранится.";
+    unsigned ink=p.ink;
+    if (page->output) {
+        ink=p.ok;
+        title=page->cached ? L"Копия уже есть" : L"Копия готова";
+        note=narrow ? L"Видео в библиотеке." : L"Видео можно применить или добавить в плейлист.";
+    } else if (v->missing || !valid || large) {
+        title=v->missing ? L"Нет доступа к видео" : large ? L"Копия больше 4 ГБ" : L"Видео уже крупнее";
+        note=v->missing ? L"Проверьте путь к файлу." : L"Выберите другой размер или ролик.";
+        ink=p.danger;
+    } else if (cancelled) {
+        title=L"Обработка отменена";
+        note=L"Можно запустить ещё раз.";
+    } else if (FAILED(page->error)) {
+        title=L"Копия не создана";
+        note=page->error==HRESULT_FROM_WIN32(ERROR_DISK_FULL) ? L"Недостаточно места на диске." :
+             page->error==WD_E_TOO_BIG ? L"Уменьшите размер видео." : wd_error(page->error);
+        ink=p.danger;
+    } else {
+        swprintf(text,WD_LEN(text),L"MP4   ·   H.264   ·   около %.1f МБ",bytes/1048576.);
+        title=text;
+        if (!narrow) note=L"Исходник сохранится. Обработка выполняется один раз.";
+    }
+    wd_text(c,BOX(x+pad,y+box/2-29,available,28),title,narrow ? 14 : 16,WD_BOLD,WD_LEFT,ink);
+    wd_text(c,BOX(x+pad,y+box/2+3,available,25),note,13,WD_NORMAL,WD_LEFT,p.muted);
+    if (page->output) {
+        if (wd_find_item(ui,page->output))
+            button(ui,UI_SCALE_RESULT,BOX(bx,y+box/2-21,bw,42),0,L"Открыть в библиотеке",true);
+        else button(ui,UI_SCALE_START,BOX(bx,y+box/2-21,bw,42),0,L"Добавить в библиотеку",true);
+    }
+    else if (valid && !large && !v->missing)
+        button(ui,UI_SCALE_START,BOX(bx,y+box/2-21,bw,42),0,L"Создать копию",true);
+}
+
 static void footer(Library *ui,int top)
 {
     Palette p=ui->colors;
@@ -1173,10 +1321,19 @@ static void footer(Library *ui,int top)
     }
     int pause_w=paused ? 145 : 111;
     int px=w-pause_w-74;
-    wd_text(c,BOX(x,top+8,px-x-56,26),line,14,WD_BOLD,WD_LEFT,p.ink);
+    int limit=px;
+    if (ui->scale.thread && !ui->scale.visible) {
+        int width=ui->width<650 ? 76 : 142;
+        LONG progress=InterlockedCompareExchange(&ui->scale.work->progress,0,0);
+        WCHAR progress_text[60];
+        swprintf(progress_text,WD_LEN(progress_text),width<100 ? L"%ld %%" : L"Апскейл   ·   %ld %%",progress/10);
+        limit-=width+10;
+        button(ui,UI_SCALE_PROGRESS,BOX(limit-46,top+14,width,39),0,progress_text,false);
+    }
+    wd_text(c,BOX(x,top+8,limit-x-56,26),line,14,WD_BOLD,WD_LEFT,p.ink);
     unsigned dot=error ? p.danger : s && s->reason==WD_OK ? p.ok : s && s->reason!=WD_EMPTY ? 0xf0a320 : p.faint;
     wd_fill(c,BOX(x+1,top+43,7,7),4,dot);
-    wd_text(c,BOX(x+15,top+34,px-x-64,24),label,13,WD_NORMAL,WD_LEFT,error ? p.danger : p.muted);
+    wd_text(c,BOX(x+15,top+34,limit-x-64,24),label,13,WD_NORMAL,WD_LEFT,error ? p.danger : p.muted);
     icon(ui,UI_NEXT,BOX(px-49,top+14,39,39),NEXT,16,L"Следующие обои",false);
     button(ui,UI_PAUSE,BOX(px,top+14,pause_w,39),paused ? PLAY : PAUSE,paused ? L"Продолжить" : L"Пауза",false);
     icon(ui,UI_MENU,BOX(w-60,top+14,39,39),MORE,18,L"Управление",false);
@@ -1193,7 +1350,8 @@ void wd_library_draw(Library *ui)
     int side=ui->width>1280 ? 369 : ui->width<1000 ? 300 : 339;
     int left=ui->compact ? ui->width : ui->width-side;
     header(ui);
-    if (ui->layouts) layouts_view(ui,bottom);
+    if (ui->scale.visible) scale_view(ui,bottom);
+    else if (ui->layouts) layouts_view(ui,bottom);
     else if (ui->playlists) playlist_view(ui,bottom);
     else if (ui->settings) settings_view(ui,bottom);
     else if (ui->compact && ui->details && wd_selected(ui)) inspector(ui,0,bottom);
