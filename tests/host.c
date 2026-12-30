@@ -16,11 +16,77 @@ static bool expect(WdChild *c,WdState expected)
     return false;
 }
 
+typedef struct {
+    int64_t at;
+    uint64_t idle,total;
+} SystemTime;
+
+static uint64_t stamp(FILETIME f)
+{
+    return ((uint64_t)f.dwHighDateTime<<32)|f.dwLowDateTime;
+}
+
+static SystemTime system_time(void)
+{
+    FILETIME idle,kernel,user;
+    if (!GetSystemTimes(&idle,&kernel,&user)) return (SystemTime){};
+    return (SystemTime){.at=wd_clock(),.idle=stamp(idle),.total=stamp(kernel)+stamp(user)};
+}
+
+// Only the test parent samples overall utilisation. Use absolute deadlines
+// so delays in this thread do not move the end of the observation window.
+static bool watch(HANDLE process,SystemTime *samples,int *count,int64_t start,int ms)
+{
+    int periods=ms/1000;
+    if (!periods) periods=1;
+    samples[0]=system_time();
+    *count=1;
+    for (int i=1;i<=periods;i++) {
+        int64_t until=start+(ms*WD_MS_100NS)*i/periods;
+        int64_t left=until-wd_clock();
+        if (left<=0 && i<periods) continue;
+        DWORD wait=left>0 ? (DWORD)((left+WD_MS_100NS-1)/WD_MS_100NS) : 0;
+        if (WaitForSingleObject(process,wait)!=WAIT_TIMEOUT) return false;
+        samples[(*count)++]=system_time();
+    }
+    return true;
+}
+
+static double load_between(SystemTime a,SystemTime b)
+{
+    if (!a.at || b.at<=a.at || b.total<=a.total || b.idle<a.idle) return -1;
+    uint64_t busy=b.total-a.total,idle=b.idle-a.idle;
+    // The kernel counter includes idle time.
+    return busy>idle ? 100.*(busy-idle)/busy : 0.;
+}
+
+static void system_report(const SystemTime *samples,int count)
+{
+    double mean=load_between(samples[0],samples[count-1]),peak=-1;
+    int high=0,valid=0;
+    for (int i=1;i<count;i++) {
+        double pct=load_between(samples[i-1],samples[i]);
+        if (pct<0) continue;
+        if (pct>peak) peak=pct;
+        if (pct>=90.) high++;
+        valid++;
+    }
+    if (mean<0 || !valid) puts("system CPU unavailable");
+    else printf("system CPU mean %.2f%% peak %.2f%% intervals >=90%% %d/%d\n",mean,peak,high,valid);
+}
+
+static double frame_load(const SystemTime *samples,int count,int64_t at)
+{
+    for (int i=1;i<count;i++)
+        if (samples[i-1].at<=at && at<=samples[i].at) return load_between(samples[i-1],samples[i]);
+    return -1;
+}
+
 static uint64_t ticks(HANDLE process)
 {
     FILETIME a,b,c,d;
     if (!GetProcessTimes(process,&a,&b,&c,&d)) return 0;
-    return (((uint64_t)c.dwHighDateTime<<32)|c.dwLowDateTime)+(((uint64_t)d.dwHighDateTime<<32)|d.dwLowDateTime);
+    return stamp(c)+stamp(d);
 }
 
 static unsigned percentile(const WdTimings *t,uint64_t count,unsigned percent)
@@ -33,7 +99,7 @@ static unsigned percentile(const WdTimings *t,uint64_t count,unsigned percent)
     return 0;
 }
 
-static bool timings(const WdTimings *t,int64_t frames)
+static bool timings(const WdTimings *t,int64_t frames,const SystemTime *samples,int count_samples)
 {
     uint64_t count=0, slow=0;
     for (unsigned i=0;i<WD_LEN(t->intervals);i++) {
@@ -52,8 +118,11 @@ static bool timings(const WdTimings *t,int64_t frames)
         if (!r->gap) break;
         if ((i && r->gap>t->slowest[i-1].gap) || r->read<0 || r->submit<0 || r->wake<0) return false;
         printf("frame ms: pts %.2f, gap %.2f, loop %u, read %.2f, sample-vs-due %+.2f, "
-               "dispatch %.2f, timer %.2f, submit %.2f, blit %.2f, present %.2f\n",r->pts/1e4,r->gap/1e4,r->loop,
+               "dispatch %.2f, timer %.2f, submit %.2f, blit %.2f, present %.2f",r->pts/1e4,r->gap/1e4,r->loop,
                r->read/1e4,r->ready_late/1e4,r->wake/1e4,r->timer_late/1e4,r->submit/1e4,r->blit/1e4,r->swap/1e4);
+        double pct=frame_load(samples,count_samples,r->at);
+        if (pct<0) puts(", system CPU unavailable");
+        else printf(", system CPU %.1f%%\n",pct);
     }
     return frames>=1 && count==(uint64_t)(frames-1);
 }
@@ -65,6 +134,8 @@ int wmain(int argc,WCHAR **argv)
     WdSource *s=calloc(1,sizeof(*s));
     WdPoster *p=calloc(1,sizeof(*p));
     WdChild c={};
+    SystemTime *samples=nullptr;
+    int count_samples=0;
     HANDLE job=wd_job();
     HRESULT hr;
     int exit_code=1;
@@ -74,6 +145,9 @@ int wmain(int argc,WCHAR **argv)
     int index=argc>=3 ? _wtoi(argv[2]) : 0;
     int ms=argc>=4 ? _wtoi(argv[3]) : 2450;
     int fps=argc>=5 ? _wtoi(argv[4]) : 30;
+    CHECK(ms>0 && ms<=86400000 && wd_fps_valid(fps));
+    samples=calloc((size_t)ms/1000+2,sizeof(*samples));
+    CHECK(samples);
     CHECK(index>=0 && index<=WD_MAX_OUTPUTS && index<=count);
     WdRect target={0,0,1920,1080};
     if (argc==7) {
@@ -102,7 +176,7 @@ int wmain(int argc,WCHAR **argv)
     if (index) CHECK(GetForegroundWindow()==front);
     uint64_t before=ticks(c.process);
     int64_t run=wd_clock();
-    if (WaitForSingleObject(c.process,(DWORD)ms)!=WAIT_TIMEOUT) {
+    if (!watch(c.process,samples,&count_samples,run,ms)) {
         fprintf(stderr,"Player stopped after %lld frames, hr=%08lx\n",sh->frames,(DWORD)sh->result);
         goto cleanup;
     }
@@ -115,9 +189,10 @@ int wmain(int argc,WCHAR **argv)
     LONG64 requests=sh->requests, frames=sh->frames;
     printf("pause %.2f ms, %lld frames/%lld reads, pts %.4f, CPU(one core) %.2f%% private %.2f MiB\n",
            (wd_clock()-pause)/1e4,frames,requests,sh->last_pts/1e7,cpu,mem.PrivateUsage/1048576.);
+    system_report(samples,count_samples);
     CHECK(s->kind==WD_PHOTO ? frames==1 && !requests : frames>=ms*0.001*10);
     CHECK(s->kind!=WD_VIDEO || frames<(int64_t)ms*fps/1000+5);
-    if (s->kind==WD_VIDEO && !index) CHECK(timings((const WdTimings *)(sh+1),frames));
+    if (s->kind==WD_VIDEO && !index) CHECK(timings((const WdTimings *)(sh+1),frames,samples,count_samples));
     Sleep(200);
     before=ticks(c.process);
     Sleep(500);
@@ -140,6 +215,7 @@ int wmain(int argc,WCHAR **argv)
 cleanup:
     wd_child_close(&c,true);
     if (job) CloseHandle(job);
+    free(samples);
     free(s);
     free(p);
     return exit_code;

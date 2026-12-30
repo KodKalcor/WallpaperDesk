@@ -17,7 +17,8 @@ typedef struct {
     EGLSurface surface;
     EGLContext context;
     GLuint photo,video,external;
-    int64_t next_pts,last_pts;
+    WdCadence cadence;
+    int64_t last_pts;
 } Graphics;
 
 // The actual wallpaper and a system preview can coexist in one process.
@@ -148,7 +149,8 @@ JNIEXPORT jint JNICALL ENTRY(texture)(JNIEnv *env,jclass type,jlong handle)
     g->external=0;
     if (!g->video) g->video=program(true);
     if (!g->video) return 0;
-    g->last_pts=g->next_pts=0;
+    g->last_pts=0;
+    g->cadence=(WdCadence){};
     g->external=texture(GL_TEXTURE_EXTERNAL_OES);
     return glGetError()==GL_NO_ERROR ? (jint)g->external : 0;
 }
@@ -219,9 +221,9 @@ JNIEXPORT jint JNICALL ENTRY(frame)(JNIEnv *env,jclass type,jlong handle,jfloatA
     Graphics *g=GRAPHICS;
     if (!g || !g->external || !matrix || (*env)->GetArrayLength(env,matrix)!=16) return -1;
     int64_t pts=ns>0 ? ns/100 : 0;
-    if (force || pts<g->last_pts) g->next_pts=0;
+    if (force || pts<g->last_pts) g->cadence=(WdCadence){};
     g->last_pts=pts;
-    if (pts && !wd_frame_due(pts,fps,&g->next_pts) && !force) return 0;
+    if (!wd_frame_due(pts,fps,&g->cadence) && pts && !force) return 0;
     float transform[16];
     (*env)->GetFloatArrayRegion(env,matrix,0,16,transform);
     if ((*env)->ExceptionCheck(env)) return -1;

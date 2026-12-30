@@ -57,5 +57,6 @@ WdSettings wd_defaults(void);
 bool wd_fps_valid(int fps);
 int wd_limit(WdSettings prefs);
 bool wd_valid_bitmap(unsigned w, unsigned h);
-bool wd_frame_due(int64_t pts, int fps, int64_t *next);
+typedef struct { int64_t next; int fps; } WdCadence;
+bool wd_frame_due(int64_t pts,int fps,WdCadence *clock);
 void wd_pcm_gain(int16_t *out,const int16_t *in,size_t samples,unsigned volume);

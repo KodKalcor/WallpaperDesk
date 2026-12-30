@@ -35,19 +35,22 @@ int wmain(int argc,WCHAR **argv)
     CHECK(source->width==640 && source->height==360);
     OK(wd_video_target(video,nullptr,640,360,WD_STRETCH,0));
     int64_t pts=0,last=-1,epoch=0,saved=-1;
+    WdCadence cadence={};
     unsigned loops=0,count=0;
-    while (count<110) {
+    while (count<48*8+2) {
         OK(wd_video_request(video));
         CHECK(WaitForSingleObject(wd_video_event(video),5000)==WAIT_OBJECT_0);
         OK(wd_video_take(video,&pts));
         if (hr==S_FALSE) continue;
         CHECK(pts>last);
+        CHECK(wd_frame_due(pts,24,&cadence));
         if (count) CHECK(pts-last>=40*WD_MS_100NS && pts-last<=43*WD_MS_100NS);
         last=pts;
         if (epoch!=wd_video_epoch(video)) {
             epoch=wd_video_epoch(video);
             loops++;
             CHECK(count==48*loops);
+            CHECK(llabs(epoch-2*WD_SECOND*loops)<=WD_MS_100NS);
         }
         OK(wd_video_draw(video));
         if (count==48+31) saved=wd_video_position(video);
@@ -62,7 +65,7 @@ int wmain(int argc,WCHAR **argv)
         }
         count++;
     }
-    CHECK(loops==2);
+    CHECK(loops==8);
     CHECK(saved>WD_SECOND && saved<2*WD_SECOND);
     wd_video_close(video);
     video=nullptr;

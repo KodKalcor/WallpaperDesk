@@ -484,7 +484,20 @@ static HRESULT rewind_video(WdVideo *v)
     WD_RELEASE_COM(v->sample);
     HRESULT hr=seek(v,0);
     if (FAILED(hr)) return hr;
-    if (v->frames) v->epoch=v->last_time+v->frame_time;
+    if (v->frames) {
+        int64_t next=v->last_time+v->frame_time;
+        // Avoid accumulating the rounded final timestamp of every short MKV
+        // loop. Correct only a sub-millisecond difference at a known integer
+        // rate. For variable-rate clips and partial plays keep the source time.
+        if (v->matroska) {
+            int64_t rate=(WD_SECOND+v->frame_time/2)/v->frame_time;
+            if (rate && llabs(WD_SECOND-rate*v->frame_time)<=rate) {
+                int64_t exact=v->epoch+((int64_t)v->frames*WD_SECOND+rate/2)/rate;
+                if (llabs(next-exact)<=WD_MS_100NS) next=exact;
+            }
+        }
+        v->epoch=next;
+    }
     v->seek_target=0;
     v->frames=0;
     return S_FALSE;

@@ -1,7 +1,7 @@
 #pragma once
 #include "image.h"
 
-enum { WD_CHANNEL_VERSION=0x5744000a, WD_READY_MS=12000 };
+enum { WD_CHANNEL_VERSION=0x5744000b, WD_READY_MS=12000 };
 typedef enum { WD_MODE_DESKTOP, WD_MODE_PROBE, WD_MODE_TEST, WD_MODE_PREVIEW } WdHostMode;
 typedef enum { WD_STAGE, WD_SHOW, WD_FREEZE, WD_STOP } WdControl;
 typedef enum { WD_LOADING, WD_PREPARED, WD_PLAYING, WD_FROZEN, WD_FAILED, WD_FINISHED } WdState;
@@ -46,7 +46,7 @@ static_assert(offsetof(WdChannel,frames)%8==0 && offsetof(WdChannel,audio_frames
 // Only the hidden test host uses the timing payload after the channel.
 // Bucket n records intervals in (n-1,n] ms. The last bucket is overflow.
 typedef struct {
-    int64_t gap, pts, read, ready_late, wake, timer_late, submit, blit, swap;
+    int64_t at, gap, pts, read, ready_late, wake, timer_late, submit, blit, swap;
     unsigned loop;
 } WdFrameTrace;
 

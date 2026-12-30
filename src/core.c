@@ -165,14 +165,18 @@ bool wd_valid_bitmap(unsigned w, unsigned h)
     return w && h && w <= 8192 && h <= 8192 && (uint64_t)w * h <= 32000000u;
 }
 
-// PTS and deadlines are in 100 ns units. Preserve the cadence on 29.97 Hz media.
-bool wd_frame_due(int64_t pts, int fps, int64_t *next)
+// Inputs are in 100 ns. Three internal ticks per input unit give an exact
+// period at all supported frame limits, including 24 and 60. A container
+// can round each timestamp to milliseconds. Allow that precision when
+// deciding eligibility, but still present at the original timestamp.
+bool wd_frame_due(int64_t pts,int fps,WdCadence *clock)
 {
-    if (!wd_fps_valid(fps) || pts < 0 || pts > INT64_MAX - 10000000) return false;
-    int64_t period = (10000000 + fps / 2) / fps;
-    if (pts + 1000 < *next) return false;
-    if (pts - *next >= period) *next = pts;
-    *next += period;
+    if (!clock || !wd_fps_valid(fps) || pts<0 || pts>(INT64_MAX-30000000)/3) return false;
+    int64_t now=pts*3,period=30000000/fps;
+    if (clock->fps!=fps) *clock=(WdCadence){.next=now,.fps=fps};
+    if (now+30000<clock->next) return false;
+    if (now-clock->next>=period) clock->next=now;
+    clock->next+=period;
     return true;
 }
 

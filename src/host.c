@@ -26,11 +26,11 @@ typedef struct {
     WdVideo *video;
     WdAudio *audio;
     HANDLE timer;
-    int64_t origin, paused_at, pts, deadline;
+    int64_t origin, paused_at, pts;
+    WdCadence cadence;
     WdTimings *timings;
     WdSubmitTime cost;
     int64_t requested, delivered, received, read_time;
-    int fps;
     bool reading, armed;
 #endif
 } Host;
@@ -228,7 +228,7 @@ static void record_interval(Host *p,int64_t started,int64_t due,bool timer)
     // The sample can arrive while the preceding frame waits for its deadline.
     // Count only dispatch time during which the player could consume it.
     int64_t available=p->delivered>t->previous ? p->delivered : t->previous;
-    WdFrameTrace trace={.gap=elapsed,.pts=p->pts,.loop=t->epoch!=epoch,
+    WdFrameTrace trace={.at=now,.gap=elapsed,.pts=p->pts,.loop=t->epoch!=epoch,
         .read=p->read_time,.ready_late=p->delivered-due,.wake=p->received-available,
         .timer_late=timer ? started-due : 0,.submit=now-started,.blit=p->cost.blit,.swap=p->cost.swap};
     const int64_t threshold=5*WD_MS_100NS;
@@ -265,7 +265,7 @@ static HRESULT advance(Host *p)
         }
         hr=wd_video_take(p->video,&p->pts);
         if (FAILED(hr)) return hr;
-        if (hr==S_FALSE || !wd_frame_due(p->pts,p->fps,&p->deadline)) return read_frame(p);
+        if (hr==S_FALSE || !wd_frame_due(p->pts,p->cadence.fps,&p->cadence)) return read_frame(p);
         // Decode at most one frame ahead. While the timer is armed, do not
         // consume the read event or request another sample.
         if ((p->ch->control&255)==WD_SHOW) {
@@ -383,11 +383,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
         } else {
             int fps=(int)(route>>24);
             if (!wd_fps_valid(fps)) return E_INVALIDARG;
-            if (p->fps!=fps) {
-                p->fps=fps;
-                p->deadline=p->pts;
-                wd_frame_due(p->pts,p->fps,&p->deadline);
-            }
+            if (p->cadence.fps!=fps) wd_frame_due(p->pts,fps,&p->cadence);
             if (current!=WD_SHOW) {
                 p->origin+=wd_clock()-p->paused_at;
                 if (ch->mode==WD_MODE_TEST) ((WdTimings *)(ch+1))->previous=wd_clock();

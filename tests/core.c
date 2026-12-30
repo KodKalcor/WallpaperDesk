@@ -139,11 +139,30 @@ int main(void)
     int caps[] = {15,24,30,60};
     for (int j=0;j<4;j++) {
         int count=0;
-        int64_t next=0;
+        WdCadence clock={};
         for (int i=0;i<600;i++)
-            count+=wd_frame_due((int64_t)i*10000000/60,caps[j],&next);
+            count+=wd_frame_due((int64_t)i*10000000/60,caps[j],&clock);
         CHECK(count == caps[j]*10);
+        // One hour of millisecond-rounded PTS at the configured cap. No
+        // periodic drop may accumulate at a fractional 100 ns duration.
+        clock=(WdCadence){};
+        for (int64_t i=0;i<3600*caps[j];i++) {
+            int64_t pts=((i*1000+caps[j]/2)/caps[j])*10000;
+            CHECK(wd_frame_due(pts,caps[j],&clock));
+        }
+        clock=(WdCadence){};
+        count=0;
+        for (int64_t i=0;i<6000;i++)
+            count+=wd_frame_due(((i*1000+30)/60)*10000,caps[j],&clock);
+        CHECK(count==caps[j]*100);
     }
+    WdCadence clock={};
+    CHECK(!wd_frame_due(-1,30,&clock) && !wd_frame_due(INT64_MAX,24,&clock));
+    CHECK(!wd_frame_due(0,29,&clock) && !wd_frame_due(0,30,nullptr));
+    CHECK(wd_frame_due(915553,30,&clock) && !wd_frame_due(915554,30,&clock));
+    CHECK(wd_frame_due(915555,60,&clock) && !wd_frame_due(915556,60,&clock));
+    clock=(WdCadence){};
+    for (int64_t i=0;i<18000;i++) CHECK(wd_frame_due(i*10010000/30,30,&clock));
     int16_t input[]={INT16_MIN,-12000,0,12000,INT16_MAX},output[5]={};
     wd_pcm_gain(output,input,5,25);
     CHECK(output[0]==-8192 && output[1]==-3000 && !output[2] && output[3]==3000 && output[4]==8191);
