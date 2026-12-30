@@ -169,11 +169,13 @@ static HRESULT seek(Stream *s,int64_t offset)
 
 // Place samples on the video timeline, trimming seek pre-roll and filling
 // timestamp gaps with silence. Never hold a WASAPI buffer while waiting on I/O.
-static HRESULT mix(Stream *s,WdAudio *a,UINT frames)
+static HRESULT mix(Stream *s,WdAudio *a,UINT frames,int64_t heard_at)
 {
     int16_t *dest=s->block;
     UINT left=frames;
     int attempts=0;
+    uint64_t envelope=(uint64_t)InterlockedCompareExchange64(&a->shared->envelope,0,0);
+    if (!envelope && a->shared->gain!=WD_UNITY) InterlockedExchange(&a->shared->gain,WD_UNITY);
     while (left && !a->stopping && a->requested) {
         if (!s->available && !s->end) {
             if (++attempts>256) return MF_E_INVALIDMEDIATYPE;
@@ -194,7 +196,14 @@ static HRESULT mix(Stream *s,WdAudio *a,UINT frames)
                 s->at+=skip;
             }
             if (s->available<n) n=s->available;
-            wd_pcm_gain(dest,s->pcm,n*s->channels,(unsigned)a->requested);
+            unsigned volume=(unsigned)a->requested;
+            if (envelope) {
+                int64_t start=heard_at+(frames-left)*WD_SECOND/s->rate;
+                int64_t stop=heard_at+(frames-left+n)*WD_SECOND/s->rate;
+                unsigned first=wd_channel_gain(envelope,start),after=wd_channel_gain(envelope,stop);
+                wd_pcm_ramp(dest,s->pcm,n,s->channels,volume,first,after);
+                InterlockedExchange(&a->shared->gain,(LONG)after);
+            } else wd_pcm_gain(dest,s->pcm,n*s->channels,volume);
             s->at+=n;
             s->pcm+=n*s->channels;
             s->available-=n;
@@ -233,7 +242,7 @@ static HRESULT render(Stream *s,WdAudio *a)
         }
         UINT32 frames=s->frames-padding;
         if (frames) {
-            hr=mix(s,a,frames);
+            hr=mix(s,a,frames,wd_clock()+padding*WD_SECOND/s->rate);
             if (FAILED(hr)) return hr;
             if (hr==S_FALSE || a->stopping || !a->requested) return S_OK;
             BYTE *out=nullptr;

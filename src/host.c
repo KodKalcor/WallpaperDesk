@@ -109,7 +109,7 @@ static HRESULT open_panel(Host *p,unsigned i,HANDLE file)
                  WS_CHILD|WS_DISABLED,0,0,area.w,area.h,ch->parent,nullptr,GetModuleHandleW(nullptr),view);
     } else {
         WdDesktop *target=ch->mode==WD_MODE_DESKTOP ? &view->desktop : nullptr;
-        view->hwnd=wd_window(target,canvas_class,area,view);
+        view->hwnd=wd_window(target,canvas_class,area,view,ch->translucent);
     }
     if (!view->hwnd) return WD_E_DESKTOP;
 #ifdef WD_VIDEO_HOST
@@ -149,6 +149,9 @@ static HRESULT reveal_panels(Host *p,unsigned mask)
         Panel *view=&p->views[i];
         if (view->shown) continue;
         WdDesktop *target=p->ch->mode==WD_MODE_DESKTOP ? &view->desktop : nullptr;
+        if (p->ch->translucent &&
+            !SetLayeredWindowAttributes(view->hwnd,0,(BYTE)p->ch->opacity,LWA_ALPHA))
+            return WD_E_DESKTOP;
         if (!wd_reveal(view->hwnd,target)) return WD_E_DESKTOP;
         if (p->ch->mode==WD_MODE_PREVIEW) ShowWindow(view->hwnd,SW_SHOWNOACTIVATE);
 #ifndef WD_VIDEO_HOST
@@ -156,6 +159,34 @@ static HRESULT reveal_panels(Host *p,unsigned mask)
 #endif
         view->shown=true;
     }
+    return S_OK;
+}
+
+// Only the upper layer changes opacity. The lower window keeps playing at
+// full opacity, so the desktop never shines through the middle of a blend.
+static HRESULT opacity(Host *p,DWORD *delay)
+{
+    WdChannel *ch=p->ch;
+    *delay=INFINITE;
+    if (!ch->translucent) return S_OK;
+    uint64_t envelope=(uint64_t)InterlockedCompareExchange64(&ch->envelope,0,0);
+    unsigned gain=envelope&WD_GAIN_IN ? wd_channel_gain(envelope,wd_clock()) : WD_UNITY;
+    if (gain<WD_UNITY && !(envelope&WD_GAIN_HOLD)) *delay=16;
+    LONG alpha=(LONG)((gain*255u+WD_UNITY/2)/WD_UNITY);
+    if (ch->opacity==alpha) return S_OK;
+    for (unsigned i=0;i<WD_MAX_OUTPUTS;i++) {
+        Panel *v=&p->views[i];
+        if (!v->shown) continue;
+        if (!SetLayeredWindowAttributes(v->hwnd,0,(BYTE)alpha,LWA_ALPHA)) return WD_E_DESKTOP;
+        if (ch->mode==WD_MODE_TEST) {
+            BYTE actual=0;
+            DWORD flags=0;
+            if (!GetLayeredWindowAttributes(v->hwnd,nullptr,&actual,&flags) ||
+                !(flags&LWA_ALPHA) || actual!=alpha) return WD_E_DESKTOP;
+        }
+    }
+    InterlockedExchange(&ch->opacity,alpha);
+    if (p->shown && alpha==255) SetEvent(p->status);
     return S_OK;
 }
 
@@ -319,13 +350,14 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
     report(p,WD_PREPARED,S_OK);
     WdControl current=WD_STAGE;
     unsigned previous=0;
+    DWORD delay=INFINITE;
     while (!p->closed) {
         HANDLE events[2]={p->control};
         DWORD n=1;
 #ifdef WD_VIDEO_HOST
         if (current==WD_SHOW) events[n++]=p->armed ? p->timer : wd_video_event(p->video);
 #endif
-        DWORD result=MsgWaitForMultipleObjectsEx(n,events,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        DWORD result=MsgWaitForMultipleObjectsEx(n,events,delay,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         if (result==WAIT_FAILED) return E_FAIL;
         if (result==WAIT_OBJECT_0+n) {
             MSG msg;
@@ -339,6 +371,12 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
         WdControl command=(WdControl)(route&255);
         if (command==WD_STOP) return S_OK;
         if (command!=WD_SHOW && command!=WD_FREEZE) continue;
+        if (ch->translucent && (delay!=INFINITE || result==WAIT_OBJECT_0 || !p->shown)) {
+            hr=opacity(p,&delay);
+            if (FAILED(hr)) return hr;
+            if (command==WD_FREEZE) delay=INFINITE;
+        }
+        if (result==WAIT_TIMEOUT) continue;
         unsigned active=(route>>8)&255, retain=(route>>16)&255;
         if (command==WD_SHOW && !active) return E_INVALIDARG;
         if (route!=previous) {

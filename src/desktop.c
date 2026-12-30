@@ -60,7 +60,7 @@ bool wd_desktop(WdDesktop *d, bool request)
     return find_layer(d);
 }
 
-HWND wd_window(WdDesktop *d, const WCHAR *name, WdRect r, void *data)
+HWND wd_window(WdDesktop *d, const WCHAR *name, WdRect r, void *data,bool translucent)
 {
     DWORD ex=WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT;
     DWORD style=WS_POPUP;
@@ -78,10 +78,11 @@ HWND wd_window(WdDesktop *d, const WCHAR *name, WdRect r, void *data)
         style=WS_CHILD|WS_CLIPSIBLINGS;
         if (d->raised) ex|=WS_EX_LAYERED;
     }
+    if (translucent) ex|=WS_EX_LAYERED;
     HWND hwnd=CreateWindowExW(ex,name,WD_ID,style,r.x,r.y,r.w,r.h,parent,nullptr,
                               GetModuleHandleW(nullptr),data);
     if (!hwnd) return nullptr;
-    if (d && d->raised && !SetLayeredWindowAttributes(hwnd,0,255,LWA_ALPHA)) {
+    if ((ex&WS_EX_LAYERED) && !SetLayeredWindowAttributes(hwnd,0,translucent ? 0 : 255,LWA_ALPHA)) {
         DestroyWindow(hwnd);
         return nullptr;
     }

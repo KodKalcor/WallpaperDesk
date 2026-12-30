@@ -40,10 +40,20 @@ static bool run(HANDLE job,const WCHAR *path,WdLayout layout)
     o.active=2;
     CHECK(FAILED(wd_child_open(&c,job,s,o)) && !c.process);
     o.active=5;
+    o.translucent=true;
     CHECK(SUCCEEDED(wd_child_open(&c,job,s,o)) && wait_state(&c,WD_PREPARED));
     WdChannel *h=c.shared;
+    CHECK(h->opacity==0);
+    wd_child_envelope(&c,wd_envelope(WD_SECOND/4,1000,true,true));
     wd_child_route(&c,5,5,30);
     CHECK(wait_state(&c,WD_PLAYING));
+    CHECK(h->opacity==64);
+    wd_child_envelope(&c,wd_envelope(WD_SECOND/2,1000,true,true));
+    for (int n=0;n<200 && h->opacity!=128;n++) Sleep(10);
+    CHECK(h->opacity==128);
+    wd_child_envelope(&c,wd_envelope(wd_clock()-WD_SECOND/2,1000,true,false));
+    CHECK(WaitForSingleObject(c.status,3000)==WAIT_OBJECT_0 && h->opacity==255);
+    wd_child_envelope(&c,0);
     CHECK(wait_drawn(&c,0,0,5) && wait_drawn(&c,2,0,5));
     CHECK(!read_count(&h->displayed[1]));
     if (s->kind==WD_VIDEO) {

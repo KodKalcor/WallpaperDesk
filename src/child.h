@@ -1,7 +1,7 @@
 #pragma once
 #include "image.h"
 
-enum { WD_CHANNEL_VERSION=0x5744000b, WD_READY_MS=12000 };
+enum { WD_CHANNEL_VERSION=0x5744000c, WD_READY_MS=12000 };
 typedef enum { WD_MODE_DESKTOP, WD_MODE_PROBE, WD_MODE_TEST, WD_MODE_PREVIEW } WdHostMode;
 typedef enum { WD_STAGE, WD_SHOW, WD_FREEZE, WD_STOP } WdControl;
 typedef enum { WD_LOADING, WD_PREPARED, WD_PLAYING, WD_FROZEN, WD_FAILED, WD_FINISHED } WdState;
@@ -19,6 +19,27 @@ static inline LONG wd_route(WdControl cmd,unsigned active,unsigned retain,int fp
     return (LONG)((unsigned)cmd|(active<<8)|(retain<<16)|((unsigned)fps<<24));
 }
 
+// One atomic word shared by the compositor and WASAPI worker. QPC uses the
+// same time base in both processes. Store either the common start or, on
+// pause, the frozen elapsed time in units of 100 microseconds.
+enum { WD_GAIN_IN=0x4000, WD_GAIN_HOLD=0x8000, WD_GAIN_SPAN=0x3fff };
+static_assert(WD_FADE_MAX<=0x3fff);
+static inline uint64_t wd_envelope(int64_t at,unsigned span,bool incoming,bool held)
+{
+    if (!span || span>WD_FADE_MAX) return 0;
+    return ((uint64_t)(at>0 ? at/1000 : 0)<<16) | span |
+           (incoming ? WD_GAIN_IN : 0) | (held ? WD_GAIN_HOLD : 0);
+}
+
+static inline unsigned wd_channel_gain(uint64_t envelope,int64_t at)
+{
+    if (!envelope) return WD_UNITY;
+    int64_t mark=(int64_t)(envelope>>16)*1000;
+    int64_t elapsed=envelope&WD_GAIN_HOLD ? mark : at-mark;
+    unsigned gain=wd_weight(elapsed>0 ? (uint64_t)elapsed : 0,(envelope&WD_GAIN_SPAN)*WD_MS_100NS);
+    return envelope&WD_GAIN_IN ? gain : WD_UNITY-gain;
+}
+
 typedef struct {
     unsigned version;
     WdHostMode mode;
@@ -33,6 +54,9 @@ typedef struct {
     // Private parent/child channel. Only the producer writes each field.
     volatile LONG control, volume, attached;
     volatile LONG sound, sound_error;
+    bool translucent;
+    volatile LONG opacity, gain;
+    alignas(8) volatile LONG64 envelope;
     alignas(8) volatile LONG64 audio_frames;
     volatile LONG state, result;
     volatile LONG64 frames, requests, last_pts, first_us;
@@ -81,6 +105,7 @@ typedef struct {
     WdGroup group;
     unsigned active;
     int64_t resume_at;
+    bool translucent;
 } WdLaunch;
 
 HANDLE wd_job(void);
@@ -88,6 +113,7 @@ bool wd_spawn(const WCHAR *name, const WCHAR *args, HANDLE job, HANDLE *handles,
               HANDLE *process);
 HRESULT wd_child_open(WdChild *child, HANDLE job, const WdSource *source, WdLaunch options);
 void wd_child_volume(WdChild *child,unsigned volume);
+void wd_child_envelope(WdChild *child,uint64_t envelope);
 void wd_child_control(WdChild *child, WdControl command, int fps);
 void wd_child_route(WdChild *child,unsigned active,unsigned retain,int fps);
 void wd_child_close(WdChild *child, bool wait);

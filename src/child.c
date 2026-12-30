@@ -81,6 +81,9 @@ HRESULT wd_child_open(WdChild *c,HANDLE job,const WdSource *s,WdLaunch o)
     ch->control=wd_route(WD_STAGE,active,active,o.fps);
     ch->gpu=o.gpu;
     ch->resume_at=o.resume_at;
+    ch->translucent=o.translucent;
+    ch->opacity=o.translucent ? 0 : 255;
+    ch->gain=WD_UNITY;
     ch->source=*s;
     WCHAR args[160];
     swprintf(args,WD_LEN(args),L"--channel %llu %llu %llu",(unsigned long long)(uintptr_t)mapping,
@@ -100,6 +103,12 @@ void wd_child_volume(WdChild *c,unsigned volume)
 {
     if (!c->shared || volume>100) return;
     if (InterlockedExchange(&c->shared->volume,(LONG)volume)!=(LONG)volume) SetEvent(c->control);
+}
+
+void wd_child_envelope(WdChild *c,uint64_t envelope)
+{
+    if (c->shared && InterlockedExchange64(&c->shared->envelope,(LONG64)envelope)!=(LONG64)envelope)
+        SetEvent(c->control);
 }
 
 static void control(WdChild *c,LONG route)
