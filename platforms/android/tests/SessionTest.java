@@ -53,6 +53,18 @@ public final class SessionTest extends Activity {
     }
 
     private void exercise() throws Exception {
+        String tag = ReleaseClient.RELEASES + "latest/download/WallpaperDesk.files";
+        String assets = "https://release-assets.githubusercontent.com/github-production-release-asset/";
+        check(ReleaseClient.allowed(tag) &&
+                ReleaseClient.allowed(assets + "1516835790/test?name=a%20b"), "release endpoints");
+        for (String invalid : new String[]{null, tag.replace("https:", "http:"),
+                tag.replace("github.com", "github.com.example"), tag.replace("github.com", "github.com@other.example"),
+                tag.replace("KodKalcor", "other"), tag + "#fragment", tag + "\r\n", tag + "/..",
+                ReleaseClient.RELEASES + "%2e%2e/test", assets + "1516835791/wrong"})
+            check(!ReleaseClient.allowed(invalid), "unexpected redirect " + invalid);
+        check(Native.catalog(null, "0.5.0") == null && Native.catalog(new byte[8200], "0.5.0") == null &&
+                Native.catalog("version 8.0.0\n".getBytes(StandardCharsets.UTF_8), "0.5.0") == null,
+                "unsigned or oversized release");
         Show tour = new Show();
         tour.example(this, "Tour");
         Show daily = new Show();

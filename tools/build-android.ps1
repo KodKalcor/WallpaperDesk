@@ -52,7 +52,7 @@ try {
         & "$tools/clang.exe" "--target=$($targets[$abi])" -shared -std=c23 -Oz -fPIC `
             -ffunction-sections -fdata-sections -fvisibility=hidden -Wall -Wextra -Wpedantic -Werror -Isrc `
             '-Wl,--gc-sections,-z,max-page-size=16384,-z,common-page-size=16384,-z,relro,-z,now,--no-undefined' `
-            -s -o $shared src/core.c src/playlist.c src/deck.c src/plan.c `
+            -s -o $shared src/core.c src/playlist.c src/deck.c src/plan.c src/update.c platforms/android/update.c `
             platforms/android/bridge.c platforms/android/render.c -landroid -lEGL -lGLESv2 -ljnigraphics
         Confirm-AndroidStep "C23 compilation for $abi"
         $loads=(& "$tools/llvm-readelf.exe" -lW $shared) -match '^\s*LOAD\s+'

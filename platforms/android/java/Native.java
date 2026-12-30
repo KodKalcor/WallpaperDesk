@@ -2,6 +2,10 @@ package io.github.kodkalcor.wallpaperdesk;
 
 import android.graphics.Bitmap;
 import android.view.Surface;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.Signature;
+import java.security.spec.X509EncodedKeySpec;
 
 final class Native {
     static { System.loadLibrary("wallpaperdesk"); }
@@ -25,6 +29,17 @@ final class Native {
     static native void hidden(long deck, long now, boolean count);
     static native int[] follow(long deck, int position, long now, int local, int fade);
     static native byte[][] parse(byte[] source);
+    static native String[] catalog(byte[] document, String installed);
+
+    // Called only by the C23 catalog parser. Use the platform's RSA provider.
+    private static boolean verifySignature(byte[] key, byte[] body, byte[] signed) {
+        try {
+            Signature verifier = Signature.getInstance("SHA256withRSA");
+            verifier.initVerify(KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(key)));
+            verifier.update(body);
+            return verifier.verify(signed);
+        } catch (GeneralSecurityException | RuntimeException e) { return false; }
+    }
 
     static native long surface(Surface surface);
     static native void release(long graphics);

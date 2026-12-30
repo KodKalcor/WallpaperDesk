@@ -55,6 +55,7 @@ public final class MainActivity extends Activity {
     private boolean wide;
     private float listWidth, playbackWidth;
     private Show show;
+    private Updates updates;
     private ListView list;
     private TextView title, hint, volume;
     private Spinner order, speed, delay, transition;
@@ -128,6 +129,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        updates = new Updates(this);
         String draft = state == null ? null : state.getString("draft");
         show = Show.load(this, draft);
         android.content.res.Configuration config = getResources().getConfiguration();
@@ -195,6 +197,16 @@ public final class MainActivity extends Activity {
         setContentView(root);
         refresh();
         if (state != null) list.setSelection(state.getInt("scroll"));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        updates.resume();
+    }
+
+    @Override protected void onPause() {
+        updates.pause();
+        super.onPause();
     }
 
     @Override public void onDestroy() {
@@ -359,6 +371,18 @@ public final class MainActivity extends Activity {
         gestures.setMinHeight(dp(44));
         panel.addView(gestures);
         box.addView(panel);
+        box.addView(gap(), 1, dp(12));
+        Button about = button("О программе", false, updates::about);
+        Button update = button("Обновления", false, updates::settings);
+        if (playbackWidth < 220) {
+            box.addView(about, FULL, AUTO);
+            box.addView(gap(), 1, dp(7));
+            box.addView(update, FULL, AUTO);
+        } else {
+            LinearLayout links = group(true);
+            actions(links, about, update);
+            box.addView(links);
+        }
         TextView credits = text("Разработчик — KodKalcor\nИздатель — VARNETH INTERACTIVE", 12, DIM, false);
         credits.setGravity(Gravity.CENTER);
         pad(credits, 0, 19);
