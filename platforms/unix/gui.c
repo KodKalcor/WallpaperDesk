@@ -173,7 +173,7 @@ static void render_controls(Panel *p)
     if (!active) {
         const char *note="FFmpeg создаст копию MP4 на этом компьютере. Оригинал сохранится.";
         if (match) note=e->work.cached ? "Найдена готовая копия. Повторный рендер не нужен." :
-                                        "Копия готова. Выберите её для этого шага и нажмите «Применить».";
+                                        "Копия готова. Её можно выбрать для этого шага. Оригинал сохранён.";
         else if (e && path && !strcmp(path,e->source) && e->result!=WD_EXPORT_READY)
             note=wd_export_message(e->result);
         ui.gtk_label_set_text((GtkLabel *)GET("scale_note"),note);
