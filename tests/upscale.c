@@ -32,6 +32,25 @@ int main(void)
     CHECK(wd_rotate_nv12(src,src+8,4,4,2,180,rotated,sizeof(rotated)));
     CHECK(!memcmp(rotated,(uint8_t[]){7,6,5,4,3,2,1,0,12,13,10,11},sizeof(src)));
     CHECK(!wd_rotate_nv12(src,src+8,4,4,2,42,rotated,sizeof(rotated)));
+    uint8_t y[15]={},u[4]={},v[4]={},vu[6]={};
+    WdPlane split[]={{y,11,7,1},{u,2,4,1},{v,2,4,1}};
+    CHECK(wd_nv12_planes(split,4,2,src,sizeof(src),false));
+    CHECK(!memcmp(y,(uint8_t[]){0,1,2,3,0,0,0,4,5,6,7},11));
+    CHECK(u[0]==10 && u[1]==12 && v[0]==11 && v[1]==13);
+    CHECK(wd_nv12_planes(split,4,2,again,sizeof(again),true));
+    CHECK(!memcmp(again,src,sizeof(src)));
+    WdPlane swapped[]={{y,11,7,1},{vu+1,3,4,2},{vu,4,4,2}};
+    CHECK(wd_nv12_planes(swapped,4,2,src,sizeof(src),false));
+    CHECK(!memcmp(vu,(uint8_t[]){11,10,13,12,0,0},sizeof(vu)));
+    CHECK(wd_nv12_planes(swapped,4,2,again,sizeof(again),true));
+    CHECK(!memcmp(again,src,sizeof(src)));
+    y[0]=91;
+    swapped[2].bytes=2;
+    CHECK(!wd_nv12_planes(swapped,4,2,src,sizeof(src),false) && y[0]==91);
+    split[0].row=SIZE_MAX;
+    CHECK(!wd_nv12_planes(split,4,2,again,sizeof(again),true));
+    split[0].row=0;
+    CHECK(!wd_nv12_planes(split,4,2,again,sizeof(again),true));
     for (int height=2;height<=38;height+=2) for (int width=2;width<=42;width+=2) {
         size_t pitch=width+11,raw=pitch*height*3/2;
         int target=width*2+10,lines=height*2+6;
@@ -64,6 +83,6 @@ int main(void)
         free(input);
         free(out);
     }
-    puts("NV12 dimensions, rotation, 399 padded frames, chroma and edge limits OK");
+    puts("NV12 dimensions, planar and interleaved YUV, rotation, 399 padded frames and edges OK");
     return 0;
 }

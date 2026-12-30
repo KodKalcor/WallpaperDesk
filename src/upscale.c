@@ -1,6 +1,7 @@
 #include "upscale.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 // A six-tap separable Lanczos filter. Coordinates and normalized Q12 weights
 // are computed once per job. Signed Q4 intermediate rows retain undershoot
@@ -26,6 +27,37 @@ struct WdUpscale {
 static bool valid(int w,int h)
 {
     return w>=2 && h>=2 && w<=4096 && h<=4096 && !((w|h)&1) && w*h<=4096*2160;
+}
+
+bool wd_nv12_planes(WdPlane planes[3],int w,int h,uint8_t *packed,size_t bytes,bool to_packed)
+{
+    if (!planes || !packed || !valid(w,h) || bytes<(size_t)w*h*3/2) return false;
+    // Validate every plane before touching any output. Do not multiply a
+    // caller-supplied stride by the height until it is known to fit.
+    for (int c=0;c<3;c++) {
+        WdPlane p=planes[c];
+        if (!p.data || p.pixel<1 || p.pixel>(c ? 2u : 1u)) return false;
+        size_t last=((c ? w/2 : w)-1)*p.pixel+1;
+        if (p.row<last || p.bytes<last ||
+            (size_t)((c ? h/2 : h)-1)>(p.bytes-last)/p.row) return false;
+    }
+    for (int c=0;c<3;c++) {
+        WdPlane p=planes[c];
+        int cols=c ? w/2 : w,rows=c ? h/2 : h;
+        size_t start=c ? (size_t)w*h+(c-1) : 0;
+        for (int y=0;y<rows;y++) {
+            uint8_t *a=p.data+y*p.row,*b=packed+start+y*w;
+            if (!c) {
+                if (to_packed) memcpy(b,a,w);
+                else memcpy(a,b,w);
+            } else if (to_packed) {
+                for (int x=0;x<cols;x++) b[2*x]=a[x*p.pixel];
+            } else {
+                for (int x=0;x<cols;x++) a[x*p.pixel]=b[2*x];
+            }
+        }
+    }
+    return true;
 }
 
 bool wd_scale_dimensions(int w,int h,WdScaleTarget target,int *width,int *height)

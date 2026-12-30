@@ -7,6 +7,14 @@ typedef enum { WD_SCALE_DOUBLE, WD_SCALE_HD, WD_SCALE_FHD, WD_SCALE_QHD, WD_SCAL
                WD_SCALE_COUNT } WdScaleTarget;
 typedef enum { WD_DETAIL_SOFT, WD_DETAIL_BALANCED, WD_DETAIL_SHARP, WD_DETAIL_COUNT } WdDetail;
 typedef struct WdUpscale WdUpscale;
+// data points to the first visible sample. bytes may exclude the padding
+// after the final row. U and V can be separate or interleaved in either order.
+typedef struct {
+    uint8_t *data;
+    size_t bytes,row,pixel;
+} WdPlane;
+
+bool wd_nv12_planes(WdPlane planes[3],int w,int h,uint8_t *packed,size_t bytes,bool to_packed);
 
 bool wd_scale_dimensions(int w,int h,WdScaleTarget target,int *width,int *height);
 WdUpscale *wd_upscale_new(int w,int h,int width,int height,WdDetail detail);
