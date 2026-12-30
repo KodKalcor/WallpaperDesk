@@ -155,7 +155,10 @@ static bool elapsed_return(int64_t a,int64_t b)
         if (now<when) Sleep((DWORD)(when-now));
         int64_t late=(int64_t)wd_clock_ms()-(int64_t)when;
         hide(false);
+        HANDLE companion=s->companion.process;
+        if (!i) CHECK(companion && s->stage.process && !s->player.process);
         CHECK(wait_for(i ? b : a,!i));
+        if (!i) CHECK(!s->companion.process && s->stage.process==companion);
         int64_t seen=(int64_t)(wd_clock_ms()-when);
         int64_t main_frame=position(&s->player);
         int64_t overlay=i ? 0 : position(&s->stage);
@@ -371,8 +374,14 @@ int wmain(int argc,WCHAR **argv)
     CHECK(!s->player.process && s->hidden.running && s->hidden_left>1000);
     revealed=absence(s->hidden_left-5);
     hide(false);
+    CHECK(s->companion.process && !s->player.process);
+    HANDLE successor=s->companion.process;
     Sleep(85);
+    wd_refresh();
+    CHECK(!s->companion.process && (s->stage.process==successor || s->player.process==successor));
+    CHECK(!s->player.shared || s->player.shared->source.id==b);
     CHECK(wait_for(b,false));
+    CHECK(s->player.process==successor);
     CHECK(aligned(&s->player,4995,revealed));
     CHECK(wd_current(&s->active->sequence)==1);
     const WdTimer *end=s->early ? &s->blend.end : &s->active->timer;

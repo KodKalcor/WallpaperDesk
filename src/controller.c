@@ -133,6 +133,7 @@ void wd_clear_stage(Slot *s)
 {
     if (s->catching_up) s->hidden=(WdHidden){};
     wd_child_close(&s->stage,false);
+    wd_child_close(&s->companion,false);
     reset_blend(s);
     free(s->queued);
     s->queued=nullptr;
@@ -330,6 +331,32 @@ static bool blend_ready(Slot *s,Route route,uint64_t now,int fps)
     return false;
 }
 
+// After both hosts were released, the timeline can land inside a blend.
+// Prepare both files concurrently. The companion stays invisible and silent
+// until it is adopted into the regular two-layer transition. The first
+// host's status event is sufficient to drive that handoff.
+static void prepare_companion(int i,Slot *s,unsigned run)
+{
+    const Show *show=s->queued;
+    if (!s->catching_up || !show || !show->restore_intro || s->player.process ||
+        s->companion.process || (unsigned)show->restore_next>=show->list.info.count) return;
+    const WdStep *step=&show->list.steps[show->restore_next];
+    Slot peer={.transition=true,.pending=true,.catching_up=true,
+               .seek_ms=show->restore_intro,.hidden=s->hidden};
+    WdAssignment a={.id=step->asset,.fit=step->fit};
+    if (SUCCEEDED(wd_stage(i,&peer,app.links,a,run))) s->companion=peer.stage;
+}
+
+static void adopt_companion(Slot *s,WdChild peer)
+{
+    if (!peer.process) return;
+    WdChannel *ch=peer.shared;
+    if (s->pending && !s->stage.process && (s->early || s->catching_up) &&
+        s->wanted.id==ch->source.id && s->wanted.fit==ch->fit && s->wanted.matte==ch->matte)
+        s->stage=peer;
+    else wd_child_close(&peer,false);
+}
+
 static void reconcile(int i,uint64_t now)
 {
     Slot *s=&app.slots[i];
@@ -399,6 +426,7 @@ static void reconcile(int i,uint64_t now)
     if (!needed || goal.action!=WD_RUN || s->retry_at>now) {
         if (s->pending && goal.action!=WD_RUN) s->retry_at=0;
         wd_child_close(&s->stage,false);
+        wd_child_close(&s->companion,false);
         if (s->pending) s->decision.reason=goal.reason;
         return;
     }
@@ -413,7 +441,10 @@ static void reconcile(int i,uint64_t now)
         }
         hr=wd_stage(i,s,app.links,s->pending ? s->wanted : s->saved,next_route.run);
         if (FAILED(hr)) failure(s,hr,s->pending);
-        else if (!s->transition) s->decision.reason=WD_STARTING;
+        else if (!s->transition) {
+            s->decision.reason=WD_STARTING;
+            prepare_companion(i,s,next_route.run);
+        }
         return;
     }
     if (!s->stage.prepared && s->stage.shared->state==WD_PREPARED) {
@@ -487,14 +518,31 @@ void wd_refresh(void)
     for (int i=0;i<app.count;i++) {
         if (!owner(i)) continue;
         bool switching=app.change && (app.change->mask&(1u<<i));
+        Slot *s=&app.slots[i];
         if (!switching) {
+            WdChild ready={};
+            if (s->companion.process && s->queued && s->queued->timer.running &&
+                now>=s->queued->timer.deadline) {
+                // The outgoing clip expired before its first display. Resolve
+                // the cursor again without ever presenting that stale scene.
+                ready=s->companion;
+                s->companion=(WdChild){};
+                WdHidden hidden=s->hidden;
+                wd_clear_stage(s);
+                s->hidden=hidden;
+                s->hidden.running=true;
+            }
             follow_time(i,now);
+            adopt_companion(s,ready);
             playlist_tick(i,now);
         }
         else if (app.slots[i].active) wd_timer_due(&app.slots[i].active->timer,now,false);
         reconcile(i,now);
-        if (!switching && !app.slots[i].pending) {
+        if (!switching && !s->pending) {
+            WdChild ready=s->companion;
+            s->companion=(WdChild){};
             playlist_tick(i,now);
+            adopt_companion(s,ready);
             // A short step can already be within preroll after promotion.
             if (app.slots[i].pending) repeat=true;
         }
@@ -757,6 +805,7 @@ static void follow_time(int i,uint64_t now)
             next->duration=m.duration;
             next->direction=1;
             next->restore_intro=m.intro_ms;
+            next->restore_next=m.incoming;
             if (next->sequence.mode==WD_DAILY) next->daily=wd_current(&next->sequence);
             wd_timer_set(&next->timer,m.left);
             if (!next->ended) wd_timer_due(&next->timer,now,true);
@@ -965,6 +1014,8 @@ static HRESULT execute(const WdCommand *c)
             bool migrate=c->prefs.gpu!=app.prefs.gpu;
             for (int j=0;j<app.count;j++) {
                 Slot *s=&app.slots[j];
+                if (migrate || c->prefs.fade_ms!=app.prefs.fade_ms || !c->prefs.sync_hidden)
+                    wd_child_close(&s->companion,false);
                 if (s->early && (migrate || (!s->blend.started && c->prefs.fade_ms!=app.prefs.fade_ms)))
                     wd_clear_stage(s);
                 else if (migrate && s->transition) reset_blend(s);

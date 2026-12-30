@@ -11,7 +11,7 @@ typedef struct {
     WdSequence sequence;
     WdTimer timer;
     uint64_t duration;
-    int daily, direction;
+    int daily, direction, restore_next;
     int64_t marker;
     unsigned tried, restore_intro;
     bool ended, preserve;
@@ -22,6 +22,8 @@ typedef struct {
     WdAssignment saved, wanted;
     WdKind kind, next_kind;
     WdChild player, stage;
+    // Cold recovery only, mutually exclusive with player.
+    WdChild companion;
     WdBlend blend;
     uint64_t blend_wake, next_media_ms;
     unsigned video_reserve;

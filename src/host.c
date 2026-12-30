@@ -442,6 +442,25 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
 #endif
             previous=route;
         }
+#ifdef WD_VIDEO_HOST
+        LONG delayed_seek=0;
+        if (!p->shown && active && p->origin && ch->media_origin_ms) {
+            // A companion may have prepared earlier than the bottom layer.
+            // If that frame is stale, activate it only upon completion of
+            // a new in-place seek. Leave the old pixels and audio untouched.
+            int64_t instant=wd_clock(),duration=ch->source.duration/WD_MS_100NS;
+            if (duration>0 && instant>p->origin+wd_video_frame_end(p->video)+25*WD_MS_100NS) {
+                int64_t ms=instant/WD_MS_100NS;
+                int64_t target=(ms-ch->media_origin_ms)%duration;
+                if (target>=0 && target<=3600000) {
+                    InterlockedExchange64(&ch->media_origin_ms,ms-target);
+                    delayed_seek=(LONG)target+1;
+                    p->paused_at=instant;
+                    p->shown=true;
+                }
+            }
+        }
+#endif
         if (!p->shown && active) {
 #ifdef WD_VIDEO_HOST
             hr=reveal_panels(p,active);
@@ -471,7 +490,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             int fps=(int)(route>>24);
             if (!wd_fps_valid(fps)) return E_INVALIDARG;
             if (current!=WD_SHOW) {
-                LONG seek=InterlockedExchange(&ch->seek_ms_plus_one,0);
+                LONG seek=delayed_seek ? delayed_seek : InterlockedExchange(&ch->seek_ms_plus_one,0);
                 if (seek>0) {
                     if (p->armed) CancelWaitableTimer(p->timer);
                     p->armed=false;
