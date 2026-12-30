@@ -4,13 +4,15 @@ param(
     [string]$Build='out\x64',
     [ValidateRange(1,500)][int]$Seeks=32,
     [ValidateSet('h264','hevc','vp9','av1')][string[]]$Codecs=@('h264'),
-    [switch]$Upscale
+    [switch]$Upscale,
+    [switch]$Compare
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
 $dir=(New-Item -ItemType Directory -Path "$root/out/clock-$([guid]::NewGuid())").FullName
 $test=(Resolve-Path "$Build/wd_frames_test.exe").Path
 $ctl=(Resolve-Path "$Build/wdctl.exe").Path
+if ($Compare) { $preview=(Resolve-Path "$Build/wd_compare_video_test.exe").Path }
 $previous=$env:WALLPAPERDESK_TEST_DIR
 $outputs=$env:WALLPAPERDESK_TEST_OUTPUTS
 $env:WALLPAPERDESK_TEST_DIR=$dir
@@ -34,9 +36,30 @@ try {
             }
             & $test $source $row $Seeks
             if ($LASTEXITCODE) {throw "Output frame mismatch on $codec"}
-            if ($Upscale) {
+            if ($Upscale -or $Compare) {
                 $asset=& $ctl add $source |ConvertFrom-Json
                 if ($LASTEXITCODE -or !$asset.id) {throw "Cannot import $codec"}
+            }
+            if ($Compare) {
+                $stored=@(Get-ChildItem -LiteralPath $dir -File -Force -Recurse -Filter '*.mp4').Count
+                & $preview $asset.id $row 0
+                if ($LASTEXITCODE) {throw "Preview mismatch on $codec"}
+                if ($stored -ne @(Get-ChildItem -LiteralPath $dir -File -Force -Recurse -Filter '*.mp4').Count) {
+                    throw 'Preview left a file on disk'
+                }
+                if ($codec -eq 'h264') {
+                    foreach($angle in 90,180,270) {
+                        $rotated="$dir/rotated-$row-$angle.mp4"
+                        & ffmpeg -loglevel error -nostdin -n -display_rotation $angle -i $source -an -c:v copy $rotated
+                        if ($LASTEXITCODE) {throw "Cannot rotate $source"}
+                        $rotatedAsset=& $ctl add $rotated |ConvertFrom-Json
+                        if ($LASTEXITCODE -or !$rotatedAsset.id) {throw 'Cannot import rotated video'}
+                        & $preview $rotatedAsset.id $row $angle
+                        if ($LASTEXITCODE) {throw "Preview mismatch at angle $angle"}
+                    }
+                }
+            }
+            if ($Upscale) {
                 $copy=& $ctl upscale $asset.id 2x |ConvertFrom-Json
                 if ($LASTEXITCODE -or $copy.frames -ne 250 -or $copy.width -ne 640 -or
                     $copy.height -ne 360 -or $copy.cached) {throw "Unexpected $codec export"}

@@ -1,8 +1,9 @@
 #pragma once
 #include "store.h"
 #include "upscale.h"
+#include "compare.h"
 
-enum { WD_ENCODE_ABI=0x57445301 };
+enum { WD_ENCODE_ABI=0x57445302 };
 typedef struct {
     unsigned abi;
     WdSource source;
@@ -10,10 +11,17 @@ typedef struct {
     WdScaleTarget target;
     WdDetail detail;
     unsigned width,height,bitrate;
+    unsigned sample,sample_ms;
     volatile LONG cancel,progress,frames,created;
     bool audio,passthrough;
     HRESULT result;
 } WdEncode;
+
+// This larger shared mapping exists only while sampling a frame.
+typedef struct {
+    WdEncode request;
+    WdComparison pair;
+} WdFrameRequest;
 
 // The caller owns this record until the worker returns. Only designated
 // interlocked values may be observed while it runs.
@@ -22,6 +30,10 @@ typedef struct {
     WdScaleTarget target;
     WdDetail detail;
     WCHAR destination[WD_PATH]; // empty chooses a reusable library copy
+    // Both fields are required for an in-memory sample (1..99 percent).
+    // For ordinary exports both are zero. The caller owns the comparison.
+    unsigned sample,sample_ms;
+    WdComparison *pair;
     volatile LONG cancel,progress,frames;
     int width,height;
     bool cached;

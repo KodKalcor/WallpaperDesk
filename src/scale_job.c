@@ -76,16 +76,22 @@ static HRESULT transcode(WdScaleWork *w,WdEncode *e,HANDLE map,HANDLE job)
     swprintf(args,WD_LEN(args),L"--upscale %llu",(unsigned long long)(uintptr_t)map);
     HANDLE child;
     if (!wd_spawn(L"DeskVideo.exe",args,job,&map,1,&child)) return WD_E_CRASH;
-    uint64_t stopping=0;
+    uint64_t stopping=0,deadline=w->sample ? GetTickCount64()+15000 : 0;
     DWORD result;
     for (;;) {
-        result=WaitForSingleObject(child,100);
+        result=WaitForSingleObject(child,w->sample ? 35 : 100);
         InterlockedExchange(&w->progress,InterlockedCompareExchange(&e->progress,0,0));
         InterlockedExchange(&w->frames,InterlockedCompareExchange(&e->frames,0,0));
         if (result!=WAIT_TIMEOUT) break;
+        if (deadline && GetTickCount64()>=deadline) {
+            TerminateProcess(child,ERROR_TIMEOUT);
+            WaitForSingleObject(child,2000);
+            CloseHandle(child);
+            return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+        }
         if (InterlockedCompareExchange(&w->cancel,0,0)) {
             InterlockedExchange(&e->cancel,1);
-            if (!stopping) stopping=GetTickCount64()+3000;
+            if (!stopping) stopping=GetTickCount64()+(w->sample ? 350 : 3000);
             if (GetTickCount64()>=stopping) {
                 TerminateProcess(child,ERROR_CANCELLED);
                 result=WaitForSingleObject(child,2000);
@@ -121,16 +127,18 @@ static HRESULT indexed_copy(WdStore *db,const WCHAR *path,WdSource *out)
 HRESULT wd_scale_run(WdScaleWork *w,WdStore *db)
 {
     if (!w || !db || w->source<=0 || (unsigned)w->detail>=WD_DETAIL_COUNT ||
+        w->sample>99 || (w->sample!=0)!=(w->pair!=nullptr) || (w->sample && w->destination[0]) ||
         (unsigned)w->target>=WD_SCALE_COUNT || w->destination[WD_PATH-1]) return E_INVALIDARG;
     HRESULT hr=E_OUTOFMEMORY;
     SECURITY_ATTRIBUTES sa={sizeof(sa),nullptr,TRUE};
     HANDLE job=nullptr;
-    HANDLE map=CreateFileMappingW(INVALID_HANDLE_VALUE,&sa,PAGE_READWRITE,0,sizeof(WdEncode),nullptr);
-    WdEncode *e=map ? MapViewOfFile(map,FILE_MAP_ALL_ACCESS,0,0,sizeof(*e)) : nullptr;
-    WdSource *out=calloc(1,sizeof(*out));
+    DWORD length=w->sample ? sizeof(WdFrameRequest) : sizeof(WdEncode);
+    HANDLE map=CreateFileMappingW(INVALID_HANDLE_VALUE,&sa,PAGE_READWRITE,0,length,nullptr);
+    WdEncode *e=map ? MapViewOfFile(map,FILE_MAP_ALL_ACCESS,0,0,length) : nullptr;
+    WdSource *out=w->sample ? nullptr : calloc(1,sizeof(*out));
     WdPoster *poster=nullptr;
     WCHAR *temporary=nullptr;
-    if (!e || !out) goto done;
+    if (!e || (!out && !w->sample)) goto done;
     e->abi=WD_ENCODE_ABI;
     e->target=w->target;
     e->detail=w->detail;
@@ -143,6 +151,24 @@ HRESULT wd_scale_run(WdScaleWork *w,WdStore *db)
     e->width=(unsigned)w->width;
     e->height=(unsigned)w->height;
     e->bitrate=wd_scale_bitrate(w->width,w->height,e->source.fps1000);
+    if (w->sample) {
+        e->sample=w->sample;
+        job=wd_job();
+        if (!job) { hr=E_OUTOFMEMORY; goto done; }
+        hr=transcode(w,e,map,job);
+        if (FAILED(hr)) goto done;
+        WdComparison *pair=&((WdFrameRequest *)e)->pair;
+        int width=w->width<WD_PATCH_WIDTH ? w->width : WD_PATCH_WIDTH;
+        int height=w->height<WD_PATCH_HEIGHT ? w->height : WD_PATCH_HEIGHT;
+        if (pair->width!=width || pair->height!=height || e->sample_ms>3601000 ||
+            e->frames!=1 || e->created) { hr=WD_E_VIDEO; goto done; }
+        w->sample_ms=e->sample_ms;
+        w->pair->width=width;
+        w->pair->height=height;
+        for (int i=0;i<2;i++)
+            memcpy(w->pair->pixels[i],pair->pixels[i],(size_t)width*height*sizeof(uint32_t));
+        goto done;
+    }
     hr=prepare_path(w,e);
     if (FAILED(hr)) goto done;
     int64_t duration=e->source.duration;

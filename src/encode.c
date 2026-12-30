@@ -11,6 +11,7 @@
 // is the same pinned local file as playback. It never writes to the original.
 typedef struct {
     WdEncode *task;
+    WdComparison *pair;
     IMFSourceReader *reader;
     IMFSinkWriter *writer;
     IMFByteStream *output;
@@ -21,11 +22,15 @@ typedef struct {
     WdUpscale *filter;
     DWORD video,audio;
     UINT width,height,x,y,rotation;
+    UINT color[4];
     UINT64 rate;
     int64_t frame_time;
     DWORD input_bytes,output_bytes;
     BYTE *copy,*rotated;
 } Encoder;
+
+static const GUID *const color[]={&MF_MT_VIDEO_NOMINAL_RANGE,&MF_MT_YUV_MATRIX,
+                                  &MF_MT_VIDEO_PRIMARIES,&MF_MT_TRANSFER_FUNCTION};
 
 static HRESULT layout(Encoder *p)
 {
@@ -56,6 +61,16 @@ static HRESULT layout(Encoder *p)
     }
     WD_REQUIRE(p->x+w<=p->width && p->y+h<=p->height && !((p->x|p->y)&1),WD_E_FORMAT);
     p->input_bytes=p->width*p->height*3/2;
+    // Use the same specification for the encoder and the two comparison
+    // images. Some sources only expose their VUI fields after decoding.
+    const UINT defaults[]={MFNominalRange_16_235,p->height>=720 ? MFVideoTransferMatrix_BT709 :
+                           MFVideoTransferMatrix_BT601,MFVideoPrimaries_BT709,MFVideoTransFunc_709};
+    for (unsigned i=0;i<WD_LEN(color);i++) {
+        UINT value=0;
+        if (FAILED(IMFMediaType_GetUINT32(type,color[i],&value)) || !value)
+            IMFMediaType_GetUINT32(p->source,color[i],&value);
+        p->color[i]=value ? value : defaults[i];
+    }
     free(p->copy);
     p->copy=malloc(p->input_bytes);
     WD_REQUIRE(p->copy,E_OUTOFMEMORY);
@@ -76,24 +91,8 @@ static HRESULT video_type(Encoder *p,bool encoded,IMFMediaType **out)
     WD_TRY(IMFMediaType_SetUINT64(type,&MF_MT_FRAME_SIZE,((UINT64)t->width<<32)|t->height));
     WD_TRY(IMFMediaType_SetUINT64(type,&MF_MT_FRAME_RATE,p->rate));
     WD_TRY(IMFMediaType_SetUINT64(type,&MF_MT_PIXEL_ASPECT_RATIO,0x100000001ull));
-    // The compressed type can omit VUI fields which the decoder supplies
-    // at its first sample. H.264 encoders may omit all tags if given only
-    // some of the four fields. Fill unknowns using the playback convention.
-    IMFMediaType *raw=nullptr;
-    WD_TRY(IMFSourceReader_GetCurrentMediaType(p->reader,p->video_index,&raw));
-    const GUID *color[]={&MF_MT_VIDEO_NOMINAL_RANGE,&MF_MT_YUV_MATRIX,
-                         &MF_MT_VIDEO_PRIMARIES,&MF_MT_TRANSFER_FUNCTION};
-    UINT values[]={MFNominalRange_16_235,p->height>=720 ? MFVideoTransferMatrix_BT709 :
-                   MFVideoTransferMatrix_BT601,MFVideoPrimaries_BT709,MFVideoTransFunc_709};
-    for (unsigned i=0;i<WD_LEN(color);i++) {
-        UINT value=0;
-        if (FAILED(IMFMediaType_GetUINT32(raw,color[i],&value)) || !value)
-            IMFMediaType_GetUINT32(p->source,color[i],&value);
-        if (value) values[i]=value;
-    }
-    WD_RELEASE_COM(raw);
     for (unsigned i=0;i<WD_LEN(color);i++)
-        WD_TRY(IMFMediaType_SetUINT32(type,color[i],values[i]));
+        WD_TRY(IMFMediaType_SetUINT32(type,color[i],p->color[i]));
     if (encoded) {
         WD_TRY(IMFMediaType_SetUINT32(type,&MF_MT_AVG_BITRATE,t->bitrate));
         WD_TRY(IMFMediaType_SetUINT32(type,&MF_MT_MPEG2_PROFILE,100)); // H.264 High
@@ -142,6 +141,7 @@ static HRESULT configure_video(Encoder *p)
     p->output_bytes=t->width*t->height*3/2;
     p->filter=wd_upscale_new(t->source.width,t->source.height,(int)t->width,(int)t->height,t->detail);
     WD_REQUIRE(p->filter,E_OUTOFMEMORY);
+    if (p->pair) goto cleanup;
     WD_TRY(video_type(p,true,&output));
     WD_TRY(IMFSinkWriter_AddStream(p->writer,output,&p->video));
     WD_TRY(video_type(p,false,&input));
@@ -235,6 +235,18 @@ static HRESULT frame(Encoder *p,IMFSample *sample,int64_t timestamp)
     WD_TRY(MFCreateMemoryBuffer(p->output_bytes,&buffer));
     WD_TRY(IMFMediaBuffer_Lock(buffer,&dest,&length,nullptr));
     WD_REQUIRE(wd_upscale_nv12(p->filter,y,uv,stride,dest,length),WD_E_FORMAT);
+    if (p->pair) {
+        WdPixels views[]={{y,uv,stride,t->source.width,t->source.height},
+                          {dest,dest+t->width*t->height,t->width,(int)t->width,(int)t->height}};
+        UINT tag=p->color[1];
+        WdMatrix matrix=tag==MFVideoTransferMatrix_BT709 ? WD_BT709 :
+            tag==MFVideoTransferMatrix_BT2020_10 || tag==MFVideoTransferMatrix_BT2020_12 ?
+            WD_BT2020 : WD_BT601;
+        WD_REQUIRE(wd_compare_nv12(views,matrix,p->color[0]==MFNominalRange_0_255,p->pair),WD_E_FORMAT);
+        t->sample_ms=(unsigned)(timestamp/WD_MS_100NS);
+        InterlockedIncrement(&t->frames);
+        goto cleanup;
+    }
     IMFMediaBuffer_Unlock(buffer);
     dest=nullptr;
     WD_TRY(IMFMediaBuffer_SetCurrentLength(buffer,p->output_bytes));
@@ -315,7 +327,46 @@ cleanup:
     return hr;
 }
 
-static HRESULT encode(WdEncode *task)
+static HRESULT compare_frame(Encoder *p)
+{
+    WdEncode *t=p->task;
+    int64_t target=t->source.duration*t->sample/100;
+    if (target<p->frame_time) return frame(p,p->first,0);
+    PROPVARIANT start={.vt=VT_I8};
+    start.hVal.QuadPart=target;
+    IMFSample *sample=nullptr;
+    HRESULT hr;
+    WD_RELEASE_COM(p->first);
+    WD_TRY(IMFSourceReader_SetCurrentPosition(p->reader,&GUID_NULL,&start));
+    // A seek can land at the preceding keyframe. Only pass the picture
+    // covering the selected time through the actual export filter.
+    for (int i=0;i<3600;i++) {
+        DWORD flags=0;
+        int64_t pts=0,duration=0;
+        WD_REQUIRE(!InterlockedCompareExchange(&t->cancel,0,0),HRESULT_FROM_WIN32(ERROR_CANCELLED));
+        WD_TRY(IMFSourceReader_ReadSample(p->reader,p->video_index,0,nullptr,&flags,&pts,&sample));
+        WD_REQUIRE(!(flags&MF_SOURCE_READERF_ERROR),WD_E_VIDEO);
+        if (flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) WD_TRY(layout(p));
+        if (sample) {
+            WD_REQUIRE(pts>=-WD_SECOND && pts<=3602*WD_SECOND,WD_E_VIDEO);
+            pts-=p->origin;
+            if (FAILED(IMFSample_GetSampleDuration(sample,&duration)) || duration<=0)
+                duration=p->frame_time;
+            if (pts>=0 && (pts>=target || duration>target-pts || (flags&MF_SOURCE_READERF_ENDOFSTREAM))) {
+                hr=frame(p,sample,pts);
+                goto cleanup;
+            }
+            WD_RELEASE_COM(sample);
+        }
+        if (flags&MF_SOURCE_READERF_ENDOFSTREAM) break;
+    }
+    hr=WD_E_VIDEO;
+cleanup:
+    WD_RELEASE_COM(sample);
+    return hr;
+}
+
+static HRESULT encode(WdEncode *task,WdComparison *pair)
 {
     int w,h;
     if (task->abi!=WD_ENCODE_ABI || task->source.kind!=WD_VIDEO || task->source.id<=0 ||
@@ -323,8 +374,9 @@ static HRESULT encode(WdEncode *task)
         task->source.path[WD_PATH-1] || task->temporary[WD_PATH-1] ||
         !wd_scale_dimensions(task->source.width,task->source.height,task->target,&w,&h) ||
         (unsigned)task->detail>=WD_DETAIL_COUNT || w!=(int)task->width || h!=(int)task->height ||
-        !task->bitrate || task->bitrate>60000000) return E_INVALIDARG;
-    Encoder p={.task=task};
+        !task->bitrate || task->bitrate>60000000 || task->sample>99 ||
+        (task->sample!=0)!=(pair!=nullptr) || (pair && task->temporary[0])) return E_INVALIDARG;
+    Encoder p={.task=task,.pair=pair};
     HANDLE file;
     HRESULT hr=wd_source_file(&task->source,&file);
     if (FAILED(hr)) return hr;
@@ -333,6 +385,11 @@ static HRESULT encode(WdEncode *task)
     WD_TRY(wd_stream(file,&bytes,nullptr));
     WD_TRY(MFCreateSourceReaderFromByteStream(bytes,nullptr,&p.reader));
     WD_TRY(IMFSourceReader_SetStreamSelection(p.reader,MF_SOURCE_READER_ALL_STREAMS,FALSE));
+    if (pair) {
+        WD_TRY(configure_video(&p));
+        hr=compare_frame(&p);
+        goto cleanup;
+    }
     WD_TRY(MFCreateFile(MF_ACCESSMODE_WRITE,MF_OPENMODE_FAIL_IF_EXIST,MF_FILEFLAGS_NONE,
                         task->temporary,&p.output));
     InterlockedExchange(&task->created,1);
@@ -368,6 +425,12 @@ int wd_encode_worker(const WCHAR *argument)
     if (!value || value>UINTPTR_MAX || *end) return 2;
     HANDLE map=(HANDLE)(uintptr_t)value;
     WdEncode *task=MapViewOfFile(map,FILE_MAP_ALL_ACCESS,0,0,sizeof(*task));
+    WdComparison *pair=nullptr;
+    if (task && task->abi==WD_ENCODE_ABI && task->sample) {
+        UnmapViewOfFile(task);
+        task=MapViewOfFile(map,FILE_MAP_ALL_ACCESS,0,0,sizeof(WdFrameRequest));
+        if (task) pair=&((WdFrameRequest *)task)->pair;
+    }
     CloseHandle(map);
     if (!task) return 2;
     SetPriorityClass(GetCurrentProcess(),BELOW_NORMAL_PRIORITY_CLASS);
@@ -375,7 +438,7 @@ int wd_encode_worker(const WCHAR *argument)
     if (SUCCEEDED(hr)) {
         hr=MFStartup(MF_VERSION,MFSTARTUP_LITE);
         if (SUCCEEDED(hr)) {
-            hr=encode(task);
+            hr=encode(task,pair);
             MFShutdown();
         }
         CoUninitialize();
