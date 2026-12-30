@@ -4,6 +4,7 @@
   <a href="#getting-started">Getting started</a> •
   <a href="#features">Features</a> •
   <a href="#playlists">Playlists</a> •
+  <a href="#video-upscaling">Upscaling</a> •
   <a href="#displays">Displays</a> •
   <a href="#settings">Settings</a> •
   <a href="#controls">Controls</a> •
@@ -11,14 +12,14 @@
   <a href="../README.md" lang="ru">Русский</a> | <b>English</b>
 </p>
 
-**WallpaperDesk** plays local photos and videos on your desktop. Set up a playlist with sound, schedule changes by time or switch with the system theme. In Windows, span a panorama across displays or give each screen its own wallpaper.
+**WallpaperDesk** plays your photos and videos on the desktop. Build a playlist with crossfades, adjust the sound and schedule changes. Upscale a small clip once on your device and use the saved copy. On Windows, span a panorama across displays or give each screen its own wallpaper.
 
 <p align="center">
-  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x64.msi"><b>Install for Windows x64 · 0.5.0</b></a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x64.zip">Windows ZIP</a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-android.apk">Android APK</a>
+  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x64.msi"><b>Install for Windows x64 · 0.6.0</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x64.zip">Windows ZIP</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-android.apk">Android APK</a>
   &nbsp; · &nbsp; <a href="#platforms">Linux, macOS and iOS</a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/SHA256SUMS.txt">SHA-256</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/SHA256SUMS.txt">SHA-256</a>
 </p>
 
 <p align="center"><img src="../res/windows-home.png" alt="The WallpaperDesk library showing six wallpapers and a video preview" width="900"></p>
@@ -27,15 +28,15 @@
 
 | System | Download | Getting started |
 | --- | --- | --- |
-| [Windows](15-windows-builds.md) | x64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x64.zip)<br>x86 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x86.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x86.zip)<br>ARM64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-arm64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-arm64.zip) | Install the MSI or extract the ZIP and open `WallpaperDesk.exe`. The x64 and x86 builds were tested on Windows 11 x64 |
-| [Linux](17-unix.md) | [DEB x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-linux-x64.deb) · [DEB ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-linux-arm64.deb) · [TAR x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-linux-x64.tar.gz) · [TAR ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-linux-arm64.tar.gz) | Install the DEB or extract the TAR and run `./wallpaperdesk --gui`. Supports X11 and Wayland with wlr-layer-shell. See the GNOME and KDE add-ons below |
-| [Android and Android TV](18-android.md) | [APK](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-android.apk) | Add media and select a live wallpaper in the system picker. Use full-screen playback on TV. Test signature, verified in an emulator |
-| [macOS 11+](19-macos.md) | [Intel and Apple Silicon](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-macos-universal.zip) | Experimental `WallpaperDesk.app` with an ad hoc signature and no notarization. Testing on a Mac is still pending |
-| [iOS and iPadOS 16+](20-ios.md) | [Xcode project](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-ios-source.zip) | Build and sign in Xcode. Play a list inside the app, save a frame and select it manually in Wallpaper settings |
+| [Windows](15-windows-builds.md) | x64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x64.zip)<br>x86 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x86.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x86.zip)<br>ARM64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-arm64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-arm64.zip) | Install the MSI or extract the ZIP and open `WallpaperDesk.exe`. The x64 and x86 builds were tested on Windows 11 x64 |
+| [Linux](17-unix.md) | [DEB x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-linux-x64.deb) · [DEB ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-linux-arm64.deb) · [TAR x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-linux-x64.tar.gz) · [TAR ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-linux-arm64.tar.gz) | Install the DEB or extract the TAR and run `./wallpaperdesk --gui`. Supports X11 and Wayland with wlr-layer-shell. See the GNOME and KDE add-ons below |
+| [Android and Android TV](18-android.md) | [APK](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-android.apk) | Add media and select a live wallpaper in the system picker. Use full-screen playback on TV. Test signature, verified in an emulator |
+| [macOS 11+](19-macos.md) | [Intel and Apple Silicon](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-macos-universal.zip) | Experimental `WallpaperDesk.app` with an ad hoc signature and no notarization. Testing on a Mac is still pending |
+| [iOS and iPadOS 16+](20-ios.md) | [Xcode project](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-ios-source.zip) | Build and sign in Xcode. Play a list inside the app, save a frame and select it manually in Wallpaper settings |
 
-**Linux add-ons** · [GNOME Shell 49–51](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-gnome-shell.zip) ([setup](27-gnome.md)) · [KDE Plasma 6](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-plasma6.zip) ([setup](26-plasma.md))
+**Linux add-ons** · [GNOME Shell 49–51](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-gnome-shell.zip) ([setup](27-gnome.md)) · [KDE Plasma 6](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-plasma6.zip) ([setup](26-plasma.md))
 
-[Release notes](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.5.0) · [Six samples and two playlists](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-examples.zip) · [Test coverage and limitations](30-release.md)
+[Release notes](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.6.0) · [Six samples and two playlists](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-examples.zip) · [Test coverage and limitations](35-release.md)
 
 <details>
 <summary>Preview the Linux and Android interfaces</summary>
@@ -56,7 +57,9 @@ The following guide covers Windows. See [Platforms](#platforms) for instructions
 | Photos | [JPEG, PNG, BMP, TIFF, WebP, HEIC, HEIF and AVIF](28-media.md#фотографии). EXIF orientation, a configurable background and no frame timer for still images |
 | Video | [MP4, M4V, MOV, MKV and WebM](28-media.md#видео). Hardware H.264, HEVC, VP9 and AV1 decoding through Media Foundation and Direct3D 11 |
 | Playlists | Loop, shuffle, run once, schedule by time, follow the system theme or advance at sign-in |
-| Audio | One AAC, Opus or Vorbis track at a time, independent volume and a tray mute command |
+| Transitions | [Video and audio crossfades](32-transitions.md) with a five-second default overlap |
+| Upscaling | [Local video export](33-upscale.md) up to 4K with three sharpness levels |
+| Audio | AAC, Opus and Vorbis tracks on one selected display, independent volume and a tray mute command |
 | Graphics | Choose the monitor adapter, prefer low power or favor performance. [Check GPU capabilities](12-gpu.md) |
 | Library | Search by name, mark favorites, sort and filter by type and availability. Thumbnails load in the background |
 | Displays | Independent wallpapers, duplicates or a panorama. One decoder serves a group of displays playing the same video |
@@ -81,11 +84,21 @@ Open **Плейлисты** with `Ctrl+L`, create a playlist and use **Доба�
 
 <p align="center"><img src="../res/windows-playlists.png" alt="A five-step local-time schedule with photo and video previews" width="900"></p>
 
+Use **Переход** to choose how long adjacent scenes overlap. By default the next clip starts five seconds before the current one ends. The picture and sound fade together. Short clips use a shorter overlap. You can also turn it off. [See the timeline](32-transitions.md#как-это-выглядит).
+
 See the [playlist guide](13-playlists.md) for a sample schedule and commands.
 
 In **По теме** mode, place the light wallpaper first and the dark wallpaper second. **При входе** advances the playlist at the next Windows sign-in. Restarting the app in the same session keeps the current step.
 
-Import and export [`.wdlist`](16-wdlist.md) files from the playlist editor. Try [Tour.wdlist](../examples/Tour.wdlist) for a change roughly every ten seconds or [Day.wdlist](../examples/Day.wdlist) for a local-time schedule. Keep the six media files with the playlist.
+Import and export [`.wdlist`](16-wdlist.md) files from the playlist editor. Try [Tour.wdlist](../examples/Tour.wdlist) for ten-second scenes or [Day.wdlist](../examples/Day.wdlist) for a local-time schedule. Keep the six media files with the playlist.
+
+## Video upscaling
+
+Select a video in the library or playlist. Click **Апскейл видео** or press `Ctrl+U`, choose a resolution and sharpness level, then select **Создать копию**. WallpaperDesk processes the clip locally and saves a separate MP4. You can cancel the job at any time.
+
+<p align="center"><img src="../res/windows-upscale.png" alt="Upscaling controls and estimated file size" width="900"></p>
+
+Open the result in the library or choose **Использовать в шаге** to replace only the selected step. The schedule, fit and original file are preserved. Wallpaper playback uses the finished video without running the filter again. [Supported formats and measurements](33-upscale.md).
 
 ## Displays
 
@@ -95,7 +108,7 @@ Open **Экраны** with `Ctrl+M`. Select the displays, choose a mode and clic
 
 ## Settings
 
-Select **Настройки** at the top. Changes take effect immediately. The default profile is Balanced, capped at 30 fps. Video pauses on battery power and when covered. Starting at sign-in is optional.
+Select **Настройки** at the top. Playback preferences take effect immediately. The default profile is Balanced, capped at 30 fps. Video pauses on battery power and when covered. Starting at sign-in is optional.
 
 Audio is muted on first launch. Enable it under **Звук**, select a single screen and adjust the app volume. See [audio controls](14-audio.md).
 
@@ -108,7 +121,9 @@ Audio is muted on first launch. Enable it under **Звук**, select a single sc
 | Game | Releases wallpapers on every screen while a foreground application fills a monitor |
 | Custom | Choose 15, 24, 30 or 60 fps and configure coverage and battery behavior |
 
-Change the unload delay in Settings or select **Не выгружать** to keep the player in memory. When you return to your desktop, playback [resumes at the saved position](28-media.md#возврат-после-выгрузки) if the file supports seeking. A manual pause keeps the last frame in memory.
+**Учитывать время, пока обои скрыты** is enabled by default. When another window covers the desktop, playback and audio stop while the timeline keeps advancing. Returning to the desktop restores the current frame, a later scene or a crossfade in progress. A manual pause freezes both the picture and the timeline.
+
+You can adjust the unload delay or choose **Не выгружать** to keep the player in memory. Turn off elapsed time tracking to [resume at the saved frame](28-media.md#возврат-после-выгрузки).
 
 The frame rate limit controls output. A decoder may need intermediate frames to reconstruct the next displayed image. Pausing stops new frame requests.
 
@@ -127,16 +142,31 @@ Set [app rules and global shortcuts](24-controls.md) in Settings. For example, m
 | `Space` / `Enter` | Preview / apply |
 | `F` / `Delete` | Toggle favorite / remove the library entry |
 | `Ctrl+L` | Open playlists |
+| `Ctrl+U` | Upscale the selected video |
+| `F1` | Open About |
 | `Ctrl+M` | Arrange displays and save a layout |
 | `Ctrl+R` / `Ctrl+K` | Open app rules / global shortcuts |
 | `Ctrl+P` / `F5` | Toggle global pause / refresh the list |
 | `Esc` | Close the preview or return to the library |
 
-Settings and the catalog live in `%LOCALAPPDATA%\WallpaperDesk`. The library references original files. Removing a tile leaves its file on disk. Quit from the tray before updating or uninstalling. Before a database upgrade, WallpaperDesk [backs up your settings and catalog](29-upgrade.md). Keep your original photos and videos separately. Disable startup first if you use the portable ZIP.
+Settings and the catalog live in `%LOCALAPPDATA%\WallpaperDesk`. The library references original files. Removing a tile leaves its file on disk. Quit from the tray before a manual update or uninstall. Before a database upgrade, WallpaperDesk [backs up your settings and catalog](29-upgrade.md). Keep your original photos and videos separately. Disable startup first if you use the portable ZIP.
 
 Run `WallpaperDesk.exe --safe` to remove a problematic assignment without starting playback. **Сохранить отчёт** exports a local diagnostic report without wallpaper file names or paths.
 
-## About WallpaperDesk
+## About and updates
+
+Open **Настройки → О программе** or press `F1`. Select **Обновления → Проверить сейчас** to check for an update. By default WallpaperDesk shows the version and package size, asks before downloading, then requests separate confirmation before installing. Select **Применить** to save an update mode change.
+
+<p align="center"><img src="../res/windows-updates.png" alt="Update check and installation preferences" width="850"></p>
+
+<details>
+<summary>About WallpaperDesk</summary>
+
+<p align="center"><img src="../res/windows-about.png" alt="Version, developer and publisher" width="850"></p>
+
+</details>
+
+[Update options and package verification](34-updates.md) · [Signed release catalog](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk.files)
 
 Developed by [KodKalcor](https://github.com/KodKalcor)<br>
 Published by [VARNETH INTERACTIVE](https://varneth.ru/)
@@ -152,6 +182,9 @@ Published by [VARNETH INTERACTIVE](https://varneth.ru/)
 .\wdctl.exe gpu 1920 1080
 .\wdctl.exe apply 1 1 cover
 .\wdctl.exe status
+.\wdctl.exe config fade_ms 5000
+.\wdctl.exe config sync_hidden on
+.\wdctl.exe check-updates
 .\wdctl.exe pause
 .\wdctl.exe auto
 ```
