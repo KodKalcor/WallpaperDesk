@@ -15,6 +15,9 @@ enum {
     UI_MINIMIZE, UI_MAXIMIZE, UI_CLOSE, UI_OPEN_FOLDER, UI_CLEAR_SEARCH,
     UI_SOUND, UI_VOLUME, UI_SPEAKER, UI_RULES, UI_KEYS, UI_UNLOAD_AFTER, UI_VOLUME_LEVEL=170, UI_SPEAKER_ID=185,
     UI_PRESET=200, UI_FPS=220, UI_TARGET=240, UI_FIT=260, UI_ORDER=280, UI_AVAILABLE=300, UI_GPU=320,
+    UI_GENERAL=204, UI_UPDATES, UI_CHECK_UPDATE, UI_DOWNLOAD, UI_INSTALL, UI_LATER,
+    UI_UPDATE_SAVE, UI_UPDATE_RESET, UI_HISTORY, UI_UPDATE_MODE=214,
+    UI_AUTHOR=225, UI_PUBLISHER, UI_PROJECT, UI_LICENSE, UI_KEY_HELP, UI_LINK_UPDATES,
     UI_UNLOAD_DELAY=330,
     UI_PLAYLISTS=350, UI_LIST_CHOOSE, UI_LIST_NEW, UI_LIST_RENAME, UI_LIST_DELETE, UI_LIST_PLAY,
     UI_LIST_STOP, UI_LIST_PREV, UI_LIST_ADD, UI_LIST_EDIT, UI_LIST_REMOVE, UI_LIST_UP, UI_LIST_DOWN,
@@ -98,7 +101,7 @@ typedef struct {
     HWND numbers[WD_MAX_OUTPUTS];
     HFONT edit_font;
     HBRUSH edit_brush;
-    HICON icon;
+    HICON icon, large_icon;
     WdCanvas *draw;
     WdStatus status;
     WdCatalog library;
@@ -121,6 +124,10 @@ typedef struct {
     int count, index, active, width, height, dpi, order, access, kind;
     int scroll, maximum, columns, row_height, hot, down, focus, pending_focus;
     int settings_scroll, settings_max;
+    int settings_page;
+    WdUpdateMode update_choice;
+    bool update_edit, status_again;
+    WdRect about_icon;
     int64_t selected, after_load;
     unsigned serial, use, request, writing_prefs;
     Action actions[UI_ACTIONS];

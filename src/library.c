@@ -40,7 +40,10 @@ void ui_toast(Library *ui,const WCHAR *text,bool error)
 
 void ui_request(Library *ui,JobType type,WdCommand command)
 {
-    if (type==JOB_STATUS && ui->status_pending) return;
+    if (type==JOB_STATUS && ui->status_pending) {
+        ui->status_again=true;
+        return;
+    }
     Task *t=calloc(1,sizeof(*t));
     if (!t) return;
     if (type==JOB_STATUS) ui->status_pending=true;
@@ -143,7 +146,13 @@ static void update_status(Library *ui,Task *job)
 
 static void received(Library *ui,Task *job)
 {
-    if (job->type==JOB_STATUS) ui->status_pending=false;
+    if (job->type==JOB_STATUS) {
+        ui->status_pending=false;
+        if (ui->status_again) {
+            ui->status_again=false;
+            ui_request(ui,JOB_STATUS,(WdCommand){});
+        }
+    }
     if (job->type==JOB_COMMAND && job->command.op==WD_PREFS && ui->writing_prefs) ui->writing_prefs--;
     if (job->type>=JOB_LIST_OPEN) ui_lists_received(ui,job);
     else if (job->type==JOB_BINDINGS) ui_controls_received(ui,job);
@@ -318,6 +327,8 @@ static void font(Library *ui)
     SendMessageW(ui->edit,WM_SETFONT,(WPARAM)ui->edit_font,TRUE);
     if (previous) DeleteObject(previous);
     if (ui->icon) DestroyIcon(ui->icon);
+    if (ui->large_icon) DestroyIcon(ui->large_icon);
+    ui->large_icon=nullptr;
     int size=pixel(ui,34);
     ui->icon=LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101),IMAGE_ICON,size,size,0);
 }
@@ -338,6 +349,17 @@ static bool paint(Library *ui,HDC dc,RECT rect)
         return false;
     }
     DrawIconEx(dc,pixel(ui,22),pixel(ui,13),ui->icon,pixel(ui,34),pixel(ui,34),0,nullptr,DI_NORMAL);
+    WdRect mark=ui->about_icon;
+    if (mark.w) {
+        if (!ui->large_icon)
+            ui->large_icon=LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101),IMAGE_ICON,
+                                      pixel(ui,mark.w),pixel(ui,mark.h),0);
+        int save=SaveDC(dc);
+        IntersectClipRect(dc,0,pixel(ui,ui->width<1025 ? 116 : 60),pixel(ui,ui->width),pixel(ui,ui->height-67));
+        DrawIconEx(dc,pixel(ui,mark.x),pixel(ui,mark.y),ui->large_icon ? ui->large_icon : ui->icon,
+                   pixel(ui,mark.w),pixel(ui,mark.h),0,nullptr,DI_NORMAL);
+        RestoreDC(dc,save);
+    }
     return true;
 }
 
@@ -403,10 +425,15 @@ void ui_key(Library *ui,WPARAM key)
     if (ctrl && key=='O') { ui_activate(ui,UI_ADD); return; }
     if (ctrl && key=='P') { ui_activate(ui,UI_PAUSE); return; }
     if (ctrl && key==VK_OEM_COMMA) { ui_activate(ui,UI_PREFS); return; }
-    if (key==VK_F5) { ui_catalog(ui,ui->selected); return; }
+    if (key==VK_F5) {
+        if (ui->settings && ui->settings_page==UI_UPDATES) ui_activate(ui,UI_CHECK_UPDATE);
+        else ui_catalog(ui,ui->selected);
+        return;
+    }
     if (key==VK_F1) { ui_activate(ui,UI_INFO); return; }
     if (key==VK_ESCAPE) {
         if (ui->toast[0]) ui->toast[0]=0;
+        else if (ui->settings && ui->settings_page!=UI_GENERAL) ui_activate(ui,UI_GENERAL);
         else if (ui->layouts || ui->settings || ui->details || ui->playlists) ui->layouts=ui->playlists=ui->settings=ui->details=false;
         else if (ui->query[0]) SetWindowTextW(ui->edit,L"");
         else if (GetFocus()!=ui->edit) PostMessageW(ui->window,WM_CLOSE,0,0);
@@ -688,11 +715,12 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp)
     case UI_ACTIVATE: ui_activate(ui,(int)wp); return 0;
     case CAPTURE: if (ui->screenshot) capture(ui); return 0;
     case WD_NOTIFY:
-        if (wp==1 && !ui->testing) {
+        if ((wp==1 || wp==3 || wp==4) && !ui->testing) {
             ShowWindow(window,IsIconic(window) ? SW_RESTORE : SW_SHOW);
             SetForegroundWindow(window);
         }
         if (wp==2) ui_catalog(ui,ui->selected);
+        if (wp==3 || wp==4) ui_activate(ui,wp==3 ? UI_UPDATES : UI_INFO);
         ui_request(ui,JOB_STATUS,(WdCommand){});
         return 0;
     case WM_TIMER:
@@ -791,7 +819,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
         ui->screenshot=true;
         capture_path=args[2];
         if (GetFileAttributesW(capture_path)!=INVALID_FILE_ATTRIBUTES) return 4;
-        ui->settings=argc>=4 && !wcscmp(args[3],L"settings");
+        ui->settings_page=argc>=4 && !wcscmp(args[3],L"updates") ? UI_UPDATES :
+            argc>=4 && !wcscmp(args[3],L"about") ? UI_INFO : UI_GENERAL;
+        ui->settings=ui->settings_page!=UI_GENERAL || (argc>=4 && !wcscmp(args[3],L"settings"));
         ui->layouts=argc>=4 && !wcscmp(args[3],L"layouts");
         ui->playlists=argc>=4 && !wcscmp(args[3],L"playlists");
         if (argc>=6) {
@@ -799,6 +829,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
             capture_height=_wtoi(args[5]);
             if (capture_width<530 || capture_height<540 || capture_width>4096 || capture_height>2160) return 4;
         }
+    } else if (args && argc==2 && (!wcscmp(args[1],L"--updates") || !wcscmp(args[1],L"--about"))) {
+        ui->settings=true;
+        ui->settings_page=!wcscmp(args[1],L"--updates") ? UI_UPDATES : UI_INFO;
     } else if (!args || argc!=2 || wcscmp(args[1],L"--library")) return 2;
     if (FAILED(wd_call((WdCommand){},&first_status))) return 3;
     ui->status=first_status;
@@ -830,6 +863,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
     DeleteObject(ui->edit_font);
     DeleteObject(ui->edit_brush);
     if (ui->icon) DestroyIcon(ui->icon);
+    if (ui->large_icon) DestroyIcon(ui->large_icon);
+    ui->large_icon=nullptr;
     LocalFree(args);
     OleUninitialize();
     return result_code;

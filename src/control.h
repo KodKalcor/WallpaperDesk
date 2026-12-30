@@ -61,6 +61,7 @@ typedef struct {
 typedef struct {
     HWND window;
     HANDLE job, library, library_start, library_result;
+    WPARAM library_page;
     HANDLE updater;
     WdUpgrade upgrade,transfer;
     uint64_t check_at;

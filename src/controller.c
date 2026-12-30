@@ -7,7 +7,7 @@
 
 enum { TRAY_MESSAGE=WM_APP+1, REFRESH=WM_APP+2, TIMER_WINDOWS=2,
        TIMER_CLOSE=3, TIMER_DISPLAY=4, TIMER_EXPLORER=5, TIMER_CLEAN=6, SHELL_ICON=101,
-       MENU_OPEN=1, MENU_NEXT, MENU_HOLD, MENU_AUTO, MENU_UNLOAD, MENU_EXIT, MENU_SOUND };
+       MENU_OPEN=1, MENU_NEXT, MENU_HOLD, MENU_AUTO, MENU_UNLOAD, MENU_EXIT, MENU_SOUND, MENU_UPDATES, MENU_ABOUT };
 
 Controller app;
 static uint64_t completed_token;
@@ -62,15 +62,14 @@ static void reveal_library(void)
 {
     AllowSetForegroundWindow(GetProcessId(app.library));
     HWND w=library_window();
-    if (w) PostMessageW(w,WD_NOTIFY,1,0);
+    if (w) PostMessageW(w,WD_NOTIFY,app.library_page,0);
 }
 
-static DWORD WINAPI launch_library(void *unused)
+static DWORD WINAPI launch_library(void *args)
 {
-    (void)unused;
     // CreateProcess can block during a cold launch. Only the worker touches
     // library_result until it exits. The controller keeps its job alive.
-    wd_spawn(L"DeskLibrary.exe",L"--library",app.job,nullptr,0,&app.library_result);
+    wd_spawn(L"DeskLibrary.exe",args,app.job,nullptr,0,&app.library_result);
     return 0;
 }
 
@@ -94,8 +93,9 @@ static void collect_library(bool closing)
     }
 }
 
-static HRESULT library(void)
+static HRESULT library_page(WPARAM page)
 {
+    app.library_page=page;
     if (app.library_start) return S_OK;
     if (app.library && WaitForSingleObject(app.library,0)==WAIT_OBJECT_0) {
         CloseHandle(app.library);
@@ -108,8 +108,14 @@ static HRESULT library(void)
     WCHAR path[WD_PATH];
     if (!wd_sibling(path,L"DeskLibrary.exe") || GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES)
         return WD_E_CRASH;
-    app.library_start=CreateThread(nullptr,0,launch_library,nullptr,0,nullptr);
+    WCHAR *arg=page==3 ? L"--updates" : page==4 ? L"--about" : L"--library";
+    app.library_start=CreateThread(nullptr,0,launch_library,arg,0,nullptr);
     return app.library_start ? S_OK : WD_E_CRASH;
+}
+
+static HRESULT library(void)
+{
+    return library_page(1);
 }
 
 static void reset_blend(Slot *s)
@@ -947,6 +953,9 @@ static void context_menu(void)
     CheckMenuRadioItem(menu,MENU_HOLD,MENU_UNLOAD,app.manual==WD_PAUSE ? MENU_HOLD :
                        app.manual==WD_UNLOAD ? MENU_UNLOAD : MENU_AUTO,MF_BYCOMMAND);
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(menu,MF_STRING,MENU_UPDATES,L"Обновления");
+    AppendMenuW(menu,MF_STRING,MENU_ABOUT,L"О программе");
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
     AppendMenuW(menu,MF_STRING,MENU_EXIT,L"Выйти из WallpaperDesk");
     POINT point;
     GetCursorPos(&point);
@@ -955,6 +964,8 @@ static void context_menu(void)
     DestroyMenu(menu);
     PostMessageW(app.window,WM_NULL,0,0);
     if (id==MENU_OPEN) library();
+    if (id==MENU_UPDATES) library_page(3);
+    if (id==MENU_ABOUT) library_page(4);
     if (id==MENU_EXIT) app.ending=true;
     if (id==MENU_NEXT) wd_dispatch(&(WdCommand){.op=WD_NEXT},nullptr);
     if (id==MENU_SOUND) {
@@ -1039,6 +1050,7 @@ static LRESULT CALLBACK controller_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp
         }
         return 0;
     case TRAY_MESSAGE:
+        if (LOWORD(lp)==NIN_BALLOONUSERCLICK) library_page(3);
         if (LOWORD(lp)==WM_CONTEXTMENU) context_menu();
         if (LOWORD(lp)==NIN_SELECT || LOWORD(lp)==NIN_KEYSELECT) library();
         return 0;

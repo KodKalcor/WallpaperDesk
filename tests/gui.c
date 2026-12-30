@@ -84,6 +84,17 @@ static bool status(WdStatus *s,int id,int fps,int mode)
     return false;
 }
 
+static bool policy(WdUpdateMode value)
+{
+    WdStatus snapshot;
+    for (int i=0;i<200;i++) {
+        if (SUCCEEDED(wd_call((WdCommand){},&snapshot)) && snapshot.prefs.updates==value &&
+            snapshot.update.state==WD_UP_IDLE) return true;
+        Sleep(15);
+    }
+    return false;
+}
+
 static bool layout(WdStatus *s,int64_t file,WdLayout mode,unsigned mask)
 {
     uint64_t deadline=GetTickCount64()+7000;
@@ -206,6 +217,16 @@ int wmain(void)
         CHECK(SUCCEEDED(wd_call((WdCommand){},&snapshot)));
     }
     CHECK(snapshot.prefs.volume==50 && !snapshot.prefs.sound);
+    CHECK(invoke(L"О программе") && wait_button(L"KodKalcor") && wait_button(L"VARNETH INTERACTIVE"));
+    CHECK(wait_button(L"MIT") && wait_button(L"KodKalcor / WallpaperDesk"));
+    CHECK(invoke(L"Перейти к обновлениям") && wait_button(L"Проверить сейчас") && policy(WD_UPDATE_ASK));
+    CHECK(invoke(L"Устанавливать автоматически") && invoke(L"Отмена") && policy(WD_UPDATE_ASK));
+    CHECK(invoke(L"Только вручную") && invoke(L"Применить") && policy(WD_UPDATE_MANUAL));
+    SendMessageW(window,WD_NOTIFY,4,0);
+    CHECK(wait_button(L"Клавиши управления"));
+    SendMessageW(window,WD_NOTIFY,3,0);
+    CHECK(invoke(L"Спрашивать перед скачиванием и установкой") && invoke(L"Применить"));
+    CHECK(policy(WD_UPDATE_ASK) && invoke(L"Основные"));
     CHECK(trigger(L"Правила приложений"));
     HWND rules=modal(L"Правила приложений");
     CHECK(rules && ready(rules,0));

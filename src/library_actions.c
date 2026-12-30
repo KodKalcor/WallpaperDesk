@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { MENU_UNLOAD=940, MENU_QUIT, MENU_RESCAN, MENU_SAFE, MENU_WINDOWS, MENU_EXAMPLES, MENU_REPORT };
+enum { MENU_UNLOAD=990, MENU_QUIT, MENU_RESCAN, MENU_SAFE, MENU_WINDOWS, MENU_EXAMPLES, MENU_REPORT };
 
 bool ui_theme(Library *ui,bool toggle)
 {
@@ -513,7 +513,8 @@ void ui_menu(Library *ui,int id)
         AppendMenuW(menu,MF_STRING,MENU_RESCAN,L"Обновить библиотеку\tF5");
         AppendMenuW(menu,MF_STRING,MENU_EXAMPLES,L"Добавить примеры");
         AppendMenuW(menu,MF_STRING,MENU_REPORT,L"Сохранить отчёт…");
-        AppendMenuW(menu,MF_STRING,UI_INFO,L"О программе");
+        AppendMenuW(menu,MF_STRING,UI_UPDATES,L"Обновления");
+        AppendMenuW(menu,MF_STRING,UI_INFO,L"О программе\tF1");
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,MENU_QUIT,L"Выйти из WallpaperDesk");
         break;
@@ -604,41 +605,55 @@ static void remove_item(Library *ui,WdItem *v)
     }
 }
 
-static HRESULT CALLBACK about_link(HWND window,UINT msg,WPARAM wp,LPARAM lp,LONG_PTR data)
-{
-    (void)wp; (void)data;
-    if (msg==TDN_HYPERLINK_CLICKED && lp) {
-        const WCHAR *url=(const WCHAR *)lp;
-        if (!wcscmp(url,L"https://varneth.ru/") || !wcscmp(url,L"https://github.com/KodKalcor"))
-            ShellExecuteW(window,L"open",url,nullptr,nullptr,SW_SHOW);
-    }
-    return S_OK;
-}
-
-static void about(Library *ui)
+static void key_help(Library *ui)
 {
     TASKDIALOGCONFIG dialog={.cbSize=sizeof(dialog),.hwndParent=ui->window,
-        .hInstance=GetModuleHandleW(nullptr),.pszWindowTitle=L"О программе",
-        .dwFlags=TDF_ENABLE_HYPERLINKS|TDF_POSITION_RELATIVE_TO_WINDOW,
-        .dwCommonButtons=TDCBF_CLOSE_BUTTON,.pszMainInstruction=WD_PRODUCT,
-        .pszMainIcon=MAKEINTRESOURCEW(101),.pfCallback=about_link,
-        .pszContent=L"Разработчик — <a href=\"https://github.com/KodKalcor\">KodKalcor</a>\n"
-            L"Издатель — <a href=\"https://varneth.ru/\">VARNETH INTERACTIVE</a>\n\n"
-            L"© 2026 KodKalcor   ·   Лицензия MIT",
-        .pszExpandedInformation=L"Ctrl+O    Добавить файлы\nCtrl+F    Поиск\nCtrl+L    Плейлисты\nCtrl+M    Экраны\n"
+        .hInstance=GetModuleHandleW(nullptr),.pszWindowTitle=WD_ID,
+        .dwFlags=TDF_POSITION_RELATIVE_TO_WINDOW,.dwCommonButtons=TDCBF_CLOSE_BUTTON,
+        .pszMainInstruction=L"Клавиши управления",.pszMainIcon=MAKEINTRESOURCEW(101),
+        .pszContent=L"Ctrl+O    Добавить файлы\nCtrl+F    Поиск\nCtrl+L    Плейлисты\nCtrl+M    Экраны\n"
             L"Ctrl+R    Правила приложений\nCtrl+K    Горячие клавиши\nПробел    Предпросмотр\n"
             L"Enter    Применить обои\nF    Избранное\nDel    Убрать из библиотеки\n"
-            L"Ctrl+P    Общая пауза\nF5    Обновить\n\n"
-            L"Закрытие окна оставляет значок в трее.\nДля завершения выберите «Выйти из WallpaperDesk».",
-        .pszCollapsedControlText=L"Клавиши управления",.pszExpandedControlText=L"Скрыть клавиши"};
+            L"Ctrl+P    Общая пауза\nF1    О программе\nF5    Обновить текущий раздел\n\n"
+            L"Закрытие окна оставляет значок в трее.\nДля завершения выберите «Выйти из WallpaperDesk»."};
     TaskDialogIndirect(&dialog,nullptr,nullptr,nullptr);
+}
+
+static void web_link(Library *ui,const WCHAR *url)
+{
+    if ((INT_PTR)ShellExecuteW(ui->window,L"open",url,nullptr,nullptr,SW_SHOW)<=32)
+        ui_toast(ui,L"Не удалось открыть ссылку в браузере.",true);
+}
+
+static void confirm_update(Library *ui,bool install)
+{
+    WdUpgradeView v=ui->status.update;
+    if (v.state!=(install ? WD_UP_READY : WD_UP_OFFER)) return;
+    if (install && (ui->batch || ui->writing_prefs || ui->list_busy || ui->layout_busy || ui->preview)) {
+        ui_toast(ui,L"Завершите текущую операцию перед установкой.",true);
+        return;
+    }
+    WCHAR question[512];
+    swprintf(question,WD_LEN(question),L"%ls WallpaperDesk %hs?\n\nWindows " WD_WIDEN(WD_ARCH)
+             L"   ·   %ls   ·   %.1f МБ\n\n%ls",install ? L"Установить" : L"Скачать",
+             v.version,v.portable ? L"ZIP" : L"MSI",v.size/1048576.,
+             install ? L"Пакет проверен. Программа закроется и запустится снова. Плейлисты и настройки сохранятся." :
+             L"Файл будет загружен из релиза на GitHub. Перед установкой потребуется отдельное подтверждение.");
+    if (MessageBoxW(ui->window,question,L"Обновление WallpaperDesk",
+                    MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES &&
+        ui->status.update.state==v.state && ui->status.update.size==v.size &&
+        !strcmp(v.version,ui->status.update.version))
+        ui_command(ui,install ? WD_INSTALL_UPDATE : WD_DOWNLOAD_UPDATE);
 }
 
 void ui_activate(Library *ui,int id)
 {
     WdItem *v=wd_selected(ui);
     bool filter=false;
-    if (id>=UI_LAYOUTS && id<UI_LAYOUT_END) ui_layouts_action(ui,id);
+    if (id>=UI_UPDATE_MODE && id<UI_UPDATE_MODE+WD_UPDATE_COUNT) {
+        ui->update_choice=(WdUpdateMode)(id-UI_UPDATE_MODE);
+        ui->update_edit=ui->update_choice!=ui->status.prefs.updates;
+    } else if (id>=UI_LAYOUTS && id<UI_LAYOUT_END) ui_layouts_action(ui,id);
     else if (id>=UI_PLAYLISTS && id<UI_STEP_END) ui_lists_action(ui,id);
     else if (id>=UI_STAR) {
         int i=id-UI_STAR;
@@ -667,7 +682,17 @@ void ui_activate(Library *ui,int id)
              (id>=UI_GPU && id<UI_GPU+3)) set_prefs(ui,id);
     else switch (id) {
     case UI_LIBRARY: ui->layouts=ui->playlists=ui->settings=false; ui->details=false; break;
-    case UI_PREFS: ui->layouts=ui->playlists=false; ui->settings=true; break;
+    case UI_PREFS:
+    case UI_GENERAL:
+    case UI_LINK_UPDATES:
+    case UI_UPDATES:
+    case UI_INFO:
+        ui->layouts=ui->playlists=ui->details=false;
+        ui->settings=true;
+        ui->settings_page=id==UI_PREFS ? UI_GENERAL : id==UI_LINK_UPDATES ? UI_UPDATES : id;
+        ui->settings_scroll=0;
+        ui->update_edit=false;
+        break;
     case UI_BACK: ui->details=false; break;
     case UI_SEARCH:
         ShowWindow(ui->edit,SW_SHOW);
@@ -740,7 +765,29 @@ void ui_activate(Library *ui,int id)
     case UI_MINIMIZE: ShowWindow(ui->window,SW_MINIMIZE); break;
     case UI_MAXIMIZE: ShowWindow(ui->window,IsZoomed(ui->window) ? SW_RESTORE : SW_MAXIMIZE); break;
     case UI_CLOSE: PostMessageW(ui->window,WM_CLOSE,0,0); break;
-    case UI_INFO: about(ui); break;
+    case UI_KEY_HELP: key_help(ui); break;
+    case UI_AUTHOR: web_link(ui,L"https://github.com/KodKalcor"); break;
+    case UI_PUBLISHER: web_link(ui,L"https://varneth.ru/"); break;
+    case UI_PROJECT: web_link(ui,L"https://github.com/KodKalcor/WallpaperDesk"); break;
+    case UI_LICENSE: web_link(ui,L"https://github.com/KodKalcor/WallpaperDesk/blob/main/LICENSE"); break;
+    case UI_HISTORY: web_link(ui,WD_WIDEN(WD_RELEASES_URL)); break;
+    case UI_UPDATE_RESET: ui->update_edit=false; break;
+    case UI_UPDATE_SAVE: {
+        if (!ui->update_edit) break;
+        WdSettings options=ui->status.prefs;
+        options.updates=ui->update_choice;
+        ui_request(ui,JOB_COMMAND,(WdCommand){.op=WD_PREFS,.prefs=options});
+        ui->update_edit=false;
+        break;
+    }
+    case UI_CHECK_UPDATE:
+        if (ui->status.update.state!=WD_UP_CHECKING && ui->status.update.state!=WD_UP_LOADING &&
+            ui->status.update.state!=WD_UP_INSTALLING && ui->status.update.state!=WD_UP_READY)
+            ui_command(ui,WD_CHECK_UPDATES);
+        break;
+    case UI_DOWNLOAD: confirm_update(ui,false); break;
+    case UI_INSTALL: confirm_update(ui,true); break;
+    case UI_LATER: ui_command(ui,WD_LATER_UPDATE); break;
     }
     if (filter) { ui->scroll=0; wd_sort(ui); }
     ui_redraw(ui);

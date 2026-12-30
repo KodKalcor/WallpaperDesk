@@ -456,32 +456,202 @@ static void toggle(Library *ui,WdRect r,int id,const WCHAR *title,bool value,int
     action(ui,id,r,accessible);
 }
 
+static int settings_navigation(Library *ui,int bottom,bool side)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    bool available=ui->status.update.state==WD_UP_OFFER || ui->status.update.state==WD_UP_READY;
+    if (!side) {
+        int x=(ui->width-470)/2;
+        chip(ui,UI_GENERAL,x,72,132,GEAR,L"Основные",ui->settings_page==UI_GENERAL);
+        chip(ui,UI_UPDATES,x+138,72,154,0xe72c,L"Обновления",ui->settings_page==UI_UPDATES);
+        chip(ui,UI_INFO,x+298,72,164,INFO,L"О программе",ui->settings_page==UI_INFO);
+        if (available) wd_fill(c,BOX(x+282,75,7,7),4,p.ok);
+        wd_fill(c,BOX(0,115,ui->width,1),0,p.line);
+        return 116;
+    }
+    wd_fill(c,BOX(0,60,216,bottom-60),0,p.panel);
+    wd_fill(c,BOX(215,60,1,bottom-60),0,p.line);
+    wd_text(c,BOX(23,78,180,38),L"Настройки",20,WD_BOLD,WD_LEFT,p.ink);
+    const int ids[]={UI_GENERAL,UI_RULES,UI_KEYS,UI_UPDATES,UI_INFO};
+    const int symbols[]={GEAR,SLIDERS,0xe765,0xe72c,INFO};
+    const WCHAR *labels[]={L"Основные",L"Правила приложений",L"Горячие клавиши",L"Обновления",L"О программе"};
+    for (int i=0;i<5;i++) {
+        int y=134+i*48+(i>=3 ? 22 : 0);
+        WdRect r=BOX(10,y,195,43);
+        bool selected=ui->settings_page==ids[i];
+        if (selected || ui->hot==ids[i]) wd_fill(c,r,9,selected ? p.tint : p.hover);
+        unsigned ink=selected ? p.blue : p.ink;
+        wd_glyph(c,BOX(19,y,24,43),(WCHAR)symbols[i],16,selected ? p.blue : p.muted);
+        wd_text(c,BOX(50,y,154,43),labels[i],i==1 ? 13 : 14,selected ? WD_BOLD : WD_NORMAL,WD_LEFT,ink);
+        if (i==3 && available) wd_fill(c,BOX(185,y+18,7,7),4,p.ok);
+        if (i==2 && ui->status.key_conflicts) wd_fill(c,BOX(185,y+18,7,7),4,p.danger);
+        action(ui,ids[i],r,labels[i]);
+    }
+    wd_fill(c,BOX(22,285,171,1),0,p.line);
+    wd_text(c,BOX(22,bottom-51,180,32),WD_PRODUCT,13,WD_NORMAL,WD_LEFT,p.faint);
+    return 60;
+}
+
+static void about_view(Library *ui,int x,int y,int width)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    wd_text(c,BOX(x,y,width,40),L"О программе",26,WD_BOLD,WD_LEFT,p.ink);
+    y+=57;
+    wd_fill(c,BOX(x,y,width,116),14,p.panel);
+    wd_border(c,BOX(x,y,width,116),14,p.line,1);
+    ui->about_icon=BOX(x+20,y+20,76,76);
+    wd_text(c,BOX(x+114,y+18,width-137,42),WD_ID,24,WD_BOLD,WD_LEFT,p.ink);
+    wd_text(c,BOX(x+114,y+62,width-137,30),L"Версия " WD_WIDEN(WD_VERSION) L"   ·   Windows "
+            WD_WIDEN(WD_ARCH),15,WD_NORMAL,WD_LEFT,p.muted);
+    y+=134;
+    const WCHAR *names[]={L"Разработчик",L"Издатель",L"Исходный код",L"Лицензия"};
+    const WCHAR *values[]={L"KodKalcor",L"VARNETH INTERACTIVE",L"KodKalcor / WallpaperDesk",L"MIT"};
+    const int ids[]={UI_AUTHOR,UI_PUBLISHER,UI_PROJECT,UI_LICENSE};
+    wd_fill(c,BOX(x,y,width,232),12,p.panel);
+    wd_border(c,BOX(x,y,width,232),12,p.line,1);
+    for (int i=0;i<4;i++,y+=58) {
+        WdRect row=BOX(x+2,y+2,width-4,54);
+        if (ui->hot==ids[i]) wd_fill(c,row,9,p.hover);
+        if (i) wd_fill(c,BOX(x+18,y,width-36,1),0,p.line);
+        wd_text(c,BOX(x+20,y,146,58),names[i],15,WD_NORMAL,WD_LEFT,p.ink);
+        wd_text(c,BOX(x+170,y,width-221,58),values[i],15,WD_BOLD,WD_RIGHT,p.blue);
+        wd_glyph(c,BOX(x+width-39,y,20,58),0xe8a7,14,p.blue);
+        action(ui,ids[i],row,values[i]);
+    }
+    y+=19;
+    button(ui,UI_KEY_HELP,BOX(x,y,212,41),0xe765,L"Клавиши управления",false);
+    button(ui,UI_LINK_UPDATES,BOX(x+width-227,y,227,41),0,L"Перейти к обновлениям",true);
+    wd_text(c,BOX(x,y+53,width,28),L"© 2026 KodKalcor",13,WD_NORMAL,WD_LEFT,p.muted);
+}
+
+static void update_view(Library *ui,int x,int y,int width)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    WdUpgradeView v=ui->status.update;
+    WdUpdateMode choice=ui->update_edit ? ui->update_choice : ui->status.prefs.updates;
+    bool small=width<650;
+    wd_text(c,BOX(x,y,width-185,40),L"Обновления",26,WD_BOLD,WD_LEFT,p.ink);
+    wd_text(c,BOX(x+width-185,y,185,40),L"Версия " WD_WIDEN(WD_VERSION) L"   ·   "
+            WD_WIDEN(WD_ARCH),14,WD_NORMAL,WD_RIGHT,p.muted);
+    y+=54;
+    const WdUpdateMode modes[]={WD_UPDATE_AUTO,WD_UPDATE_ASK,WD_UPDATE_MANUAL};
+    const WCHAR *names[]={L"Устанавливать автоматически",L"Спрашивать перед скачиванием и установкой",
+                          L"Только вручную"};
+    const WCHAR *hints[]={small ? L"Установка после закрытия библиотеки." :
+        L"После закрытия библиотеки программа обновится и запустится снова.",
+        small ? L"Показывать версию и размер файла перед загрузкой." :
+        L"Показывать версию и размер файла. Установку нужно подтвердить отдельно.",
+        L"Проверять версии только по кнопке «Проверить сейчас»."};
+    wd_fill(c,BOX(x,y,width,228),13,p.panel);
+    wd_border(c,BOX(x,y,width,228),13,p.line,1);
+    for (int i=0;i<3;i++,y+=76) {
+        int id=UI_UPDATE_MODE+modes[i];
+        bool active=choice==modes[i];
+        WdRect row=BOX(x+2,y+2,width-4,72);
+        if (ui->hot==id) wd_fill(c,row,10,p.hover);
+        if (i) wd_fill(c,BOX(x+18,y,width-36,1),0,p.line);
+        WdRect dot=BOX(x+20,y+27,21,21);
+        if (active) {
+            wd_fill(c,dot,11,p.blue);
+            wd_fill(c,inset(dot,6),5,p.on_blue);
+        } else wd_border(c,dot,11,p.faint,1.5f);
+        wd_text(c,BOX(x+57,y+10,width-70,29),names[i],small ? 14 : 15,WD_BOLD,WD_LEFT,p.ink);
+        wd_text(c,BOX(x+57,y+39,width-69,25),hints[i],13,WD_NORMAL,WD_LEFT,p.muted);
+        action(ui,id,row,names[i]);
+    }
+    y+=11;
+    wd_text(c,BOX(x+2,y,width-4,29),choice==WD_UPDATE_MANUAL ? L"Фоновые проверки отключены." :
+        small ? L"Проверка на GitHub при запуске и каждые 6 часов." :
+        L"WallpaperDesk проверяет релизы на GitHub при запуске и каждые 6 часов.",
+        13,WD_NORMAL,WD_LEFT,p.muted);
+    y+=44;
+    bool offer=v.state==WD_UP_OFFER,ready=v.state==WD_UP_READY;
+    bool busy=v.state==WD_UP_CHECKING || v.state==WD_UP_LOADING || v.state==WD_UP_INSTALLING;
+    bool error=v.state>=WD_UP_NETWORK && v.state<=WD_UP_FAILED;
+    const WCHAR *messages[]={L"Проверка обновлений",L"Проверяем GitHub…",L"Установлена последняя версия",
+        L"Доступно обновление",L"Скачиваем обновление…",L"Готово к установке",L"Подготовка к перезапуску…",
+        L"Не удалось проверить релиз",L"Проверка подлинности не пройдена",L"Не удалось сохранить пакет",
+        L"Нет пакета для этой системы",L"Не удалось обновить приложение",L"Обновление установлено"};
+    static_assert(WD_LEN(messages)==WD_UP_COUNT);
+    int h=small ? 145 : 103;
+    wd_fill(c,BOX(x,y,width,h),13,p.panel);
+    wd_border(c,BOX(x,y,width,h),13,p.line,1);
+    int space=small ? width-75 : width-295;
+    unsigned ink=error ? p.danger : v.state==WD_UP_CURRENT || v.state==WD_UP_DONE ? p.ok : p.blue;
+    int start=y+(small ? 10 : 20);
+    wd_glyph(c,BOX(x+17,start+3,28,54),error ? 0xe7ba : v.state==WD_UP_CURRENT || ready ?
+             0xe73e : 0xe72c,21,ink);
+    wd_text(c,BOX(x+57,start,space,30),messages[v.state],15,WD_BOLD,WD_LEFT,p.ink);
+    WCHAR info[160]=L"Проверок пока не было.";
+    if (offer || ready || v.state==WD_UP_LOADING || v.state==WD_UP_INSTALLING)
+        swprintf(info,WD_LEN(info),L"Версия %hs   ·   %ls   ·   %.1f МБ",v.version,
+                 v.portable ? L"ZIP" : L"MSI",v.size/1048576.);
+    else if (error) wcscpy(info,v.state==WD_UP_NETWORK ? L"Проверьте соединение и повторите попытку." :
+        v.state==WD_UP_UNTRUSTED ? L"Установка заблокирована." : L"Проверьте журнал выпусков на GitHub.");
+    else if (busy) wcscpy(info,L"Проверяем подпись списка пакетов.");
+    else if (v.checked) {
+        FILETIME utc={.dwLowDateTime=(DWORD)v.checked,.dwHighDateTime=(DWORD)(v.checked>>32)},local;
+        SYSTEMTIME t;
+        if (FileTimeToLocalFileTime(&utc,&local) && FileTimeToSystemTime(&local,&t))
+            swprintf(info,WD_LEN(info),L"Проверено %02u.%02u.%04u в %02u:%02u",
+                     t.wDay,t.wMonth,t.wYear,t.wHour,t.wMinute);
+    } else if (v.state==WD_UP_DONE) wcscpy(info,WD_PRODUCT);
+    wd_text(c,BOX(x+57,start+31,space,26),info,13,WD_NORMAL,WD_LEFT,p.muted);
+    if (!busy) {
+        int edge=x+width-18;
+        int line=y+(small ? 86 : 31);
+        if (offer || ready) {
+            int w=ready ? 137 : 113;
+            button(ui,UI_LATER,BOX(edge-w-89,line,81,41),0,L"Позже",false);
+            button(ui,ready ? UI_INSTALL : UI_DOWNLOAD,BOX(edge-w,line,w,41),0,
+                   ready ? L"Установить" : L"Скачать",true);
+        } else button(ui,UI_CHECK_UPDATE,BOX(edge-191,line,191,41),0xe72c,L"Проверить сейчас",true);
+    }
+    y+=h+18;
+    button(ui,UI_HISTORY,BOX(x,y,176,40),0xe8a7,L"Все выпуски",false);
+    if (ui->update_edit) {
+        button(ui,UI_UPDATE_RESET,BOX(x+width-253,y,111,40),0,L"Отмена",false);
+        button(ui,UI_UPDATE_SAVE,BOX(x+width-131,y,131,40),0,L"Применить",true);
+    }
+}
+
 static void settings_view(Library *ui,int bottom)
 {
     WdCanvas *c=ui->draw;
     Palette p=ui->colors;
     WdSettings options=ui->status.prefs;
-    bool small=ui->width<780;
-    int width=ui->width>950 ? 880 : ui->width-48;
-    int x=(ui->width-width)/2;
-    int area=bottom-60;
-    int height=small ? 1146 : 1032;
+    bool side=ui->width>=1025;
+    int top=settings_navigation(ui,bottom,side);
+    int available=ui->width-(side ? 216 : 0);
+    int width=available>928 ? 880 : available-48;
+    bool small=width<732;
+    int x=ui->width-(available+width)/2;
+    int area=bottom-top;
+    int height=ui->settings_page==UI_INFO ? 553 :
+        ui->settings_page==UI_UPDATES ? (width<650 ? 583 : 543) :
+        small ? 1146 : 1032;
     int max=height-area;
     if (max<0) max=0;
     ui->settings_max=max;
     if (ui->settings_scroll>max) ui->settings_scroll=max;
     if (ui->settings_scroll<0) ui->settings_scroll=0;
-    int y=75-ui->settings_scroll;
+    int y=top+15-ui->settings_scroll;
     int initial=ui->action_count;
-    wd_clip(c,BOX(0,60,ui->width,area));
-    wd_text(c,BOX(x,y,176,40),L"Настройки",26,WD_BOLD,WD_LEFT,p.ink);
-    if (!small) wd_text(c,BOX(x+174,y,width-574,40),WD_PRODUCT,13,WD_NORMAL,WD_LEFT,p.faint);
-    int keys_w=small ? 106 : 185,rules_w=small ? 113 : 199;
-    button(ui,UI_RULES,BOX(x+width-keys_w-10-rules_w,y,rules_w,38),small ? 0 : SLIDERS,
-           small ? L"Правила" : L"Правила приложений",false);
-    button(ui,UI_KEYS,BOX(x+width-keys_w,y,keys_w,38),small ? 0 : 0xe765,
-           small ? L"Клавиши" : L"Горячие клавиши",false);
-    if (ui->status.key_conflicts) wd_fill(c,BOX(x+width-12,y+5,7,7),4,p.danger);
+    wd_clip(c,BOX(0,top,ui->width,area));
+    if (ui->settings_page==UI_INFO) { about_view(ui,x,y,width); goto finish; }
+    if (ui->settings_page==UI_UPDATES) { update_view(ui,x,y,width); goto finish; }
+    wd_text(c,BOX(x,y,176,40),L"Основные",26,WD_BOLD,WD_LEFT,p.ink);
+    if (!side) {
+        int keys_w=small ? 106 : 185,rules_w=small ? 113 : 199;
+        button(ui,UI_RULES,BOX(x+width-keys_w-10-rules_w,y,rules_w,38),small ? 0 : SLIDERS,
+               small ? L"Правила" : L"Правила приложений",false);
+        button(ui,UI_KEYS,BOX(x+width-keys_w,y,keys_w,38),small ? 0 : 0xe765,
+               small ? L"Клавиши" : L"Горячие клавиши",false);
+        if (ui->status.key_conflicts) wd_fill(c,BOX(x+width-12,y+5,7,7),4,p.danger);
+    } else wd_text(c,BOX(x+width-197,y,197,40),L"Windows " WD_WIDEN(WD_ARCH),14,WD_NORMAL,WD_RIGHT,p.muted);
     y+=50;
     wd_text(c,BOX(x,y,width,25),L"Профиль производительности",16,WD_BOLD,WD_LEFT,p.ink);
     y+=37;
@@ -605,10 +775,11 @@ static void settings_view(Library *ui,int bottom)
     y+=122;
     button(ui,UI_REPORT,BOX(x,y,202,39),SAVE,L"Сохранить отчёт",false);
     button(ui,UI_EXAMPLES,BOX(x+214,y,204,39),FOLDER,L"Добавить примеры",false);
+finish:
     wd_unclip(c);
     for (int i=initial;i<ui->action_count;i++)
-        ui->actions[i].bounds=clipped(ui->actions[i].bounds,BOX(0,60,ui->width,area));
-    scroll_bar(ui,ui->width,65,area-10,max,ui->settings_scroll);
+        ui->actions[i].bounds=clipped(ui->actions[i].bounds,BOX(0,top,ui->width,area));
+    scroll_bar(ui,ui->width,top+5,area-10,max,ui->settings_scroll);
 }
 
 static void playlist_view(Library *ui,int bottom)
@@ -1010,6 +1181,7 @@ static void footer(Library *ui,int top)
 void wd_library_draw(Library *ui)
 {
     ui->action_count=0;
+    ui->about_icon=(WdRect){};
     ui->thumb=(WdRect){};
     ui->search_box=(WdRect){};
     ui->compact=ui->width<840 || ui->height<610;
