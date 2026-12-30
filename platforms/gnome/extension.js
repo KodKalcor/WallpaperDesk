@@ -19,6 +19,11 @@ const xml = `<node>
             <arg type="s" direction="in" name="title"/>
             <arg type="b" direction="out" name="desktop"/>
         </method>
+        <method name="Opacity">
+            <arg type="s" direction="in" name="title"/>
+            <arg type="u" direction="in" name="alpha"/>
+            <arg type="b" direction="out" name="accepted"/>
+        </method>
         <signal name="Visibility"><arg type="u" name="state"/></signal>
     </interface>
 </node>`;
@@ -78,6 +83,23 @@ export default class WallpaperDesk extends Extension {
         const matches = [...this._windows.values()].some(record =>
             record.sender === sender && record.title === title && record.desktop);
         invocation.return_value(new GLib.Variant('(b)', [matches]));
+    }
+
+    OpacityAsync([title, alpha], invocation) {
+        const sender = invocation.get_sender();
+        let accepted = false;
+        if (alpha <= 255 && this._sessions.has(sender)) {
+            for (const [win, record] of this._windows) {
+                if (!record.desktop || record.sender !== sender || record.title !== title)
+                    continue;
+                record.alpha = alpha;
+                if (record.shown)
+                    win.get_compositor_private()?.set_opacity(alpha);
+                accepted = true;
+                break;
+            }
+        }
+        invocation.return_value(new GLib.Variant('(b)', [accepted]));
     }
 
     BeginAsync([output], invocation) {
@@ -148,6 +170,8 @@ export default class WallpaperDesk extends Extension {
                 record.desktop = win.get_window_type() === Meta.WindowType.DESKTOP;
                 record.signals.push(win.connect('shown', () => {
                     record.shown = true;
+                    if (record.alpha !== undefined)
+                        win.get_compositor_private()?.set_opacity(record.alpha);
                     place(win, name);
                     win.lower();
                 }));

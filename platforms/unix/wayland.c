@@ -128,7 +128,7 @@ typedef struct {
     uint32_t global,width,height,mode_w,mode_h,pending_w,pending_h;
     int scale;
     char name[WD_DISPLAY],title[WD_DISPLAY+72];
-    bool shown,dirty,rotated;
+    bool shown,dirty,rotated,confirmed,shell_alpha;
     Frame buffers[2];
     Proxy *feedback;
     uint64_t waiting;
@@ -368,12 +368,13 @@ static int head_event(const void *data,void *object,uint32_t opcode,const Messag
         uint32_t width=head->pending_w ? head->pending_w : (head->rotated ? head->mode_h : head->mode_w)/scale;
         uint32_t height=head->pending_h ? head->pending_h : (head->rotated ? head->mode_w : head->mode_h)/scale;
         CALL(head->xdg,4,args[0].u);
-        if (head->title[0]) {
+        if (head->title[0] && !head->confirmed) {
             if (!wd_shell_confirm(head->title)) {
                 head->layer->failed=true;
                 return 0;
             }
-            head->title[0]=0;
+            head->confirmed=true;
+            head->shell_alpha=wd_shell_opacity(head->title,head->layer->opacity>>24,true);
         }
         if (!width || !height) head->layer->failed=true;
         if (width!=head->width || height!=head->height) head->dirty=true;
@@ -595,7 +596,7 @@ bool wd_layer_update(WdLayer *w,bool *ready,uint64_t *duration)
 
 bool wd_layer_hidden(const WdLayer *w,uint64_t now)
 {
-    if (w && w->modifier && !w->opacity) return false;
+    if (w && wd_layer_can_blend(w) && !w->opacity) return false;
     if (!w || (w->path && (!w->video || !w->started))) return false;
     for (size_t i=0;i<WD_MAX_OUTPUTS;i++) {
         const Head *h=&w->heads[i];
@@ -606,17 +607,22 @@ bool wd_layer_hidden(const WdLayer *w,uint64_t now)
 
 bool wd_layer_can_blend(const WdLayer *w)
 {
-    return w && w->modifier;
+    if (!w) return false;
+    if (w->modifier) return true;
+    if (w->token) for (size_t i=0;i<WD_MAX_OUTPUTS;i++)
+        if (w->heads[i].shell_alpha) return true;
+    return false;
 }
 
 bool wd_layer_opacity(WdLayer *w,unsigned opacity)
 {
     if (!wd_layer_can_blend(w)) return false;
     uint32_t factor=opacity*UINT32_C(65537);
-    if (factor==w->opacity) return true;
+    if (factor==w->opacity || (w->token && (factor>>24)==(w->opacity>>24))) return true;
     w->opacity=factor;
     for (size_t i=0;i<WD_MAX_OUTPUTS;i++) {
         Head *head=w->heads+i;
+        if (head->shell_alpha && !wd_shell_opacity(head->title,factor>>24,false)) return false;
         if (!head->alpha) continue;
         CALL(head->alpha,1,factor);
         CALL(head->surface,WL_SURFACE_COMMIT);

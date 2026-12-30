@@ -68,6 +68,36 @@ bool wd_shell_confirm(const char *title)
 #endif
 }
 
+// Probe once while the new surface has no buffer. Older extensions keep
+// their normal opaque surface. Transition updates do not wait for replies.
+bool wd_shell_opacity(const char *title,unsigned alpha,bool check)
+{
+#ifdef WD_DBUS
+    if (!bus || !owner[0] || !title || !*title || alpha>255) return false;
+    DBusMessage *call=wd_bus.dbus_message_new_method_call(owner,OBJECT,INTERFACE,"Opacity");
+    if (!call) return false;
+    dbus_uint32_t value=alpha;
+    bool ok=wd_bus.dbus_message_append_args(call,DBUS_TYPE_STRING,&title,
+                                            DBUS_TYPE_UINT32,&value,DBUS_TYPE_INVALID);
+    if (ok && check) {
+        DBusMessage *reply=wd_bus.dbus_connection_send_with_reply_and_block(bus,call,1000,nullptr);
+        dbus_bool_t accepted=false;
+        ok=reply && wd_bus.dbus_message_has_sender(reply,owner)
+            && wd_bus.dbus_message_get_args(reply,nullptr,DBUS_TYPE_BOOLEAN,&accepted,DBUS_TYPE_INVALID)
+            && accepted;
+        if (reply) wd_bus.dbus_message_unref(reply);
+    } else if (ok) {
+        wd_bus.dbus_message_set_no_reply(call,true);
+        ok=wd_bus.dbus_connection_send(bus,call,nullptr) && wd_bus.dbus_connection_read_write(bus,0);
+    }
+    wd_bus.dbus_message_unref(call);
+    return ok;
+#else
+    (void)title; (void)alpha; (void)check;
+    return false;
+#endif
+}
+
 bool wd_shell_paused(bool auto_pause)
 {
     return visibility==2 || (visibility==1 && auto_pause);

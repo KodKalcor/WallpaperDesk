@@ -13,7 +13,8 @@
     F(dbus_bus_request_name) F(dbus_bus_remove_match) F(dbus_connection_send) \
     F(dbus_message_get_sender) F(dbus_message_get_args) F(dbus_message_is_method_call) \
     F(dbus_message_get_type) F(dbus_message_new_method_return) F(dbus_message_new_signal) \
-    F(dbus_message_new_error) F(dbus_message_get_no_reply) F(dbus_connection_get_outgoing_size)
+    F(dbus_message_new_error) F(dbus_message_get_no_reply) F(dbus_message_set_no_reply) \
+    F(dbus_connection_get_outgoing_size)
 
 #define MEMBER(fn) typeof(&fn) fn;
 typedef struct { WD_BUS_API(MEMBER) } WdBusApi;

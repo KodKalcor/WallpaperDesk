@@ -1,13 +1,14 @@
 #!/bin/sh
 # Usage: sh tools/test-wayland.sh /path/to/wallpaperdesk
 # An isolated, headless Sway session with wp_alpha_modifier_v1. Requires
-# grim, ffmpeg with libx264 and libmpv. The generated test clips are silent.
+# grim, ffmpeg with libx264, libmpv and mpv. The generated test clips are silent.
 set -eu
 app=$(realpath "$1")
 test -x "$app"
 dir=$(mktemp -d /tmp/wallpaperdesk-sway.XXXXXX)
-pid= wpid=
+pid= wpid= cover=
 cleanup() {
+    if [ -n "$cover" ]; then kill "$cover" 2>/dev/null || true; wait "$cover" || true; fi
     if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi
     if [ -n "$wpid" ]; then kill "$wpid" 2>/dev/null || true; wait "$wpid" || true; fi
     case "$dir" in /tmp/wallpaperdesk-sway.??????) rm -rf -- "$dir";; esac
@@ -46,9 +47,9 @@ shot() {
 expect() {
     i=0
     until grep -Fq "$1" log; do
-      i=$((i+1))
-      if [ "$i" -gt 140 ] || ! kill -0 "$pid";then cat log;exit 1;fi
-      sleep 0.05
+        i=$((i+1))
+        if [ "$i" -gt 140 ] || ! kill -0 "$pid"; then cat log; exit 1; fi
+        sleep 0.05
     done
 }
 testmix() {
@@ -86,3 +87,36 @@ testmix red.mp4 blue.mp4
 testmix red.png blue.mp4
 testmix red.mp4 blue.png
 echo WD_ALPHA_MODIFIER_OK
+
+# Close the video completely under fullscreen. The replacement photo must
+# appear above the reopened video even when the photo loads much faster.
+: >samples
+"$app" --backend wayland --software --verbose --seconds 12 --unload-after 1 -- red.mp4 blue.png >log 2>&1 &
+pid=$!
+expect 'ready step=1'
+sleep .9
+shot before
+mpv --no-config --fs --vo=wlshm --image-display-duration=inf --no-audio red.png >cover.log 2>&1 &
+cover=$!
+expect 'released step=1'
+sleep 6.1
+kill "$cover"
+wait "$cover" || true
+cover=
+expect 'blend from=1 to=2 span_ms=5000'
+kill -HUP "$pid"
+sleep .3
+shot during
+kill -HUP "$pid"
+sleep .5
+shot resumed
+kill "$pid"
+wait "$pid"
+pid=
+cat log
+grep -q 'follow elapsed_ms=.* step=1 .* incoming=2 intro_ms=[1-9]' log
+awk '/before/ { a=($2>240 && $4<10) }
+     /during/ { b=($2>65 && $4>32 && $2+$4>235); f=$2 }
+     /resumed/ { c=($2<f-6 && $4>42) }
+     END { if (!a || !b || !c) { print "BAD_RESUME";exit 1 } }' samples
+echo WD_WAYLAND_CLOCK_OK

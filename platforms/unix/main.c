@@ -147,6 +147,8 @@ typedef struct {
     WdHidden hidden;
     WdLengths lengths;
     uint64_t media[WD_STEPS];
+    unsigned deferred; // one-based so an empty Timing has no deferred layer
+    uint64_t deferred_position;
     bool rebuilding,started,midpoint;
 } Timing;
 
@@ -165,6 +167,15 @@ static void restore(WdPlayer *p,const WdOptions *o,int index,uint64_t position)
         if (!o->video[index] || wd_player_seek(p,position)) return;
     }
     prepare(p,o,index,true,position);
+}
+
+static void defer_layer(Timing *timing,WdPlayer *next,int index,uint64_t position)
+{
+    // On a Wayland desktop the mapping order determines stacking. A fast
+    // photo must not overtake a video which is still opening after a seek.
+    wd_player_close(next);
+    timing->deferred=(unsigned)(index+1);
+    timing->deferred_position=position;
 }
 
 static void announce(const WdOptions *o,WdPlayer *p)
@@ -214,8 +225,10 @@ static bool follow(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,
         if (current->layer) wd_x_raise(current->layer);
     }
     if (at.incoming<0) wd_player_close(next);
+    else if (o->backend==WD_SHELL || o->backend==WD_WAYLAND || o->backend==WD_PLASMA)
+        defer_layer(timing,next,at.incoming,at.intro_ms);
     restore(current,o,front,at.position_ms);
-    if (at.incoming>=0) restore(next,o,at.incoming,at.intro_ms);
+    if (at.incoming>=0 && !timing->deferred) restore(next,o,at.incoming,at.intro_ms);
     timing->rebuilding=true;
     timing->started=timing->midpoint=false;
     return true;
@@ -224,7 +237,12 @@ static bool follow(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,
 static void overlay(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,unsigned weight)
 {
     if (current->layer && next->layer) wd_x_blend(current->layer,next->layer,weight);
-    wd_player_opacity(next,weight);
+    // The GNOME extension lowers every newly mapped desktop window.
+    // Its preceding layer fades away above an opaque incoming surface.
+    if (o->backend==WD_SHELL) {
+        wd_player_opacity(next,WD_UNITY);
+        wd_player_opacity(current,WD_UNITY-weight);
+    } else wd_player_opacity(next,weight);
     wd_player_gain(current,o,WD_UNITY-weight);
     wd_player_gain(next,o,weight);
     if (o->verbose && (!timing->started || (!timing->midpoint && weight>=WD_UNITY/2)))
@@ -308,6 +326,7 @@ static int display(WdOptions *o,int channel,int x)
             if (requested<0) { rc=1; break; }
             timing.hidden=(WdHidden){};
             timing.rebuilding=false;
+            timing.deferred=0;
             prepare(&current,o,requested,false,0);
             continue;
         }
@@ -335,6 +354,11 @@ static int display(WdOptions *o,int channel,int x)
             last_notice=WD_READY_STEP;
             if (wd_photo_backend(o->backend) && deck->count==1) break;
             wd_lengths_start(&timing.lengths,o,current.index);
+        }
+        if (timing.deferred && current.activated) {
+            prepare(&next,o,(int)timing.deferred-1,true,timing.deferred_position);
+            timing.deferred=0;
+            continue;
         }
         if (next.ready && !mix->primed) {
             if (next.duration) timing.media[next.index]=next.duration;
@@ -368,6 +392,8 @@ static int display(WdOptions *o,int channel,int x)
         if (!paused && current.activated && timing.hidden.elapsed &&
             follow(&timing,o,&current,&next,fade)) continue;
         if (!paused && (current.sleeping || next.sleeping)) {
+            if (current.sleeping && next.index>=0 && (o->backend==WD_SHELL || o->backend==WD_WAYLAND))
+                defer_layer(&timing,&next,next.index,next.position);
             if (current.sleeping) prepare(&current,o,current.index,true,current.position);
             if (next.sleeping) prepare(&next,o,next.index,true,next.position);
             timing.rebuilding=true;
@@ -409,7 +435,10 @@ static int display(WdOptions *o,int channel,int x)
         if (weight>=0 && next.ready) {
             wd_player_pause(&next,false);
             overlay(&timing,o,&current,&next,(unsigned)weight);
-        } else if (run) wd_player_gain(&current,o,WD_UNITY);
+        } else if (run) {
+            wd_player_opacity(&current,WD_UNITY);
+            wd_player_gain(&current,o,WD_UNITY);
+        }
         if (current.failed || next.failed) continue;
         struct pollfd work[]={{channel,POLLIN,0},{x,POLLIN,0},
                               {current.socket,POLLIN,0},{next.socket,POLLIN,0},
