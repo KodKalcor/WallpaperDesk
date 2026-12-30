@@ -446,6 +446,12 @@ static void launched(Obj self,Sel selector,Obj note)
     }
 }
 
+static void terminating(Obj self,Sel selector,Obj notification)
+{
+    (void)self; (void)selector; (void)notification;
+    mac_cancel_export();
+}
+
 static bool callback_class(void)
 {
     Obj surface=wd_make_class("NSView","WallpaperDeskSurface");
@@ -456,6 +462,7 @@ static bool callback_class(void)
     oc.register_class(surface);
     Obj cls=wd_make_class("NSObject","WallpaperDeskDelegate");
     if (!cls || !WATCH(cls,"applicationDidFinishLaunching:",launched) ||
+        !WATCH(cls,"applicationWillTerminate:",terminating) ||
         !WATCH(cls,"applicationDidChangeScreenParameters:",screens_changed) ||
         !WATCH(cls,"windowDidResize:",window_event) ||
         !WATCH(cls,"windowDidChangeBackingProperties:",window_event) ||

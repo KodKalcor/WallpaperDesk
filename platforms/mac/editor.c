@@ -1,4 +1,5 @@
 #include "desk.h"
+#include "export.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +11,14 @@ static const int delays[]={1,5,15,30,60,120,300,600,1800,3600,0};
 static const char *const delay_labels[]={"1 с","5 с","15 с","30 с","1 мин","2 мин","5 мин","10 мин","30 мин","1 ч","Никогда"};
 enum { DELAY_COUNT=sizeof(delays)/sizeof(*delays) };
 static_assert(DELAY_COUNT==sizeof(delay_labels)/sizeof(*delay_labels));
+
+static struct {
+    WdExport work;
+    WdExportResult result;
+    dispatch_group_t group;
+    char *source;
+    int step;
+} export_job;
 
 static Obj view(Obj item,Box position)
 {
@@ -85,6 +94,7 @@ static void show_step(void)
 {
     int i=mac.selected;
     bool valid=i>=0 && (unsigned)i<mac.draft.plan.deck.count;
+    FLAG(mac.upscale,"setEnabled:",export_job.group || export_job.work.path || (valid && mac.draft.video[i]));
     WdStep step=valid ? mac.draft.plan.deck.steps[i] : (WdStep){};
     char buf[32];
     snprintf(buf,sizeof(buf),"%u",step.seconds);
@@ -309,9 +319,135 @@ static void show_volume(void)
     set_string(mac.level,mac.draft.volume ? text : "Выкл.");
 }
 
+static Obj export_choice(Obj panel,double y,const char *const *labels,int count,int index)
+{
+    Obj item=A2(Obj,GET(CLS("NSPopUpButton"),"alloc"),"initWithFrame:pullsDown:",Box,box(0,y,310,30),bool,false);
+    for (int i=0;i<count;i++) PUT(item,"addItemWithTitle:",wd_string(labels[i]));
+    select_at(item,index);
+    PUT(panel,"addSubview:",item);
+    wd_drop(item);
+    return item;
+}
+
+static void export_thread(void *context)
+{
+    (void)context;
+    export_job.result=wd_export(&export_job.work);
+}
+
+void mac_cancel_export(void)
+{
+    if (!export_job.group) return;
+    atomic_store(&export_job.work.cancel,true);
+    dispatch_group_wait(export_job.group,DISPATCH_TIME_FOREVER);
+    dispatch_release(export_job.group);
+    export_job.group=nullptr;
+}
+
+static void export_tick(void *context)
+{
+    (void)context;
+    if (!export_job.group) return;
+    Obj pool=NEW("NSAutoreleasePool");
+    if (dispatch_group_wait(export_job.group,DISPATCH_TIME_NOW)) {
+        char text[64];
+        snprintf(text,sizeof(text),"Отмена · %d %%",atomic_load(&export_job.work.permille)/10);
+        PUT(mac.upscale,"setTitle:",wd_string(text));
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),
+                         nullptr,export_tick);
+    } else {
+        dispatch_release(export_job.group);
+        export_job.group=nullptr;
+        bool success=export_job.result==WD_EXPORT_READY;
+        PUT(mac.upscale,"setTitle:",wd_string(success ? "Копия готова" : "Апскейл видео"));
+        PUT(mac.upscale,"setToolTip:",wd_string(success ? export_job.work.path :
+            "Создать отдельное видео с помощью FFmpeg"));
+        mac_info(success && export_job.work.cached ? "Использована готовая копия" : wd_export_message(export_job.result));
+        int i=mac.selected;
+        FLAG(mac.upscale,"setEnabled:",success || (i>=0 && (unsigned)i<mac.draft.plan.deck.count && mac.draft.video[i]));
+    }
+    wd_drop(pool);
+}
+
+static void upscale(void)
+{
+    if (export_job.group) {
+        atomic_store(&export_job.work.cancel,true);
+        return;
+    }
+    int i=mac.selected;
+    WdPlan *plan=&mac.draft.plan;
+    if (!commit_step()) return;
+    if (export_job.work.path) {
+        bool match=i>=0 && i==export_job.step && (unsigned)i<plan->deck.count &&
+                   plan->paths[i] && !strcmp(export_job.source,plan->paths[i]);
+        Obj alert=NEW("NSAlert");
+        PUT(alert,"setMessageText:",wd_string("Копия готова"));
+        PUT(alert,"setInformativeText:",wd_string(export_job.work.path));
+        (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string(match ? "Использовать в этом шаге" : "Добавить в конец"));
+        (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Оставить как есть"));
+        (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Показать в Finder"));
+        long response=A0(long,alert,"runModal");
+        wd_drop(alert);
+        if (response==1002) {
+            Obj workspace=GET(CLS("NSWorkspace"),"sharedWorkspace");
+            (void)A2(bool,workspace,"selectFile:inFileViewerRootedAtPath:",Obj,
+                     wd_string(export_job.work.path),Obj,wd_string(""));
+            return;
+        }
+        if (response==1000) {
+            if (match) {
+                free(plan->paths[i]);
+                plan->paths[i]=export_job.work.path;
+                export_job.work.path=nullptr;
+            } else {
+                const char *path=export_job.work.path;
+                if (!album_append(&mac.draft,&path,1)) { mac_error("Проверьте размер плейлиста."); return; }
+                i=(int)plan->deck.count-1;
+            }
+            mac_info("Копия выбрана. Оригинал сохранён.");
+        }
+        free(export_job.work.path);
+        export_job.work.path=nullptr;
+        PUT(mac.upscale,"setTitle:",wd_string("Апскейл видео"));
+        PUT(mac.upscale,"setToolTip:",wd_string("Создать отдельное видео с помощью FFmpeg"));
+        reload(i);
+        return;
+    }
+    if (i<0 || (unsigned)i>=plan->deck.count || !mac.draft.video[i] || !plan->paths[i]) return;
+    Obj alert=NEW("NSAlert");
+    PUT(alert,"setMessageText:",wd_string("Апскейл видео"));
+    PUT(alert,"setInformativeText:",wd_string("FFmpeg создаст копию MP4 на этом компьютере. Оригинал сохранится."));
+    (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Создать копию"));
+    (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Отмена"));
+    Obj panel=A1(Obj,GET(CLS("NSView"),"alloc"),"initWithFrame:",Box,box(0,0,310,72));
+    const char *sizes[]={"Увеличить в 2 раза","HD · 720p","Full HD · 1080p","QHD · 1440p","4K · 2160p"};
+    const char *details[]={"Мягко","Баланс","Чётко"};
+    Obj size=export_choice(panel,40,sizes,WD_SCALE_COUNT,0);
+    Obj detail=export_choice(panel,3,details,WD_DETAIL_COUNT,1);
+    PUT(alert,"setAccessoryView:",panel);
+    long response=A0(long,alert,"runModal");
+    int target=selected(size),sharpness=selected(detail);
+    wd_drop(panel);
+    wd_drop(alert);
+    if (response!=1000) return;
+    free(export_job.source);
+    export_job.source=strdup(plan->paths[i]);
+    if (!export_job.source || !(export_job.group=dispatch_group_create())) {
+        mac_error("Не удалось запустить обработку.");
+        return;
+    }
+    export_job.step=i;
+    export_job.work=(WdExport){.input=export_job.source,.target=(WdScaleTarget)target,.detail=(WdDetail)sharpness};
+    dispatch_group_async_f(export_job.group,dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW,0),
+                           nullptr,export_thread);
+    export_tick(nullptr);
+}
+
 void mac_command(long command)
 {
     if (mac.syncing) return;
+    if (command==UPSCALE) { upscale(); return; }
     mac.draft.screen=selected(mac.screens)+1;
     mac.draft.auto_pause=A0(long,mac.automatic,"state")==1;
     if (command==UNLOAD_AFTER) {
@@ -460,6 +596,8 @@ static void create_editor(void)
     select_at(mac.unload,position);
     Obj system=button("Установить фото в macOS",SYSTEM_PHOTO,box(19,23,244,36));
     PUT(system,"setToolTip:",wd_string("Поменять системный фон. Фотография останется после закрытия приложения."));
+    mac.upscale=button("Апскейл видео",UPSCALE,box(270,23,191,36));
+    PUT(mac.upscale,"setToolTip:",wd_string("Создать отдельное видео с помощью FFmpeg"));
     button("Просмотр",PREVIEW,box(510,23,138,36));
     Obj start=button("Применить обои",APPLY,box(651,23,184,36));
     PUT(start,"setKeyEquivalent:",wd_string("\r"));

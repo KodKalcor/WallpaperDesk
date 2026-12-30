@@ -5,7 +5,7 @@
 enum MacCommand {
     EDITOR=10, ADD_FILES, EXAMPLE, IMPORT_FILE, EXPORT_FILE, ORDER, VOLUME, APPLY, PREVIEW,
     MOVE_UP, MOVE_DOWN, REPEAT, REMOVE, STOP, PAUSE, NEXT, PREVIOUS, MUTE, QUIT, SYSTEM_PHOTO,
-    SAVE_STEP, SELECT_DISPLAY, STOP_ALL, UNLOAD_AFTER
+    SAVE_STEP, SELECT_DISPLAY, STOP_ALL, UNLOAD_AFTER, UPSCALE
 };
 
 typedef struct {
@@ -18,6 +18,7 @@ typedef struct {
 typedef struct {
     Obj app,delegate,center,status,status_icon,window;
     Obj table,editor_status,mode,seconds,minute,fit,volume,screens,level,automatic,unload;
+    Obj upscale;
     bool syncing,interactive,sleeping,screen_sleep,locked;
     int selected;
     WdOptions draft,launch;
@@ -34,6 +35,7 @@ void mac_displays(void);
 void mac_audio(int volume);
 void mac_select_screen(int screen);
 void mac_command(long command);
+void mac_cancel_export(void);
 bool mac_editor_class(Obj cls);
 bool mac_execute(WdOptions *source,bool preview);
 bool mac_system_photo(const char *path,int screen);
