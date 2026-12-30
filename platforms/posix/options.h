@@ -1,7 +1,14 @@
 #pragma once
 #include "plan.h"
 
-typedef enum { WD_DESKTOP, WD_X11, WD_WAYLAND, WD_GNOME, WD_KDE, WD_PREVIEW, WD_PLASMA, WD_SHELL, WD_MAC } WdBackend;
+typedef enum {
+    WD_DESKTOP, WD_X11, WD_WAYLAND, WD_GNOME, WD_KDE, WD_PREVIEW, WD_PLASMA, WD_SHELL, WD_MATE, WD_MAC
+} WdBackend;
+
+static inline bool wd_photo_backend(WdBackend b)
+{
+    return b==WD_GNOME || b==WD_KDE || b==WD_MATE;
+}
 typedef struct {
     WdPlan plan;
     WdBackend backend;

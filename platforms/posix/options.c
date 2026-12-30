@@ -9,7 +9,8 @@
 #include <time.h>
 #include <unistd.h>
 
-static const char *const backends[]={"auto","x11","wayland","gnome","kde","preview","plasma","shell","mac"};
+static const char *const backends[]={"auto","x11","wayland","gnome","kde","preview","plasma","shell","mate","mac"};
+static_assert(sizeof(backends)/sizeof(*backends)==WD_MAC+1);
 #ifndef __APPLE__
 static const char *const accelerators[]={"auto","auto-safe","no","vaapi","nvdec","vdpau","vulkan","drm"};
 #endif
@@ -34,7 +35,8 @@ static int usage(int rc)
 #ifdef WD_GTK
         "  wallpaperdesk --gui [--playlist PATH.wdlist]\n"
 #endif
-        "  --backend auto|x11|wayland|gnome|kde|plasma|shell|preview   --output NAME (Wayland)\n"
+        "  --backend auto|x11|wayland|gnome|kde|mate|plasma|shell|preview   --output NAME (Wayland)\n"
+        "  gnome, kde and mate set persistent system photos.\n"
         "  --hwdec auto|auto-safe|no|vaapi|nvdec|vdpau|vulkan|drm    --software\n"
 #endif
         "  --check    --verbose    --no-auto-pause    --help    --version\n"

@@ -44,10 +44,30 @@ static bool run(char *const args[])
     return result==pid && WIFEXITED(status) && WEXITSTATUS(status)==0;
 }
 
-static bool setting(char *key,char *value)
+static bool setting(char *schema,char *key,char *value)
 {
-    char *args[]={"gsettings","set","org.gnome.desktop.background",key,value,nullptr};
+    char *args[]={"gsettings","set",schema,key,value,nullptr};
     return run(args);
+}
+
+// MATE expects a local filename, not a percent-encoded URI. Quote it for
+// GVariant so that a backslash in a real filename survives parsing.
+static bool mate_photo(const char *path,char *mode)
+{
+    char *value=malloc(2*strlen(path)+3);
+    if (!value) return false;
+    char *q=value;
+    *q++='\'';
+    for (const char *s=path;*s;s++) {
+        if (*s=='\\' || *s=='\'') *q++='\\';
+        *q++=*s;
+    }
+    *q++='\'';
+    *q=0;
+    bool ok=setting("org.mate.background","picture-filename",value) &&
+            setting("org.mate.background","picture-options",mode);
+    free(value);
+    return ok;
 }
 
 bool wd_set_photo(WdBackend backend,const char *path,WdFit mode)
@@ -57,8 +77,10 @@ bool wd_set_photo(WdBackend backend,const char *path,WdFit mode)
         char *args[]={"plasma-apply-wallpaperimage","--fill-mode",modes[mode],(char *)path,nullptr};
         return run(args);
     }
-    if (backend!=WD_GNOME) return false;
     static char *const modes[]={"zoom","scaled","stretched","centered"};
+    if (backend==WD_MATE) return mate_photo(path,modes[mode]);
+    if (backend!=WD_GNOME) return false;
+    char *schema="org.gnome.desktop.background";
     char *uri=malloc(strlen(path)*3+8);
     if (!uri) return false;
     strcpy(uri,"file://");
@@ -68,10 +90,10 @@ bool wd_set_photo(WdBackend backend,const char *path,WdFit mode)
         else { snprintf(tail,4,"%%%02X",*p); tail+=3; }
     }
     *tail=0;
-    bool ok=setting("picture-uri",uri);
+    bool ok=setting(schema,"picture-uri",uri);
     if (ok) {
-        setting("picture-uri-dark",uri);
-        ok=setting("picture-options",modes[mode]);
+        setting(schema,"picture-uri-dark",uri);
+        ok=setting(schema,"picture-options",modes[mode]);
     }
     free(uri);
     return ok;
@@ -156,7 +178,7 @@ bool wd_player_open(WdPlayer *p,const WdOptions *o,int index)
         p->plasma=wd_plasma_prepare(index);
         return p->plasma!=0;
     }
-    if (o->backend==WD_GNOME || o->backend==WD_KDE) {
+    if (wd_photo_backend(o->backend)) {
         if (o->video[index] || !wd_set_photo(o->backend,path,fit)) return false;
         p->ready=true;
         return true;

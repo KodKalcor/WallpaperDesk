@@ -456,9 +456,10 @@ static void start(Panel *p)
         status(p,"Укажите номер экрана X11 или оставьте поле пустым");
         return;
     }
-    if (backend==WD_GNOME || backend==WD_KDE)
+    if (wd_photo_backend(backend))
         for (unsigned i=0;i<p->o->plan.deck.count;i++) if (p->o->video[i]) {
-            status(p,"Для видео выберите «GNOME Shell» или «Plasma 6» с дополнением.");
+            status(p,backend==WD_MATE ? "Для видео выберите X11. Слой может закрыть значки MATE." :
+                     "Для видео выберите «GNOME Shell» или «Plasma 6» с дополнением.");
             return;
         }
     if (p->pid>0) { p->restart=true; stop(p); return; }
@@ -570,7 +571,9 @@ int wd_gui(const char *executable,WdOptions *initial)
     GtkWidget *empty=ui.gtk_label_new("Добавьте фото и видео или откройте плейлист");
     ui.gtk_list_box_set_placeholder(LIST,empty);
     ui.gtk_widget_show_all(empty);
-    ui.gtk_combo_box_set_active(COMBO("backend"),initial->backend);
+    const char *desktop=getenv("XDG_CURRENT_DESKTOP");
+    bool mate=initial->backend==WD_DESKTOP && !initial->screen && desktop && !strcmp(desktop,"MATE");
+    ui.gtk_combo_box_set_active(COMBO("backend"),mate ? WD_MATE : initial->backend);
     for (size_t i=0;i<sizeof(decoders)/sizeof(*decoders);i++)
         if (!strcmp(decoders[i],initial->hwdec)) ui.gtk_combo_box_set_active(COMBO("decoder"),(int)i);
     ui.gtk_range_set_value(VOLUME,initial->volume);
@@ -589,6 +592,7 @@ int wd_gui(const char *executable,WdOptions *initial)
     CONNECT("clock","changed",changed);
     CONNECT("volume","value-changed",volume);
     redraw(p,0);
+    if (mate) status(p,"MATE сохранит последнее фото на рабочем столе после выхода.");
     ui.gtk_widget_show_all(WIDGET("window"));
     ui.gtk_main();
     p->updating=true;

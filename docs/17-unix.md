@@ -6,7 +6,7 @@
 
 Издатель — [VARNETH INTERACTIVE](https://varneth.ru/)
 
-Запускайте приложение от имени пользователя рабочего стола. В режиме X11 и в режиме Wayland при выходе окно обоев исчезает. Настройки системного фона остаются прежними. Для GNOME и Plasma доступны отдельные команды, сохраняющие фотографию в настройках рабочего стола. Для видео и смешанных плейлистов установите [расширение GNOME Shell](27-gnome.md) или [модуль Plasma 6](26-plasma.md).
+Запускайте приложение от имени пользователя рабочего стола. В режиме X11 и в режиме Wayland при выходе окно обоев исчезает. Настройки системного фона остаются прежними. Для GNOME, MATE и Plasma доступны отдельные команды, сохраняющие фотографию в настройках рабочего стола. Для видео и смешанных плейлистов установите [расширение GNOME Shell](27-gnome.md) или [модуль Plasma 6](26-plasma.md).
 
 ## Редактор
 
@@ -23,6 +23,7 @@
 | X11 | Окно рабочего стола под обычными окнами. Фото, видео и расписание, пауза при полном перекрытии | libX11, libXext, Imlib2, mpv для видео. Для отдельных мониторов нужна Xinerama |
 | Wayland с `zwlr_layer_shell_v1` | Слой фона на выбранном выходе или на всех. Фото и видео | libwayland-client, Imlib2, libmpv. Для вывода через OpenGL ES нужны libEGL и libwayland-egl |
 | [GNOME Shell 49–51](27-gnome.md) | Фото и видео под окнами, звук и пауза при блокировке | Wayland, расширение `gnome-shell.zip`, libdbus-1, Imlib2 и libmpv |
+| MATE с версии 0.5 | Одна фотография или плейлист с сохранением значков Caja | gsettings и схема org.mate.background |
 | GNOME | Сохранение фотографии для светлой и тёмной тем, списки из фото | gsettings и схема org.gnome.desktop.background |
 | [KDE Plasma 6](26-plasma.md) | Фото и видео через модуль обоев, расписание, громкость и пауза | Модуль `plasma6.zip`, Qt Multimedia, libdbus-1, сеанс Plasma |
 | KDE Plasma | Установка фотографий с заданным масштабом | plasma-apply-wallpaperimage с параметром `--fill-mode` |
@@ -66,6 +67,7 @@ kill -TERM "$desk"  # Завершить показ
 ```sh
 ./wallpaperdesk --backend gnome --fit cover -- "./examples/Горное озеро.png"
 ./wallpaperdesk --backend kde --fit contain -- "./examples/Морской ветер.png"
+./wallpaperdesk --backend mate --fit cover -- "./examples/Горное озеро.png"
 # В GNOME Wayland с включённым расширением WallpaperDesk
 ./wallpaperdesk --backend shell --playlist ./examples/Tour.wdlist
 # При выбранном типе обоев WallpaperDesk в Plasma 6
@@ -90,7 +92,9 @@ kill -TERM "$desk"  # Завершить показ
 
 В Wayland приложение создаёт [фоновую поверхность](https://wayland.app/protocols/wlr-layer-shell-unstable-v1) для каждого выбранного выхода. Для видео используется [API рендеринга libmpv](https://github.com/mpv-player/mpv/blob/master/include/mpv/render.h). Сначала проверяется EGL, затем программный вывод. В последнем случае для каждого выхода выделяются до двух буферов. Буфер используется повторно только после [сообщения об освобождении от композитора](https://wayland.freedesktop.org/docs/html/apa.html). Если композитор перестаёт запрашивать кадры на всех активных поверхностях, воспроизведение приостанавливается. Работа этого механизма зависит от композитора.
 
-Системная установка фото опирается на [настройки GNOME](https://github.com/GNOME/gsettings-desktop-schemas/blob/master/schemas/org.gnome.desktop.background.gschema.xml.in) и [утилиту Plasma](https://github.com/KDE/plasma-workspace/blob/master/wallpapers/image/plasma-apply-wallpaperimage.cpp).
+В сеансе MATE редактор предлагает режим **MATE · фото**. В нём программа передаёт локальный путь и масштаб через [настройки MATE](https://github.com/mate-desktop/mate-desktop/blob/master/schemas/org.mate.background.gschema.xml.in). Значки остаются видимыми. Командная строка меняет фон MATE только при явном `--backend mate`. Список с видео отклоняется до смены фона. Режим X11 может закрыть значки Caja. Работу редактора и смену фото проверили в [OpenIndiana 2026.10](../res/illumos-mate.png). Команда `sh tools/test-desktop-photo.sh ./build/wallpaperdesk` проверяет аргументы для MATE, GNOME и Plasma через временные команды без обращения к реальным настройкам.
+
+В других средах системная установка фото опирается на [настройки GNOME](https://github.com/GNOME/gsettings-desktop-schemas/blob/master/schemas/org.gnome.desktop.background.gschema.xml.in) и [утилиту Plasma](https://github.com/KDE/plasma-workspace/blob/master/wallpapers/image/plasma-apply-wallpaperimage.cpp).
 
 ## Сборка
 

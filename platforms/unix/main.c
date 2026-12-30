@@ -65,7 +65,7 @@ static bool choose(WdOptions *o)
         fputs("--screen requires X11. Use --output for Wayland.\n",stderr);
         return false;
     }
-    if (o->backend==WD_GNOME || o->backend==WD_KDE) {
+    if (wd_photo_backend(o->backend)) {
         for (unsigned i=0;i<o->plan.deck.count;i++) if (o->video[i]) {
             fputs("This backend accepts photo playlists only.\n",stderr);
             return false;
@@ -192,8 +192,7 @@ static int display(WdOptions *o,int channel,int x)
             if (o->verbose) fprintf(stderr,"ready step=%d type=%s duration_ms=%llu pid=%ld\n",
                     current.index+1,o->video[current.index] ? "video" : "photo",
                     (unsigned long long)current.duration,(long)current.pid);
-            if (o->backend==WD_GNOME || o->backend==WD_KDE)
-                if (deck->count==1) break;
+            if (wd_photo_backend(o->backend) && deck->count==1) break;
         }
         wd_player_pause(&current,paused);
         bool held=paused || current.stopped;
