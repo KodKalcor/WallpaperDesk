@@ -35,14 +35,28 @@ static WdScaleTarget initial_target(const WdItem *v,const WdScreen *s)
 void ui_scale_open(Library *ui,WdItem *v)
 {
     ScalePanel *p=&ui->scale;
+    bool from_list=ui->playlists;
+    if (from_list) {
+        if (ui->list_busy || ui->step<0 || ui->step>=(int)ui->list.info.count) return;
+        v=wd_find_item(ui,ui->list.steps[ui->step].asset);
+        if (p->thread && (!v || p->source!=v->id)) {
+            ui_toast(ui,L"Дождитесь окончания обработки другого видео.",false);
+            return;
+        }
+    }
     if (!p->thread) {
         if (!v || v->kind!=WD_VIDEO || v->missing) {
-            ui_toast(ui,L"Выберите доступное видео в библиотеке.",true);
+            ui_toast(ui,from_list ? L"Выберите шаг с доступным видео." : L"Выберите доступное видео в библиотеке.",true);
             return;
         }
         if (v->id!=p->source)
             *p=(ScalePanel){.source=v->id,.target=initial_target(v,wd_screen(ui)),.detail=WD_DETAIL_BALANCED};
     }
+    if (from_list) {
+        p->playlist=ui->list.info.id;
+        p->revision=ui->list.info.revision;
+        p->step=ui->step;
+    } else if (!p->thread) p->playlist=0;
     p->visible=true;
     ui->layouts=ui->playlists=ui->settings=false;
     ui->toast[0]=0;
@@ -80,10 +94,15 @@ void ui_scale_action(Library *ui,int id)
 {
     ScalePanel *p=&ui->scale;
     if (id==UI_SCALE) {
-        ui_scale_open(ui,wd_selected(ui));
+        if (!p->visible) ui_scale_open(ui,wd_selected(ui));
     } else if (id==UI_SCALE_BACK) {
         p->visible=false;
         ui->focus=0;
+        if (p->playlist) {
+            if (ui_lists_can_replace(ui)) ui->step=p->step;
+            ui->list_reveal=true;
+            ui_lists_action(ui,UI_PLAYLISTS);
+        }
     } else if (id==UI_SCALE_PROGRESS && p->source) {
         p->visible=true;
         ui->layouts=ui->playlists=ui->settings=false;
@@ -95,6 +114,10 @@ void ui_scale_action(Library *ui,int id)
         InterlockedExchange(&p->work->cancel,1);
     } else if (p->thread) return;
     else if (id==UI_SCALE_START) start(ui);
+    else if (id==UI_SCALE_USE && p->output) {
+        if (ui_lists_use_copy(ui)) *p=(ScalePanel){};
+        else ui_toast(ui,L"Шаг изменился или копия недоступна. Проверьте плейлист.",true);
+    }
     else if (id==UI_SCALE_RESULT && p->output) {
         int64_t output=p->output;
         if (!wd_find_item(ui,output)) {

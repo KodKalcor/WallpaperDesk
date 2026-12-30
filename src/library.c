@@ -8,7 +8,7 @@
 enum { CAPTURE=WM_APP+21, PROXY=5000, CAPTURE_TIMER=31 };
 static Library state;
 static const WCHAR *capture_path;
-static int capture_width=1160,capture_height=756;
+static int capture_width=1160,capture_height=756,capture_step;
 static int result_code;
 static WdStatus first_status;
 
@@ -374,6 +374,10 @@ static void capture(Library *ui)
 {
     ui->capture_ready=false;
     if (!ui->ready || !capture_path || ui->list_busy || ui->layout_busy) return;
+    if (ui->playlists && capture_step>0 && capture_step<=(int)ui->list.info.count) {
+        ui->step=capture_step-1;
+        ui->list_reveal=true;
+    }
     HDC dc=CreateCompatibleDC(nullptr);
     WdImage image={.w=capture_width,.h=capture_height};
     BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=image.w,
@@ -841,6 +845,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
             capture_width=_wtoi(args[4]);
             capture_height=_wtoi(args[5]);
             if (capture_width<530 || capture_height<540 || capture_width>4096 || capture_height>2160) return 4;
+            if (argc>=7 && ui->playlists) capture_step=_wtoi(args[6]);
         }
     } else if (args && argc==2 && (!wcscmp(args[1],L"--updates") || !wcscmp(args[1],L"--about"))) {
         ui->settings=true;

@@ -369,6 +369,15 @@ static void preview(Library *ui,WdRect r,WdItem *v,WdScreen *s)
     action(ui,UI_PREVIEW,r,L"Увеличить предпросмотр");
 }
 
+static void scale_link(Library *ui,WdRect link)
+{
+    Palette p=ui->colors;
+    wd_fill(ui->draw,link,7,ui->hot==UI_SCALE ? p.hover : p.tint);
+    wd_glyph(ui->draw,BOX(link.x+10,link.y,20,link.h),FULL,13,p.blue);
+    wd_text(ui->draw,BOX(link.x+35,link.y,104,link.h),L"Апскейл видео",13,WD_BOLD,WD_LEFT,p.blue);
+    action(ui,UI_SCALE,link,L"Апскейл видео");
+}
+
 static void inspector(Library *ui,int left,int bottom)
 {
     WdCanvas *c=ui->draw;
@@ -413,13 +422,7 @@ static void inspector(Library *ui,int left,int bottom)
     preview(ui,BOX(x+(w-pw)/2,py,pw,ph),v,s);
     int y=py+ph+(bottom<530 ? 8 : 20);
     wd_text(c,BOX(x,y,w,23),L"Масштаб",14,WD_BOLD,WD_LEFT,p.ink);
-    if (v->kind==WD_VIDEO && !v->missing) {
-        WdRect link=BOX(x+w-140,y-3,140,28);
-        wd_fill(c,link,7,ui->hot==UI_SCALE ? p.hover : p.tint);
-        wd_glyph(c,BOX(link.x+10,link.y,20,28),FULL,13,p.blue);
-        wd_text(c,BOX(link.x+35,link.y,104,28),L"Апскейл видео",13,WD_BOLD,WD_LEFT,p.blue);
-        action(ui,UI_SCALE,link,L"Апскейл видео");
-    }
+    if (v->kind==WD_VIDEO && !v->missing) scale_link(ui,BOX(x+w-140,y-3,140,28));
     dropdown(ui,UI_MODE,BOX(x,y+30,w,39),0,wd_fit_name(ui->fit));
     y+=80;
     wd_text(c,BOX(x,y,w-100,34),L"Цвет полей",14,WD_NORMAL,WD_LEFT,p.muted);
@@ -859,15 +862,26 @@ static void playlist_view(Library *ui,int bottom)
     }
     WCHAR fade[32];
     ui_fade_text(fade,WD_LEN(fade),ui->status.prefs.fade_ms);
-    int space=left-168-(compact ? (small ? 191 : 232) : 150);
+    int scale=0;
+    if (compact && ui->step>=0 && ui->step<(int)info->count) {
+        WdItem *v=wd_find_item(ui,ui->list.steps[ui->step].asset);
+        if (v && v->kind==WD_VIDEO && !v->missing) {
+            scale=left>=735 ? 151 : 42;
+            if (scale>42) scale_link(ui,BOX(tools-162-scale,192,140,32));
+            else icon(ui,UI_SCALE,BOX(tools-201,190,36,36),FULL,15,L"Апскейл видео",true);
+        }
+    }
+    int space=left-168-scale-(compact ? (small ? 191 : 232) : 150);
     int fade_width=space>184 ? 184 : space;
     if (ui->status.prefs.fade_ms && fade_width>=150)
         swprintf(label,WD_LEN(label),L"Переход  ·  %ls",fade);
+    else if (fade_width<120)
+        wd_copy(label,WD_LEN(label),ui->status.prefs.fade_ms ? fade : L"Выкл.");
     else if (ui->status.prefs.fade_ms && !(ui->status.prefs.fade_ms%1000))
         swprintf(label,WD_LEN(label),L"Переход %ls",fade);
     else if (ui->status.prefs.fade_ms==500) wcscpy(label,L"Переход 0,5 с");
     else wd_copy(label,WD_LEN(label),fade);
-    dropdown(ui,UI_FADE,BOX(tools-168-fade_width,190,fade_width,36),0,label);
+    dropdown(ui,UI_FADE,BOX(tools-168-scale-fade_width,190,fade_width,36),0,label);
     icon(ui,UI_LIST_EDIT,BOX(tools-158,190,36,36),0xe70f,16,L"Изменить шаг",false);
     if (ui->step>0) icon(ui,UI_LIST_UP,BOX(tools-118,190,36,36),0xe74a,16,L"Переместить выше",false);
     else wd_glyph(c,BOX(tools-118,190,36,36),0xe74a,16,p.line);
@@ -935,7 +949,9 @@ static void playlist_view(Library *ui,int bottom)
     WdItem *item=wd_find_item(ui,selected->asset);
     int cover=panel.h>450 ? 160 : 122;
     swprintf(label,WD_LEN(label),L"Шаг %d из %u",idx+1,info->count);
-    wd_text(c,BOX(side+18,y+9,280,38),label,16,WD_BOLD,WD_LEFT,p.ink);
+    bool can_scale=item && item->kind==WD_VIDEO && !item->missing;
+    wd_text(c,BOX(side+18,y+9,can_scale ? 136 : 280,38),label,16,WD_BOLD,WD_LEFT,p.ink);
+    if (can_scale) scale_link(ui,BOX(side+160,y+14,140,28));
     picture(ui,selected->asset,BOX(side+16,y+55,284,cover),10);
     int below=y+cover+66;
     wd_text(c,BOX(side+17,below,283,29),item ? wd_title(item,title) : L"Файл недоступен",
@@ -1176,7 +1192,7 @@ static void scale_view(Library *ui,int bottom)
     bool dense=bottom<609,narrow=ui->width<720;
     int width=ui->width<856 ? ui->width-40 : 816;
     int x=(ui->width-width)/2,right=x+width,y=dense ? 69 : 82;
-    icon(ui,UI_SCALE_BACK,BOX(x,y,36,36),BACK,18,L"Назад в библиотеку",false);
+    icon(ui,UI_SCALE_BACK,BOX(x,y,36,36),BACK,18,page->playlist ? L"Назад к плейлисту" : L"Назад в библиотеку",false);
     wd_text(c,BOX(x+48,y,width-48,36),L"Апскейл видео",dense ? 21 : 25,WD_BOLD,WD_LEFT,p.ink);
     if (!narrow) {
         wd_glyph(c,BOX(right-167,y,22,36),MONITOR,15,p.muted);
@@ -1245,13 +1261,18 @@ static void scale_view(Library *ui,int bottom)
         return;
     }
     bool cancelled=page->error==HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    bool replace=page->output && ui_lists_can_replace(ui);
     const WCHAR *title=L"Создать отдельный MP4";
     const WCHAR *note=L"Исходный файл сохранится.";
     unsigned ink=p.ink;
     if (page->output) {
         ink=p.ok;
         title=page->cached ? L"Копия уже есть" : L"Копия готова";
-        note=narrow ? L"Видео в библиотеке." : L"Видео можно применить или добавить в плейлист.";
+        if (replace) {
+            swprintf(text,WD_LEN(text),L"Шаг %d   ·   Время и масштаб сохранятся.",page->step+1);
+            note=narrow ? L"Настройки шага сохранятся." : text;
+        } else if (page->playlist) note=narrow ? L"Проверьте плейлист." : L"Плейлист изменился. Копия доступна в библиотеке.";
+        else note=narrow ? L"Видео в библиотеке." : L"Видео можно применить или добавить в плейлист.";
     } else if (v->missing || !valid || large) {
         title=v->missing ? L"Нет доступа к видео" : large ? L"Копия больше 4 ГБ" : L"Видео уже крупнее";
         note=v->missing ? L"Проверьте путь к файлу." : L"Выберите другой размер или ролик.";
@@ -1272,7 +1293,10 @@ static void scale_view(Library *ui,int bottom)
     wd_text(c,BOX(x+pad,y+box/2-29,available,28),title,narrow ? 14 : 16,WD_BOLD,WD_LEFT,ink);
     wd_text(c,BOX(x+pad,y+box/2+3,available,25),note,13,WD_NORMAL,WD_LEFT,p.muted);
     if (page->output) {
-        if (wd_find_item(ui,page->output))
+        if (replace && wd_find_item(ui,page->output)) {
+            button(ui,UI_SCALE_USE,BOX(bx,y+6,bw,38),0,L"Использовать в шаге",true);
+            button(ui,UI_SCALE_RESULT,BOX(bx,y+box-44,bw,38),0,L"Открыть в библиотеке",false);
+        } else if (wd_find_item(ui,page->output))
             button(ui,UI_SCALE_RESULT,BOX(bx,y+box/2-21,bw,42),0,L"Открыть в библиотеке",true);
         else button(ui,UI_SCALE_START,BOX(bx,y+box/2-21,bw,42),0,L"Добавить в библиотеку",true);
     }

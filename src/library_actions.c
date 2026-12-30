@@ -657,7 +657,7 @@ void ui_activate(Library *ui,int id)
     bool filter=false;
     if (id==UI_LIBRARY || id==UI_PLAYLISTS || id==UI_PREFS || id==UI_LAYOUTS || id==UI_INFO ||
         id==UI_UPDATES || id==UI_GENERAL || id==UI_LIST_FROM_FILE) ui->scale.visible=false;
-    if ((id>=UI_SCALE && id<=UI_SCALE_PROGRESS) ||
+    if ((id>=UI_SCALE && id<=UI_SCALE_USE) ||
         (id>=UI_SCALE_SIZE && id<UI_SCALE_DETAIL+WD_DETAIL_COUNT)) ui_scale_action(ui,id);
     else if (id>=UI_UPDATE_MODE && id<UI_UPDATE_MODE+WD_UPDATE_COUNT) {
         ui->update_choice=(WdUpdateMode)(id-UI_UPDATE_MODE);

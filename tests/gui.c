@@ -154,6 +154,33 @@ static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE jo
     CHECK(invoke(L"Движение") && invoke(L"Апскейл видео") && invoke(L"В 2 раза") &&
           invoke(L"Чётко") && invoke(L"Создать копию") && invoke(L"Открыть в библиотеке"));
     CHECK(FAILED(wd_store_get(db,4,src)));
+    WdPlaylist list={};
+    CHECK(wd_list_load(db,1,&list)==S_OK && list.info.count==1);
+    list.info.count=3;
+    list.info.mode=WD_DAILY;
+    list.info.trigger=WD_TIMED;
+    list.steps[1]=(WdStep){2,47,1050,WD_CONTAIN};
+    list.steps[2]=(WdStep){2,15,1130,WD_STRETCH};
+    CHECK(wd_list_save(db,&list)==S_OK);
+    CHECK(invoke(L"Плейлисты") && invoke(L"Шаг 2. Движение") && invoke(L"Апскейл видео"));
+    CHECK(invoke(L"Назад к плейлисту") && invoke(L"Шаг 2. Движение") && invoke(L"Апскейл видео"));
+    CHECK(invoke(L"В 2 раза") && invoke(L"Чётко") && invoke(L"Создать копию"));
+    CHECK(wait_button(L"Использовать в шаге"));
+    // Simulate an edit from another process between rendering and approval.
+    // Its revision must win. Retrying for the new step then preserves it.
+    list.steps[1].seconds=53;
+    CHECK(wd_list_save(db,&list)==S_OK);
+    CHECK(invoke(L"Использовать в шаге") && wait_button(L"Шаг 2. Движение"));
+    Sleep(200);
+    CHECK(wd_list_load(db,1,&list)==S_OK && list.steps[1].seconds==53 && list.steps[1].asset==2);
+    CHECK(invoke(L"Шаг 2. Движение") && invoke(L"Апскейл видео") && invoke(L"В 2 раза") &&
+          invoke(L"Чётко") && invoke(L"Создать копию") && invoke(L"Использовать в шаге"));
+    CHECK(wait_button(L"Шаг 2. Движение · 1280×720 · чётко") && wd_list_load(db,1,&list)==S_OK);
+    CHECK(list.info.count==3 && list.info.mode==WD_DAILY && list.steps[0].asset==1 &&
+          list.steps[1].asset==3 && list.steps[1].seconds==53 && list.steps[1].minute==1050 &&
+          list.steps[1].fit==WD_CONTAIN && list.steps[2].asset==2 && list.steps[2].fit==WD_STRETCH);
+    CHECK(status(&state,0,30,WD_AUTO) && invoke(L"Библиотека"));
+    puts("A selected playlist step can use the copy and keeps schedule, duration, fit and newer edits");
     size_t n=wcslen(dir);
     CHECK(!wcsncmp(out->path,dir,n) && !wcsncmp(out->path+n,L"\\Upscaled\\v1-",13));
     CHECK(DeleteFileW(out->path));

@@ -19,7 +19,7 @@ enum {
     UI_GENERAL=204, UI_UPDATES, UI_CHECK_UPDATE, UI_DOWNLOAD, UI_INSTALL, UI_LATER,
     UI_UPDATE_SAVE, UI_UPDATE_RESET, UI_HISTORY, UI_UPDATE_MODE=214,
     UI_AUTHOR=225, UI_PUBLISHER, UI_PROJECT, UI_LICENSE, UI_KEY_HELP, UI_LINK_UPDATES, UI_SYNC_HIDDEN,
-    UI_SCALE, UI_SCALE_START, UI_SCALE_CANCEL, UI_SCALE_BACK, UI_SCALE_RESULT, UI_SCALE_PROGRESS,
+    UI_SCALE, UI_SCALE_START, UI_SCALE_CANCEL, UI_SCALE_BACK, UI_SCALE_RESULT, UI_SCALE_PROGRESS, UI_SCALE_USE,
     UI_UNLOAD_DELAY=330,
     UI_PLAYLISTS=350, UI_LIST_CHOOSE, UI_LIST_NEW, UI_LIST_RENAME, UI_LIST_DELETE, UI_LIST_PLAY,
     UI_LIST_STOP, UI_LIST_PREV, UI_LIST_ADD, UI_LIST_EDIT, UI_LIST_REMOVE, UI_LIST_UP, UI_LIST_DOWN,
@@ -34,7 +34,7 @@ enum {
 
 enum { UI_CACHE=48, UI_ACTIONS=256, UI_TOAST=1, UI_IMPORT_TIMER=2, UI_FOCUS=3, UI_NUMBERS=4,
        UI_SCALE_TIMER=5 };
-static_assert(UI_SCALE_DETAIL+WD_DETAIL_COUNT<=990 && UI_SCALE_PROGRESS<UI_TARGET);
+static_assert(UI_SCALE_DETAIL+WD_DETAIL_COUNT<=990 && UI_SCALE_USE<UI_TARGET);
 typedef enum { JOB_STATUS, JOB_COMMAND, JOB_CATALOG, JOB_THUMB, JOB_MISSING,
                JOB_FAVORITE, JOB_DELETE, JOB_BINDINGS, JOB_PROFILES, JOB_PROFILE_SAVE, JOB_PROFILE_DELETE,
                JOB_LIST_OPEN, JOB_LIST_SAVE, JOB_LIST_DELETE,
@@ -99,7 +99,8 @@ typedef struct {
     bool dark, contrast;
 } Palette;
 typedef struct {
-    int64_t source,output;
+    int64_t source,output,playlist,revision;
+    int step;
     WdScaleTarget target;
     WdDetail detail;
     HANDLE thread;
@@ -218,5 +219,7 @@ WdCommand ui_layout_choice(Library *ui);
 void ui_lists_load(Library *ui,int64_t id);
 void ui_lists_received(Library *ui,Task *job);
 void ui_lists_action(Library *ui,int id);
+bool ui_lists_can_replace(Library *ui);
+bool ui_lists_use_copy(Library *ui);
 const WCHAR *ui_order_name(int mode);
 int ui_list_mode(const WdListInfo *info);

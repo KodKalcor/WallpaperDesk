@@ -36,6 +36,33 @@ void ui_lists_load(Library *ui,int64_t id)
     submit(ui,JOB_LIST_OPEN,id,nullptr,false);
 }
 
+bool ui_lists_can_replace(Library *ui)
+{
+    const ScalePanel *p=&ui->scale;
+    const WdListInfo *info=&ui->list.info;
+    return p->playlist && !ui->list_busy && info->id==p->playlist && info->revision==p->revision &&
+        p->step>=0 && p->step<(int)info->count && ui->list.steps[p->step].asset==p->source;
+}
+
+bool ui_lists_use_copy(Library *ui)
+{
+    const ScalePanel *p=&ui->scale;
+    if (!p->output || !ui_lists_can_replace(ui)) return false;
+    WdItem *copy=wd_find_item(ui,p->output);
+    if (!copy || copy->missing || copy->kind!=WD_VIDEO) return false;
+    // Keep the original duration, fit, daily time and any other occurrences
+    // of the same video. The worker checks the revision again inside SQLite.
+    WdPlaylist list=ui->list;
+    list.steps[p->step].asset=p->output;
+    submit(ui,JOB_LIST_SAVE,list.info.id,&list,false);
+    if (!ui->list_busy) return false;
+    ui->step=p->step;
+    ui->list_reveal=true;
+    ui->playlists=true;
+    ui->focus=0;
+    return true;
+}
+
 typedef struct {
     Library *ui;
     WdStep step;
