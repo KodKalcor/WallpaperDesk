@@ -3,6 +3,73 @@
 #include <limits.h>
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "%s:%d %s\n",__FILE__,__LINE__,#test); return 1; } } while (0)
+
+static int point(unsigned *seed,int limit)
+{
+    *seed=*seed*1664525u+1013904223u;
+    return (int)((*seed>>8)%(unsigned)limit);
+}
+
+static bool pixels(const WdRect *r,unsigned count,WdRect a)
+{
+    for (int y=a.y+2;y<a.y+a.h-2;y++) {
+        for (int x=a.x+2;x<a.x+a.w-2;x++) {
+            unsigned i=0;
+            for (;i<count;i++) {
+                if (r[i].x<=x && x<r[i].x+r[i].w && r[i].y<=y && y<r[i].y+r[i].h) break;
+            }
+            if (i==count) return false;
+        }
+    }
+    return true;
+}
+
+static int coverage(void)
+{
+    WdRect a={-1920,-217,1920,1040};
+    WdRect r[WD_MAX_OCCLUDERS]={{-1918,-215,958,1036},{-960,-217,960,1040}};
+    CHECK(wd_covers_many(r,2,a));
+    CHECK(!wd_covers_many(r,1,a) && !wd_covers_many(r,2,(WdRect){0,0,1920,1040}));
+    CHECK(!wd_covers_many(nullptr,2,a) && !wd_covers_many(r,0,a));
+    CHECK(!wd_covers_many(r,WD_MAX_OCCLUDERS+1,a));
+    r[0].w--; // one visible column
+    CHECK(!wd_covers_many(r,2,a));
+    r[0].w+=2;
+    r[0].h=518;
+    r[2]=(WdRect){-1920,303,960,520};
+    r[1].h=510;
+    r[3]=(WdRect){-1000,293,1000,530};
+    CHECK(wd_covers_many(r,4,a));
+    r[2].y++;
+    CHECK(!wd_covers_many(r,4,a));
+    r[4]=(WdRect){-1920,303,920,1};
+    CHECK(wd_covers_many(r,5,a));
+    for (int i=0;i<WD_MAX_OCCLUDERS;i++) r[i]=(WdRect){i*15-1920,-217,15,1040};
+    CHECK(wd_covers_many(r,WD_MAX_OCCLUDERS,a));
+    r[66].w--;
+    CHECK(!wd_covers_many(r,WD_MAX_OCCLUDERS,a));
+    r[0]=(WdRect){INT_MIN,INT_MAX-1,16,16};
+    r[1]=(WdRect){INT_MIN+16,INT_MAX-1,16,16};
+    CHECK(wd_covers_many(r,2,(WdRect){INT_MIN,INT_MAX-1,32,16}));
+    CHECK(!wd_covers_many(r,2,(WdRect){INT_MAX,INT_MAX-1,32,16}));
+    unsigned seed=1,full=0;
+    for (int k=0;k<20000;k++) {
+        unsigned n=(unsigned)point(&seed,18);
+        WdRect small={-7,-3,13,11};
+        for (unsigned i=0;i<n;i++) {
+            r[i].x=point(&seed,19)-14;
+            r[i].y=point(&seed,16)-9;
+            r[i].w=point(&seed,18)-1;
+            r[i].h=point(&seed,15)-1;
+        }
+        bool expected=pixels(r,n,small);
+        CHECK(wd_covers_many(r,n,small)==expected);
+        full+=expected;
+    }
+    CHECK(full>1000 && full<19000);
+    return 0;
+}
+
 #ifdef _WIN32
 int wmain(void)
 #else
@@ -66,6 +133,7 @@ int main(void)
     CHECK(wd_covers(left,left) && !wd_covers(right,left));
     CHECK(wd_covers((WdRect){-1919,1,1918,1079},left));
     CHECK(!wd_covers((WdRect){0,0,960,1080},right));
+    CHECK(coverage()==0);
     WdFacts rule={.assigned=true,.online=true,.kind=WD_VIDEO,.prefs=wd_defaults(),
                   .rule=WD_RULE_CONTINUE,.covered=true};
     CHECK(wd_decide(&rule,99,5).action==WD_RUN && !wd_decide(&rule,99,5).deadline);

@@ -58,6 +58,8 @@ WdRect wd_layout_bounds(const WdRect *panels, unsigned count);
 WdBlit wd_viewport(int w, int h, WdFit fit, WdRect canvas, WdRect panel);
 WdRect wd_unrotate(int width,int height,WdRect visible,unsigned clockwise);
 bool wd_covers(WdRect window, WdRect area);
+enum { WD_MAX_OCCLUDERS = 128 };
+bool wd_covers_many(const WdRect *windows,unsigned count,WdRect area);
 WdDecision wd_decide(const WdFacts *f, uint64_t now_ms, uint64_t prior_deadline);
 WdSettings wd_defaults(void);
 bool wd_fps_valid(int fps);

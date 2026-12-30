@@ -116,6 +116,48 @@ bool wd_covers(WdRect w, WdRect a)
            (int64_t)w.y + w.h >= (int64_t)a.y + a.h - dx;
 }
 
+bool wd_covers_many(const WdRect *windows,unsigned count,WdRect area)
+{
+    if (!windows || !count || count>WD_MAX_OCCLUDERS || area.w<=0 || area.h<=0) return false;
+    // Allow frame rounding only at the four outside edges, never between windows.
+    int dx=area.w>4 ? 2 : 0,dy=area.h>4 ? 2 : 0;
+    int width=area.w-2*dx,height=area.h-2*dy;
+    typedef struct { int left,top,right,bottom; } Box;
+    Box rows[WD_MAX_OCCLUDERS];
+    unsigned n=0;
+    for (unsigned i=0;i<count;i++) {
+        WdRect w=windows[i];
+        if (w.w<=0 || w.h<=0) continue;
+        int64_t x=(int64_t)w.x-area.x-dx,y=(int64_t)w.y-area.y-dy;
+        int64_t right=x+w.w,bottom=y+w.h;
+        if (x>=width || y>=height || right<=0 || bottom<=0) continue;
+        Box b={x<0 ? 0 : (int)x,y<0 ? 0 : (int)y,
+               right>width ? width : (int)right,bottom>height ? height : (int)bottom};
+        if (!b.left && !b.top && b.right==width && b.bottom==height) return true;
+        unsigned j=n++;
+        while (j && rows[j-1].top>b.top) {
+            rows[j]=rows[j-1];
+            j--;
+        }
+        rows[j]=b;
+    }
+    // Extend each covered column up to the nearest right edge we actually used.
+    // At least one rectangle expires per step, even with overlapping windows.
+    for (int x=0;x<width;) {
+        int y=0,next=width;
+        for (unsigned i=0;i<n && y<height;i++) {
+            Box b=rows[i];
+            if (b.top>y) return false;
+            if (x<b.left || x>=b.right || y>=b.bottom) continue;
+            y=b.bottom;
+            if (b.right<next) next=b.right;
+        }
+        if (y<height) return false;
+        x=next;
+    }
+    return true;
+}
+
 WdSettings wd_defaults(void)
 {
     return (WdSettings){.preset=WD_BALANCE,.fps=30,.pause_covered=true,.pause_battery=true,

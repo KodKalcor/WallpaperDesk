@@ -1,5 +1,6 @@
 #include "desktop.h"
 #include <dwmapi.h>
+#include <limits.h>
 
 static bool same_owner(HWND hwnd, DWORD pid)
 {
@@ -105,14 +106,36 @@ typedef struct {
     const WdOutput *outputs;
     int count;
     bool *covered, *fullscreen;
-    HWND front;
+    HWND front,shell;
     DWORD self;
+    unsigned used;
+    WdRect windows[WD_MAX_OCCLUDERS];
 } Visibility;
+
+static bool visible_frame(HWND hwnd,WdRect *bounds)
+{
+    RECT rect,region;
+    if (FAILED(DwmGetWindowAttribute(hwnd,DWMWA_EXTENDED_FRAME_BOUNDS,&rect,sizeof(rect))) &&
+        !GetWindowRect(hwnd,&rect)) return false;
+    // A shaped window can leave the desktop visible inside its bounding rectangle.
+    // ERROR is also the normal response for a window without a custom region.
+    int shape=GetWindowRgnBox(hwnd,&region);
+    if (shape==NULLREGION || shape==COMPLEXREGION) return false;
+    if (shape==SIMPLEREGION) {
+        RECT outer;
+        if (!GetWindowRect(hwnd,&outer) || !OffsetRect(&region,outer.left,outer.top) ||
+            !IntersectRect(&rect,&rect,&region)) return false;
+    }
+    if (IsRectEmpty(&rect) || (int64_t)rect.right-rect.left>INT_MAX ||
+        (int64_t)rect.bottom-rect.top>INT_MAX) return false;
+    *bounds=wd_rect(rect);
+    return true;
+}
 
 static BOOL CALLBACK check_window(HWND hwnd, LPARAM context)
 {
     Visibility *v=(Visibility *)context;
-    if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || GetParent(hwnd)==GetShellWindow()) return TRUE;
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || (v->shell && GetParent(hwnd)==v->shell)) return TRUE;
     LONG_PTR ex=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
     if (ex & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) return TRUE;
     if ((ex&WS_EX_TOOLWINDOW) && hwnd!=v->front) return TRUE;
@@ -122,19 +145,19 @@ static BOOL CALLBACK check_window(HWND hwnd, LPARAM context)
         if (!GetLayeredWindowAttributes(hwnd,nullptr,&alpha,&flags) ||
             (flags&LWA_COLORKEY) || ((flags&LWA_ALPHA) && alpha<255)) return TRUE;
     }
-    if (same_owner(hwnd,v->self) || is_class(hwnd,L"Progman") || is_class(hwnd,L"WorkerW") ||
-        is_class(hwnd,L"Shell_TrayWnd") || is_class(hwnd,L"Shell_SecondaryTrayWnd")) return TRUE;
+    WCHAR name[64];
+    if (same_owner(hwnd,v->self) || !GetClassNameW(hwnd,name,WD_LEN(name)) ||
+        !wcscmp(name,L"Progman") || !wcscmp(name,L"WorkerW") ||
+        !wcscmp(name,L"Shell_TrayWnd") || !wcscmp(name,L"Shell_SecondaryTrayWnd")) return TRUE;
     DWORD cloaked=0;
     if (SUCCEEDED(DwmGetWindowAttribute(hwnd,DWMWA_CLOAKED,&cloaked,sizeof(cloaked))) && cloaked)
         return TRUE;
-    RECT rect;
-    if (FAILED(DwmGetWindowAttribute(hwnd,DWMWA_EXTENDED_FRAME_BOUNDS,&rect,sizeof(rect))) &&
-        !GetWindowRect(hwnd,&rect)) return TRUE;
-    WdRect bounds=wd_rect(rect);
-    bool maximized=IsZoomed(hwnd)!=FALSE;
+    WdRect bounds;
+    if (!visible_frame(hwnd,&bounds)) return TRUE;
+    if (v->used<WD_MAX_OCCLUDERS) v->windows[v->used++]=bounds;
     for (int i=0;i<v->count;i++) {
         bool full=wd_covers(bounds,v->outputs[i].bounds);
-        if (full || (maximized && wd_covers(bounds,v->outputs[i].work))) v->covered[i]=true;
+        if (full || wd_covers(bounds,v->outputs[i].work)) v->covered[i]=true;
         if (full && hwnd==v->front) *v->fullscreen=true;
     }
     return TRUE;
@@ -144,6 +167,10 @@ void wd_visibility(const WdOutput *outputs,int count,bool *covered,bool *fullscr
 {
     memset(covered,0,(size_t)count*sizeof(bool));
     *fullscreen=false;
-    Visibility v={outputs,count,covered,fullscreen,GetForegroundWindow(),GetCurrentProcessId()};
+    Visibility v={.outputs=outputs,.count=count,.covered=covered,.fullscreen=fullscreen,
+                  .front=GetForegroundWindow(),.shell=GetShellWindow(),.self=GetCurrentProcessId()};
     EnumWindows(check_window,(LPARAM)&v);
+    for (int i=0;i<count && v.used>1;i++) {
+        if (!covered[i]) covered[i]=wd_covers_many(v.windows,v.used,outputs[i].work);
+    }
 }
