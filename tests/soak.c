@@ -23,6 +23,7 @@ static WdStatus state;
 static HANDLE controller,job;
 static HRESULT last_reply;
 static unsigned shutdown_overruns;
+static int expected_outputs=1;
 
 static bool request(WdCommand c)
 {
@@ -36,7 +37,7 @@ static bool wait_for(int64_t id)
     do {
         if (request((WdCommand){})) {
             WdScreen *panel=&state.screen[0];
-            if (FAILED(panel->error) || state.count!=1) return false;
+            if (FAILED(panel->error) || state.count!=expected_outputs) return false;
             if (panel->asset.id==id && !panel->pending && !state.switching &&
                 (id ? panel->pid && panel->frames>0 && panel->reason==WD_OK : !panel->pid)) return true;
         }
@@ -172,7 +173,7 @@ static bool add(WdStore *db,const WCHAR *file,int64_t id)
     WdPoster *p=calloc(1,sizeof(*p));
     bool ok=s && p && GetFullPathNameW(file,WD_PATH,s->path,nullptr) &&
         SUCCEEDED(wd_probe_source(job,s,p,nullptr)) && wd_store_add(db,s,p,0)==S_OK &&
-        s->kind==(id==3 ? WD_VIDEO : WD_PHOTO);
+        s->kind==(id>=3 ? WD_VIDEO : WD_PHOTO);
     free(s);
     free(p);
     return ok;
@@ -189,14 +190,119 @@ static bool replace(int64_t id,Times *data)
     return true;
 }
 
+static bool freeze_pair(void)
+{
+    if (!request((WdCommand){.op=WD_GLOBAL,.manual=WD_PAUSE})) return false;
+    Sleep(200);
+    if (!request((WdCommand){})) return false;
+    WdScreen a=state.screen[0];
+    Sleep(450);
+    if (!request((WdCommand){})) return false;
+    const WdScreen *b=state.screen;
+    if (!a.incoming_pid || a.incoming_pid!=b->incoming_pid || a.pid!=b->pid ||
+        a.frames!=b->frames || a.incoming_frames!=b->incoming_frames ||
+        a.media_ms!=b->media_ms || a.incoming_ms!=b->incoming_ms ||
+        a.remaining!=b->remaining || a.opacity!=b->opacity) return false;
+    return request((WdCommand){.op=WD_GLOBAL,.manual=WD_AUTO});
+}
+
+// Two real decoders with silent audio, two stills, one spanning desktop.
+// Measure continuous playlist operation without repeated CLI process starts.
+static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
+{
+    WdPlaylist list={.info={.name=L"Stability",.count=4,.mode=WD_LOOP},
+        .steps={{3,5,0,WD_COVER},{4,5,0,WD_CONTAIN},{1,5,0,WD_COVER},{2,5,0,WD_CONTAIN}}};
+    WdSettings prefs=state.prefs;
+    prefs.sound=true;
+    prefs.speaker=0;
+    prefs.volume=25;
+    prefs.fade_ms=2000;
+    prefs.updates=WD_UPDATE_MANUAL;
+    Usage baseline={},current={};
+    uint64_t epoch=GetTickCount64();
+    int step=0;
+    CHECK(wd_list_save(db,&list)==S_OK);
+    CHECK(request((WdCommand){.op=WD_PREFS,.prefs=prefs}));
+    CHECK(unload(stopped,&baseline,0,epoch));
+    CHECK(request((WdCommand){.op=WD_GROUP,.members=3,.layout=WD_SPAN,.topology=state.topology,
+                              .list=true,.asset={.id=list.info.id}}) && wait_for(3));
+    unsigned seen[4]={},pauses=0,shortened=0;
+    unsigned minimum=2000;
+    for (step=0;step<steps;step++) {
+        int64_t from=list.steps[step%4].asset,to=list.steps[(step+1)%4].asset;
+        WdScreen initial={},last={};
+        unsigned samples=0;
+        bool held=false;
+        uint64_t limit=GetTickCount64()+12000;
+        do {
+            CHECK(WaitForSingleObject(controller,80)==WAIT_TIMEOUT && request((WdCommand){}));
+            const WdScreen *s=state.screen,*other=s+1;
+            CHECK(state.count==2 && !state.switching && s->pid && s->pid==other->pid &&
+                  s->incoming_pid==other->incoming_pid && s->layout==WD_SPAN && other->layout==WD_SPAN &&
+                  !other->audio_frames && !other->incoming_audio && SUCCEEDED(s->error) &&
+                  s->sound!=WD_SOUND_ERROR && s->playlist==list.info.id);
+            if (s->asset.id==to) break;
+            CHECK(s->asset.id==from);
+            if (s->incoming!=to || !s->incoming_pid || s->opacity<24 || s->opacity>230) continue;
+            CHECK(s->pid!=s->incoming_pid && s->incoming_frames && s->overlap_ms>0 && s->overlap_ms<=2000);
+            if (!samples) initial=*s;
+            if (samples) CHECK(s->incoming_pid==initial.incoming_pid && s->pid==initial.pid &&
+                               s->opacity+1>=last.opacity);
+            last=*s;
+            samples++;
+            if (!held && !(step%31) && s->opacity>=88 && s->opacity<=145) {
+                CHECK(freeze_pair());
+                held=true;
+                pauses++;
+            }
+        } while (GetTickCount64()<limit);
+        CHECK(state.screen[0].asset.id==to && samples>=3 && initial.opacity<112 && last.opacity>145 &&
+              state.screen[0].pid==initial.incoming_pid);
+        if (from>=3) CHECK(last.frames>initial.frames && last.audio_frames>initial.audio_frames &&
+                           last.gain<initial.gain);
+        if (to>=3) CHECK(last.incoming_frames>initial.incoming_frames &&
+                         last.incoming_audio>initial.incoming_audio && last.incoming_gain>initial.incoming_gain &&
+                         state.screen[0].media_ms>=last.incoming_ms);
+        if (initial.overlap_ms<minimum) minimum=initial.overlap_ms;
+        if (initial.overlap_ms<1800) shortened++;
+        spans->values[spans->count++]=initial.overlap_ms;
+        seen[step%4]++;
+        if (!((step+1)%40) || step+1==steps) {
+            CHECK(usage(&current));
+            printf("transition %d elapsed %.1f s minimum %u ms under 1800 ms %u pauses %u "
+                   "private %.3f MiB handles %lu GDI %lu USER %lu\n",
+                   step+1,(GetTickCount64()-epoch)/1000.,minimum,shortened,pauses,
+                   current.memory/1048576.,current.handles,current.gdi,current.user);
+            fflush(stdout);
+        }
+    }
+    report(L"overlap",spans);
+    printf("Video-video %u, video-still %u, still-still %u, still-video %u\n",seen[0],seen[1],seen[2],seen[3]);
+    CHECK(unload(stopped,&current,steps,epoch));
+    CHECK(current.memory<=baseline.memory+8u*1024*1024 && current.handles<=baseline.handles+10 &&
+          current.gdi<=baseline.gdi+5 && current.user<=baseline.user+5);
+    CHECK(observe_idle(5));
+    CHECK(!shutdown_overruns);
+    return true;
+cleanup:
+    fprintf(stderr,"Step %d, assets %lld -> %lld, overlap %u ms, alpha %u, errors %08lx / %08lx\n",
+            step+1,(long long)state.screen[0].asset.id,(long long)state.screen[0].incoming,
+            state.screen[0].overlap_ms,state.screen[0].opacity,
+            (DWORD)state.screen[0].error,(DWORD)state.screen[0].sound_error);
+    return false;
+}
+
 int wmain(int argc,WCHAR **argv)
 {
-    if (argc!=6) {
-        fputs("wd_soak_test SWITCHES SECONDS IMAGE1 IMAGE2 VIDEO\n",stderr);
+    bool overlap=argc==7 && !wcscmp(argv[1],L"--overlap");
+    if (argc!=6 && !overlap) {
+        fputs("wd_soak_test SWITCHES SECONDS IMAGE1 IMAGE2 VIDEO\n"
+              "wd_soak_test --overlap STEPS IMAGE1 IMAGE2 SILENT1 SILENT2\n",stderr);
         return 2;
     }
-    int steps=_wtoi(argv[1]),duration=_wtoi(argv[2]);
-    if ((steps && steps<10) || (!steps && duration<2) || steps>100000 || duration<0 || duration>172800) return 2;
+    int steps=_wtoi(argv[overlap ? 2 : 1]),duration=overlap ? 0 : _wtoi(argv[2]);
+    if ((steps && steps<(overlap ? 4 : 10)) || (!steps && duration<2) ||
+        steps>100000 || duration<0 || duration>172800) return 2;
     wd_initialize();
     if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 3;
     int result=1;
@@ -209,10 +315,18 @@ int wmain(int argc,WCHAR **argv)
     swprintf(name,WD_LEN(name),L"soak-%lu-%llu",GetCurrentProcessId(),GetTickCount64());
     CHECK(GetFullPathNameW(L".",WD_PATH,dir,nullptr) && wd_join(dir,WD_PATH,dir,name));
     CHECK(CreateDirectoryW(dir,nullptr) && SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",dir));
-    CHECK(SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_OUTPUTS",L"1"));
+    expected_outputs=overlap ? 2 : 1;
+    CHECK(SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_OUTPUTS",overlap ? L"2" : L"1"));
     CHECK((job=wd_job()) && (db=wd_store_open()));
-    for (int i=1;i<=3;i++) CHECK(add(db,argv[2+i],i));
+    for (int i=1;i<=(overlap ? 4 : 3);i++) CHECK(add(db,argv[2+i],i));
     CHECK(wd_spawn(L"WallpaperDesk.exe",L"--tray",job,nullptr,0,&controller) && wait_for(0));
+    if (overlap) {
+        printf("Controller %lu, two hidden outputs, %d automatic transitions\n",state.pid,steps);
+        CHECK(dissolve(db,steps,&pictures,&stopped));
+        CHECK(request((WdCommand){.op=WD_QUIT}) && WaitForSingleObject(controller,4000)==WAIT_OBJECT_0);
+        result=0;
+        goto cleanup;
+    }
     printf("Controller %lu, hidden output %d x %d, target %d changes over %d seconds\n",
            state.pid,state.screen[0].bounds.w,state.screen[0].bounds.h,steps,duration);
     for (int i=0;i<9;i++) CHECK(replace(i%3+1,nullptr));
