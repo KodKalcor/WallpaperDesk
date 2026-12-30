@@ -164,7 +164,11 @@ static void prepare(WdPlayer *p,const WdOptions *o,int index,bool resume,uint64_
 static void restore(WdPlayer *p,const WdOptions *o,int index,uint64_t position)
 {
     if (p->index==index && p->ready && !p->sleeping && !p->failed && index>=0) {
-        if (!o->video[index] || wd_player_seek(p,position)) return;
+        if (!o->video[index]) {
+            if (!p->activated) p->restoring=true;
+            return;
+        }
+        if (wd_player_seek(p,position)) return;
     }
     prepare(p,o,index,true,position);
 }
@@ -239,7 +243,8 @@ static void overlay(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next
     if (current->layer && next->layer) wd_x_blend(current->layer,next->layer,weight);
     // The GNOME extension lowers every newly mapped desktop window.
     // Its preceding layer fades away above an opaque incoming surface.
-    if (o->backend==WD_SHELL) {
+    if (o->backend==WD_PLASMA) wd_plasma_blend(current->plasma,next->plasma,weight);
+    else if (o->backend==WD_SHELL) {
         wd_player_opacity(next,WD_UNITY);
         wd_player_opacity(current,WD_UNITY-weight);
     } else wd_player_opacity(next,weight);
@@ -386,8 +391,7 @@ static int display(WdOptions *o,int channel,int x)
                     || (o->auto_pause && (covered || covered_video || wd_layer_hidden(current.wayland,now)));
         bool paused=manual || hidden;
         if (plasma>=0) wd_plasma_set(paused,manual,o->volume);
-        bool follow_enabled=o->sync_hidden && !wd_photo_backend(o->backend) &&
-                            o->backend!=WD_PREVIEW && o->backend!=WD_PLASMA;
+        bool follow_enabled=o->sync_hidden && !wd_photo_backend(o->backend) && o->backend!=WD_PREVIEW;
         wd_hidden_clock(&timing.hidden,now,follow_enabled && current.activated && hidden && !manual);
         if (!paused && current.activated && timing.hidden.elapsed &&
             follow(&timing,o,&current,&next,fade)) continue;

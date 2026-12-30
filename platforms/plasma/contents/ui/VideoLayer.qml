@@ -1,19 +1,25 @@
 import QtQuick
 import QtMultimedia
 
-Item {
+Rectangle {
     id: movie
+    readonly property bool movieLayer: true
+    readonly property bool bars: mode === 1 || mode === 3
+    color: bars ? "#0c111d" : "transparent"
+    layer.enabled: bars && visible && opacity > 0 && opacity < 1
     required property int key
     required property int mode
     required property var receiver
     property url file
     property bool hold: true
-    property int gain: 0
+    property real gain: 0
+    property bool audible: false
     property bool primed: false
     property bool released: false
     property int unloadSeconds: 30
     property int saved: 0
     readonly property int duration: player.duration
+    readonly property int position: player.position
     readonly property bool running: player.playbackState === MediaPlayer.PlayingState
     anchors.fill: parent
     visible: false
@@ -37,11 +43,11 @@ Item {
     MediaPlayer {
         id: player
         videoOutput: display
-        audioOutput: movie.gain > 0 ? speaker : null
+        audioOutput: movie.audible ? speaker : null
         loops: MediaPlayer.Infinite
         onErrorOccurred: movie.receiver.report(movie, false)
         onMediaStatusChanged: {
-            if (mediaStatus === MediaPlayer.LoadedMedia && movie.saved > 0) {
+            if (!movie.released && mediaStatus === MediaPlayer.LoadedMedia && movie.saved > 0) {
                 if (seekable) position = movie.saved
                 movie.saved = 0
             }
@@ -53,7 +59,7 @@ Item {
     Connections {
         target: movie.primed ? null : display.videoSink
         function onVideoFrameChanged() {
-            if (movie.primed || !player.hasVideo) return
+            if (movie.primed || movie.saved > 0 || !player.hasVideo) return
             movie.primed = true
             player.pause()
             movie.scheduleUnload()

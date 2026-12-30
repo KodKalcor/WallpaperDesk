@@ -228,7 +228,8 @@ bool wd_player_open(WdPlayer *p,const WdOptions *o,int index,const WdPlayer *res
     WdFit fit=o->plan.deck.steps[index].fit;
     if (o->backend==WD_PLASMA) {
         p->deadline=UINT64_MAX;
-        p->plasma=wd_plasma_prepare(index);
+        p->plasma=wd_plasma_prepare(index,p->position);
+        p->can_blend=true;
         return p->plasma!=0;
     }
     if (wd_photo_backend(o->backend)) {
@@ -351,7 +352,7 @@ void wd_player_update(WdPlayer *p,const WdOptions *o,uint64_t now)
 
 void wd_player_opacity(WdPlayer *p,unsigned weight)
 {
-    if (!p->can_blend || !p->ready || p->sleeping) return;
+    if (!p->can_blend || !p->ready || p->sleeping || p->plasma) return;
     unsigned value=wd_pack_weight(weight);
     if (p->opacity==value) return;
     if (p->worker) send_control(p,WD_RENDER_OPACITY,0,value);
@@ -392,6 +393,7 @@ void wd_player_pause(WdPlayer *p,bool pause)
         p->position=wd_media_after(p->position,now-p->started_at,p->duration);
     p->started_at=pause ? 0 : now;
     p->paused=pause;
+    if (p->plasma) wd_plasma_clock(p->plasma,p->position,p->started_at);
     if (p->socket<0) return;
     if (p->worker) {
         send_control(p,pause ? WD_RENDER_PAUSE : WD_RENDER_PLAY,0,0);

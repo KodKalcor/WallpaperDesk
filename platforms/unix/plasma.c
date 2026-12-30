@@ -23,6 +23,7 @@ typedef struct {
     char *uri;
     bool ready;
     unsigned duration;
+    uint64_t position,started;
 } Frame;
 
 static struct {
@@ -31,7 +32,7 @@ static struct {
     Client clients[CLIENTS];
     Frame current,next;
     unsigned counter;
-    int volume;
+    int volume,blend;
     bool paused,manual,dirty;
 } desk;
 
@@ -129,6 +130,18 @@ static bool reply(DBusMessage *call,const char *value)
     return true;
 }
 
+static int describe(char *text,size_t capacity,const Frame *f)
+{
+    const WdOptions *o=desk.options;
+    uint64_t now=wd_now_ms();
+    uint64_t elapsed=f->started && now>f->started ? now-f->started : 0;
+    uint64_t position=f->duration ? wd_media_after(f->position,elapsed,f->duration) : f->position;
+    // uri contains only ASCII unreserved characters, slashes, ':' and %HH.
+    return snprintf(text,capacity,"\"id\":%u,\"video\":%d,\"fit\":%d,\"position\":%u,"
+                    "\"playing\":%d,\"url\":\"%s\"",f->id,o->video[f->index],
+                    (int)o->plan.deck.steps[f->index].fit,(unsigned)position,f->started!=0,f->uri);
+}
+
 static bool snapshot(DBusMessage *m,const char *sender)
 {
     const char *token,*screen,*status;
@@ -140,16 +153,34 @@ static bool snapshot(DBusMessage *m,const char *sender)
     const WdOptions *o=desk.options;
     bool live=f==&desk.current;
     bool hold=desk.paused || !c->active;
-    int gain=live && !hold && c==speaker() ? desk.volume : 0;
-    // uri has only ASCII unreserved characters, slashes, ':' and %HH.
-    size_t size=strlen(f->uri)+224;
+    int gain=!hold && c==speaker() ? desk.volume : 0;
+    bool pair=!live && desk.current.id;
+    size_t size=strlen(f->uri)+512+(pair ? strlen(desk.current.uri) : 0);
     char *data=malloc(size);
     if (!data) return false;
-    int n=snprintf(data,size,"{\"id\":%u,\"video\":%d,\"fit\":%d,\"hold\":%d,\"live\":%d,"
-                   "\"gain\":%d,\"unload\":%d,\"url\":\"%s\"}",f->id,o->video[f->index],
-                   (int)o->plan.deck.steps[f->index].fit,hold,live,gain,
-                   desk.manual ? 0 : o->unload_seconds,f->uri);
-    bool ok=n>0 && (size_t)n<size && reply(m,data);
+    int n=snprintf(data,size,"{\"hold\":%d,\"live\":%d,\"gain\":%d,\"unload\":%d,\"blend\":%d,",
+                   hold,live,gain,desk.manual ? 0 : o->unload_seconds,desk.blend);
+    bool ok=false;
+    if (n<=0 || (size_t)n>=size) goto done;
+    size_t at=(size_t)n;
+    n=describe(data+at,size-at,f);
+    if (n<=0 || (size_t)n>=size-at) goto done;
+    at+=(size_t)n;
+    if (pair) {
+        static const char prefix[]=",\"base\":{";
+        if (size-at<=sizeof(prefix)) goto done;
+        memcpy(data+at,prefix,sizeof(prefix)-1);
+        at+=sizeof(prefix)-1;
+        n=describe(data+at,size-at,&desk.current);
+        if (n<=0 || (size_t)n>=size-at) goto done;
+        at+=(size_t)n;
+        data[at++]='}';
+    }
+    if (size-at<2) goto done;
+    data[at++]='}';
+    data[at]=0;
+    ok=reply(m,data);
+done:
     free(data);
     return ok;
 }
@@ -264,7 +295,7 @@ void wd_plasma_set(bool paused,bool manual,int gain)
     desk.dirty=true;
 }
 
-unsigned wd_plasma_prepare(int index)
+unsigned wd_plasma_prepare(int index,uint64_t position)
 {
     if (!desk.bus || desk.next.id || index<0 || (unsigned)index>=desk.options->plan.deck.count) return 0;
     const char *path=desk.options->plan.paths[index];
@@ -280,9 +311,38 @@ unsigned wd_plasma_prepare(int index)
     }
     *end=0;
     if (++desk.counter>INT32_MAX) desk.counter=1;
-    desk.next=(Frame){.id=desk.counter,.index=index,.uri=uri};
+    desk.next=(Frame){.id=desk.counter,.index=index,.uri=uri,.position=position};
+    desk.blend=WD_STAY;
     desk.dirty=true;
     return desk.next.id;
+}
+
+void wd_plasma_clock(unsigned id,uint64_t position,uint64_t started)
+{
+    Frame *f=id==desk.next.id ? &desk.next : &desk.current;
+    if (!id || id!=f->id) return;
+    f->position=position;
+    f->started=started;
+    desk.dirty=true;
+}
+
+// Keep file URLs in private State replies. A transition tick carries just
+// two generation numbers and the same Q16 amount used for audio.
+void wd_plasma_blend(unsigned from,unsigned to,unsigned weight)
+{
+    if (!from || !to || from!=desk.current.id || to!=desk.next.id || weight>WD_UNITY ||
+        desk.blend==(int)weight) return;
+    if (desk.blend<0) desk.dirty=true;
+    desk.blend=(int)weight;
+    DBusMessage *event=wd_bus.dbus_message_new_signal(OBJECT,INTERFACE,"blend");
+    if (!event) return;
+    dbus_int32_t a=(dbus_int32_t)from,b=(dbus_int32_t)to,w=(dbus_int32_t)weight;
+    if (!wd_bus.dbus_message_append_args(event,DBUS_TYPE_INT32,&a,DBUS_TYPE_INT32,&b,
+                                          DBUS_TYPE_INT32,&w,DBUS_TYPE_INVALID)) {
+        wd_bus.dbus_message_unref(event);
+        return;
+    }
+    send_message(event);
 }
 
 bool wd_plasma_update(unsigned id,bool *ready,uint64_t *duration,uint64_t *deadline,uint64_t now)
@@ -308,6 +368,7 @@ void wd_plasma_activate(unsigned id)
     free(desk.current.uri);
     desk.current=desk.next;
     desk.next=(Frame){};
+    desk.blend=WD_STAY;
     desk.dirty=true;
 }
 
@@ -318,6 +379,7 @@ void wd_plasma_drop(unsigned id)
     if (f->id==id) {
         free(f->uri);
         *f=(Frame){};
+        desk.blend=WD_STAY;
         desk.dirty=true;
     }
 }
@@ -330,7 +392,11 @@ bool wd_plasma_dispatch(void) { return false; }
 bool wd_plasma_hidden(void) { return false; }
 void wd_plasma_settings(void) {}
 void wd_plasma_set(bool pause,bool manual,int gain) { (void)pause; (void)manual; (void)gain; }
-unsigned wd_plasma_prepare(int index) { (void)index; return 0; }
+unsigned wd_plasma_prepare(int index,uint64_t position) { (void)index; (void)position; return 0; }
+void wd_plasma_clock(unsigned id,uint64_t position,uint64_t started)
+{ (void)id; (void)position; (void)started; }
+void wd_plasma_blend(unsigned from,unsigned to,unsigned weight)
+{ (void)from; (void)to; (void)weight; }
 bool wd_plasma_update(unsigned id,bool *ready,uint64_t *duration,uint64_t *deadline,uint64_t now)
 {
     (void)id; (void)ready; (void)duration; (void)deadline; (void)now;
