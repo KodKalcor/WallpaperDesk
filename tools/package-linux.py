@@ -1,4 +1,4 @@
-"""Package a native Linux or BSD build without privileges or installation scripts."""
+"""Package a native Linux, BSD or illumos build without installation scripts."""
 from argparse import ArgumentParser
 import gzip
 import io
@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import subprocess
 import tarfile
 
 root = Path(__file__).resolve().parents[1]
@@ -69,6 +70,8 @@ def package(binary, arch, dest, deb):
         system = "openbsd"
     elif b"/libexec/ld-elf.so.2\0" in code and b"libc.so.8\0" in code and b"DragonFly\0" in code:
         system = "dragonfly"
+    elif arch == "x64" and b"/lib/amd64/ld.so.1\0" in code and b"libc.so.1\0" in code and b"libsocket.so.1\0" in code:
+        system = "illumos"
     elif musl or b"GLIBC_" in code:
         system = "linux"
     else:
@@ -88,6 +91,21 @@ def package(binary, arch, dest, deb):
     license_text = (root / "LICENSE").read_bytes()
     help_text = (root / "platforms/unix/START.md").read_bytes()
     files = [("wallpaperdesk", code, 0o755), ("LICENSE", license_text, 0o644), ("START.md", help_text, 0o644)]
+    if system == "illumos":
+        if b"gst_video_overlay_set_window_handle" not in code:
+            raise ValueError("Build with GStreamer support for OpenIndiana")
+        # A stock live image includes a Theora decoder, but no H.264 decoder.
+        clip = subprocess.run([
+            "ffmpeg", "-v", "error", "-nostdin", "-i", str(root / "examples/Северное сияние.mp4"),
+            "-vf", "scale=960:540", "-an", "-map_metadata", "-1", "-c:v", "libtheora",
+            "-q:v", "7", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-f", "ogg", "pipe:1"
+        ], check=True, stdout=subprocess.PIPE).stdout
+        if not clip.startswith(b"OggS") or b"theora" not in clip[:128]:
+            raise ValueError("No Theora video in sample")
+        files += [("examples/Aurora.ogv", clip, 0o644),
+                  ("examples/Lake.png", (root / "examples/Горное озеро.png").read_bytes(), 0o644),
+                  ("examples/Show.wdlist",
+                   b"WallpaperDesk/1\tloop\n10\t08:00\tcover\tLake.png\n0\t20:00\tcover\tAurora.ogv\n", 0o644)]
     archive = tar([(f"WallpaperDesk/{path}", data, mode) for path, data, mode in files + assets])
     with tarfile.open(fileobj=io.BytesIO(archive)) as check:
         if check.extractfile("WallpaperDesk/wallpaperdesk").read() != code:
@@ -110,7 +128,7 @@ Maintainer: KodKalcor <47865536+KodKalcor@users.noreply.github.com>
 Homepage: https://github.com/KodKalcor/WallpaperDesk
 Depends: libc6 (>= {minimum}), libgtk-3-0t64 | libgtk-3-0 (>= 3.24), libimlib2t64 | libimlib2
 Recommends: libdbus-1-3, libx11-6, libxext6, libxinerama1, mpv, libwayland-client0, libwayland-egl1, libegl1, libmpv2 | libmpv1
-Suggests: qml6-module-qtmultimedia, plasma-workspace, xdg-desktop-portal
+Suggests: qml6-module-qtmultimedia, plasma-workspace, xdg-desktop-portal, gstreamer1.0-x, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav
 Description: Local photo and video wallpapers with scheduled playlists
  Set images or play a local media collection on X11 and supported Wayland
  desktops. Includes a GTK editor, command-line controls and per-step timing.

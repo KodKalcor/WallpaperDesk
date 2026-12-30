@@ -13,7 +13,9 @@
 ./wallpaperdesk --backend wayland --output DP-1 --volume 15 --playlist ./examples/Tour.wdlist
 ```
 
-Для фото нужен Imlib2. В X11 нужны libX11 и libXext, для видео — mpv. В Wayland нужен композитор с поддержкой wlr-layer-shell, для видео — libmpv. В GNOME, MATE и Plasma доступна установка системной фотографии. В MATE выберите **MATE · фото** для показа под значками. Последнее изображение останется после выхода. Для плейлистов с видео в Plasma 6 установите [модуль обоев](https://github.com/KodKalcor/WallpaperDesk/blob/main/docs/26-plasma.md) и выберите **Plasma 6** или `--backend plasma`. При установке `.deb` команда называется `wallpaperdesk` без `./`.
+Для фото нужен Imlib2. В X11 нужны libX11 и libXext, для видео — mpv или GStreamer. В Wayland нужен композитор с поддержкой wlr-layer-shell, для видео — libmpv. В GNOME, MATE и Plasma доступна установка системной фотографии. В MATE выберите **MATE · фото** для показа под значками. Последнее изображение останется после выхода. Для плейлистов с видео в Plasma 6 установите [модуль обоев](https://github.com/KodKalcor/WallpaperDesk/blob/main/docs/26-plasma.md) и выберите **Plasma 6** или `--backend plasma`. При установке `.deb` команда называется `wallpaperdesk` без `./`.
+
+В [OpenIndiana](https://github.com/KodKalcor/WallpaperDesk/blob/main/docs/28-illumos.md) откройте `./wallpaperdesk --gui --playlist ./examples/Show.wdlist`. Для этого смешанного списка выберите X11 и GStreamer. В Caja 1.28 слой может закрывать значки. Для показа под значками выберите MATE и оставьте только фотографии.
 
 [Руководство](https://github.com/KodKalcor/WallpaperDesk/blob/main/docs/17-unix.md) · [Примеры](https://github.com/KodKalcor/WallpaperDesk/releases) · [Исходный код](https://github.com/KodKalcor/WallpaperDesk)
 

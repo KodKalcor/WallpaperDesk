@@ -17,6 +17,7 @@ systems = {
     "netbsd": "x64 x86 arm64 armv7 riscv64 ppc mips mipsel sparc64",
     "openbsd": "x64 x86 arm64 armv7 riscv64 ppc ppc64 mips64 mips64el sparc64",
     "dragonfly": "x64",
+    "illumos": "x64",
 }
 required = {
     "android.apk": {"classes.dex", "AndroidManifest.xml"} |
@@ -130,6 +131,16 @@ def verify(folder):
         elif label.endswith(".tar.gz"):
             code = binary(raw, "WallpaperDesk/wallpaperdesk")
             require(code.startswith(b"\x7fELF") and version.encode() in code, f"Wrong executable in {label}")
+            if label == "illumos-x64.tar.gz":
+                require(b"/lib/amd64/ld.so.1\0" in code and b"libsocket.so.1\0" in code and
+                        b"gst_video_overlay_set_window_handle" in code, "Wrong illumos dependencies")
+                with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+                    base = "WallpaperDesk/examples/"
+                    clip = archive.extractfile(base + "Aurora.ogv").read()
+                    show = archive.extractfile(base + "Show.wdlist").read()
+                    require(clip.startswith(b"OggS") and b"theora" in clip[:128] and
+                            archive.extractfile(base + "Lake.png").read() == samples["examples/Горное озеро.png"] and
+                            b"\tLake.png\n" in show and b"\tAurora.ogv\n" in show, "Wrong illumos samples")
         elif label.endswith(".deb"):
             archive = folder / (prefix + label.removesuffix(".deb") + ".tar.gz")
             require(deb_binary(raw) == binary(archive.read_bytes(), "WallpaperDesk/wallpaperdesk"),
