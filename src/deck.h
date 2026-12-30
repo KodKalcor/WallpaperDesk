@@ -9,10 +9,18 @@ enum { WD_STAY=-1, WD_NO_MEDIA=-2 };
 // preserved across edits even on platforms without a desktop session.
 enum { WD_PRESET_THEME=WD_ORDER_COUNT, WD_PRESET_SIGNIN, WD_PRESET_COUNT };
 
+// Time on the outgoing scene. Media backends round the last displayed
+// timestamp to a frame, so it cannot serve as a clock across many pauses.
+typedef struct {
+    uint64_t position_ms, since;
+    bool running;
+} WdPlayhead;
+
 typedef struct {
     WdStep steps[WD_STEPS];
     WdSequence sequence;
     WdTimer timer;
+    WdPlayhead playhead;
     uint64_t duration;
     unsigned count, attempts;
     int scheduled, direction;
@@ -29,6 +37,7 @@ int wd_deck_skip(WdDeck *deck);
 int wd_deck_tick(WdDeck *deck,uint64_t now,unsigned local_ms,bool active);
 void wd_deck_ready(WdDeck *deck,bool video,uint64_t media_ms,uint64_t now,unsigned local_ms);
 int wd_deck_wait(const WdDeck *deck,uint64_t now);
+uint64_t wd_deck_position(const WdDeck *deck,uint64_t now);
 int wd_deck_delay(const WdDeck *deck,uint64_t now,unsigned fade_ms);
 int wd_deck_cue(WdDeck *deck,WdBlend *mix,uint64_t now,unsigned local_ms,unsigned fade_ms);
 uint64_t wd_deck_duration(const WdDeck *deck,bool video,uint64_t media_ms);
@@ -65,3 +74,15 @@ int wd_transition_skip(WdTransition *t,WdDeck *d,uint64_t now);
 bool wd_transition_follow(WdTransition *t,WdDeck *d,const uint64_t *media,
                           uint64_t position_ms,uint64_t elapsed_ms,unsigned fade_ms,
                           unsigned local_ms,WdMoment *result);
+
+// Keep the clock advancing through initial decoder setup. Recheck just
+// before presentation. A new automatic hide during setup joins both gaps.
+// Clear the resume record on presentation, cancellation or explicit navigation.
+typedef struct {
+    WdHidden clock;
+    unsigned pass;
+} WdResume;
+
+void wd_resume_hold(WdResume *r,uint64_t now,bool count);
+bool wd_resume_step(WdResume *r,WdTransition *t,WdDeck *d,const uint64_t *media,
+                    uint64_t now,unsigned fade_ms,unsigned local_ms,WdMoment *result);

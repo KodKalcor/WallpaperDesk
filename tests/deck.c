@@ -2,6 +2,82 @@
 #include <stdio.h>
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "%s:%d %s\n",__FILE__,__LINE__,#test); return 1; } } while (0)
+
+static int restore(void)
+{
+    WdDeck d;
+    WdTransition t={};
+    WdResume r={};
+    WdMoment m;
+    uint64_t media[]={10000,10000};
+    wd_deck_reset(&d);
+    CHECK(wd_deck_add(&d,0,0,WD_COVER) && wd_deck_add(&d,0,1,WD_COVER));
+    CHECK(wd_deck_start(&d,WD_LOOP,1,0,0)==0);
+    wd_deck_ready(&d,true,10000,0,0);
+    wd_transition_tick(&t,&d,700,700,false,2000);
+    wd_resume_hold(&r,700,true);
+    CHECK(wd_resume_step(&r,&t,&d,media,9000,2000,9000,&m));
+    CHECK(m.position_ms==9000 && m.intro_ms==1000 && m.incoming==1);
+    wd_transition_ready(&t,&d,9600,true,10000,false);
+    CHECK(wd_resume_step(&r,&t,&d,media,9835,2000,9835,&m));
+    CHECK(m.position_ms==9835 && m.intro_ms==1835 && m.left==165 && r.pass==2);
+    CHECK(t.primed && t.video && t.media_ms==10000 && wd_transition_weight(&t,9835)==(int)wd_weight(1835,2000));
+    // The correction seek completed on the other side of the boundary.
+    CHECK(wd_resume_step(&r,&t,&d,media,10054,2000,10054,&m));
+    CHECK(wd_current(&m.at)==1 && m.position_ms==2054 && m.incoming==WD_STAY && !t.active);
+    CHECK(wd_resume_step(&r,&t,&d,media,10070,2000,10070,&m));
+    CHECK(!r.pass && !r.clock.running && m.position_ms==2070);
+    CHECK(!wd_resume_step(&r,&t,&d,media,10075,2000,10075,&m));
+    wd_transition_tick(&t,&d,10070,10070,true,2000);
+    CHECK(d.timer.deadline==18000);
+    // One more hide interrupts preparation. Manual pause counts neither
+    // toward the hidden interval nor the part that was already visible.
+    wd_transition_tick(&t,&d,10300,10300,false,2000);
+    wd_resume_hold(&r,10300,true);
+    CHECK(wd_resume_step(&r,&t,&d,media,12000,2000,12000,&m) && m.position_ms==4000);
+    wd_resume_hold(&r,12300,true);
+    wd_resume_hold(&r,12600,false);
+    CHECK(wd_resume_step(&r,&t,&d,media,15600,2000,15600,&m) && m.position_ms==4600);
+    r=(WdResume){};
+    wd_transition_tick(&t,&d,15600,15600,true,2000);
+    CHECK(d.timer.deadline==21000);
+    CHECK(wd_transition_tick(&t,&d,18400,18400,true,2000)==0);
+    wd_transition_ready(&t,&d,18700,true,10000,false);
+    CHECK(wd_transition_weight(&t,19000)==0);
+    CHECK(wd_transition_weight(&t,21052)==WD_UNITY);
+    wd_transition_commit(&t,&d,21052,21052);
+    CHECK(d.timer.deadline==29000 && wd_deck_position(&d,21052)==2052);
+
+    // A one-item deck has no step timer. Thousands of sub-frame pauses
+    // must not accumulate the decoder's frame rounding errors.
+    wd_deck_reset(&d);
+    CHECK(wd_deck_add(&d,0,0,WD_COVER) && wd_deck_start(&d,WD_LOOP,1,0,0)==0);
+    wd_deck_ready(&d,true,10000,100,100);
+    for (uint64_t i=0;i<10000;i++) {
+        uint64_t start=100+i*91;
+        wd_transition_tick(&t,&d,start+17,0,false,2000);
+        wd_resume_hold(&r,start+17,true);
+        CHECK(wd_resume_step(&r,&t,&d,media,start+65,2000,0,&m));
+        CHECK(wd_resume_step(&r,&t,&d,media,start+91,2000,0,&m));
+        CHECK(m.position_ms==((i+1)*91)%10000 && m.ended && m.incoming==WD_STAY);
+        r=(WdResume){};
+        wd_transition_tick(&t,&d,start+91,0,true,2000);
+    }
+
+    // A civil-time boundary and midnight can occur during decoder setup.
+    wd_deck_reset(&d);
+    CHECK(wd_deck_add(&d,0,0,WD_COVER) && wd_deck_add(&d,0,1439,WD_COVER));
+    CHECK(wd_deck_start(&d,WD_DAILY,0,-1,WD_DAY-6100)==1);
+    wd_deck_ready(&d,true,10000,0,WD_DAY-6100);
+    wd_transition_tick(&t,&d,400,WD_DAY-5700,false,2000);
+    wd_resume_hold(&r,400,true);
+    CHECK(wd_resume_step(&r,&t,&d,media,6000,2000,WD_DAY-100,&m));
+    CHECK(m.incoming==0 && m.intro_ms==1900);
+    CHECK(wd_resume_step(&r,&t,&d,media,6450,2000,350,&m));
+    CHECK(wd_current(&m.at)==0 && m.incoming==WD_STAY && m.position_ms==2350);
+    return 0;
+}
+
 #ifdef _WIN32
 int wmain(void)
 #else
@@ -202,6 +278,7 @@ int main(void)
     CHECK(wd_current(&m.at)==0 && !m.position_ms && d.scheduled==0);
     CHECK(wd_transition_follow(&t,&d,media,0,3210,5000,5210,&m));
     CHECK(m.position_ms==3210 && m.incoming==WD_STAY && !m.ended);
+    CHECK(restore()==0);
     puts("deck OK");
     return 0;
 }

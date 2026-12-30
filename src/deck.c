@@ -4,6 +4,7 @@ void wd_deck_reset(WdDeck *d)
 {
     d->count=d->attempts=d->sequence.count=d->sequence.cursor=0;
     d->duration=0;
+    d->playhead=(WdPlayhead){};
     d->scheduled=-1;
     d->themed=d->dark=false;
     d->direction=1;
@@ -94,6 +95,7 @@ void wd_deck_accept(WdDeck *d,bool video,uint64_t media_ms,uint64_t now,unsigned
     d->attempts=0;
     d->prepared=true;
     d->duration=wd_deck_duration(d,video,media_ms);
+    d->playhead=(WdPlayhead){played_ms,now,true};
     if (d->count<=1) { d->finished=true; return; }
     if (d->themed) return; // Sleep until a real appearance change.
     uint64_t delay=d->duration>played_ms ? d->duration-played_ms : 0;
@@ -107,8 +109,23 @@ void wd_deck_accept(WdDeck *d,bool video,uint64_t media_ms,uint64_t now,unsigned
     wd_timer_due(&d->timer,now,true);
 }
 
+uint64_t wd_deck_position(const WdDeck *d,uint64_t now)
+{
+    const WdPlayhead *p=&d->playhead;
+    if (!p->running || now<=p->since) return p->position_ms;
+    uint64_t ms=now-p->since;
+    return UINT64_MAX-p->position_ms<ms ? UINT64_MAX : p->position_ms+ms;
+}
+
+static void track(WdDeck *d,uint64_t now,bool active)
+{
+    if (active==d->playhead.running) return;
+    d->playhead=(WdPlayhead){wd_deck_position(d,now),now,active};
+}
+
 int wd_deck_tick(WdDeck *d,uint64_t now,unsigned local_ms,bool active)
 {
+    if (d->prepared) track(d,now,active);
     if (!d->prepared || d->finished) return WD_STAY;
     if (d->themed) {
         int target=d->dark && d->count>1 ? 1 : 0;
@@ -211,6 +228,7 @@ int wd_transition_tick(WdTransition *t,WdDeck *d,uint64_t now,unsigned local_ms,
                        bool active,unsigned fade_ms)
 {
     if (t->active) {
+        track(d,now,active);
         wd_timer_due(&t->blend.end,now,active);
         wd_timer_due(&t->clock,now,active);
         return WD_STAY;
@@ -266,6 +284,12 @@ void wd_transition_commit(WdTransition *t,WdDeck *d,uint64_t now,unsigned local_
     if (played) {
         uint64_t left=wd_timer_left(&t->blend.end,now);
         played=played>left ? played-(unsigned)left : 0;
+        // The new movie keeps playing between its last blend frame and
+        // a delayed timer callback. Don't add that latency to every step.
+        if (t->early && t->blend.end.running && now>t->blend.end.deadline) {
+            uint64_t late=now-t->blend.end.deadline;
+            played=late>=WD_DAY-played ? WD_DAY : played+(unsigned)late;
+        }
     }
     wd_deck_accept(d,t->video,t->media_ms,now,local_ms,played);
     t->active=false;
@@ -341,6 +365,7 @@ bool wd_transition_follow(WdTransition *t,WdDeck *d,const uint64_t *media,
     d->prepared=true;
     d->finished=m.ended;
     d->duration=m.duration;
+    d->playhead=(WdPlayhead){.position_ms=m.position_ms};
     if (d->themed) d->scheduled=d->dark && d->count>1 ? 1 : 0;
     if (m.at.mode==WD_DAILY) d->scheduled=wd_current(&m.at);
     wd_timer_set(&d->timer,m.left);
@@ -354,5 +379,40 @@ bool wd_transition_follow(WdTransition *t,WdDeck *d,const uint64_t *media,
         prepare(d);
     }
     *result=m;
+    return true;
+}
+
+void wd_resume_hold(WdResume *r,uint64_t now,bool count)
+{
+    wd_hidden_clock(&r->clock,now,count);
+    r->pass=0;
+}
+
+bool wd_resume_step(WdResume *r,WdTransition *t,WdDeck *d,const uint64_t *media,
+                    uint64_t now,unsigned fade_ms,unsigned local_ms,WdMoment *result)
+{
+    wd_hidden_clock(&r->clock,now,false);
+    uint64_t elapsed=r->clock.elapsed;
+    unsigned pass=r->pass;
+    *r=(WdResume){};
+    if (!elapsed || !d || !t || d->playhead.running) return false;
+    bool primed=pass && t->active && t->primed;
+    int incoming=primed ? wd_current(&d->sequence) : WD_STAY;
+    bool video=primed && t->video;
+    uint64_t length=primed ? t->media_ms : 0;
+    if (!wd_transition_follow(t,d,media,wd_deck_position(d,now),elapsed,fade_ms,local_ms,result))
+        return false;
+    if (primed && t->active && incoming==result->incoming) {
+        // The same second decoder is ready even though its mix has advanced.
+        t->primed=true;
+        t->media_ms=length;
+        t->video=video;
+    }
+    // A very slow machine and very short clips must still make progress.
+    // Allow one correction and two changes of scene before presenting.
+    if (pass<3) {
+        r->pass=pass+1;
+        wd_hidden_clock(&r->clock,now,true);
+    }
     return true;
 }
