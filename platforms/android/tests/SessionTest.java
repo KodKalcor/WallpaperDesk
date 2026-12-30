@@ -23,7 +23,7 @@ public final class SessionTest extends Activity {
     private HandlerThread thread;
     private LiveSession engine;
     private Show themed, quick, retained, dissolve, synced;
-    private long anchor;
+    private long anchor, overlapBegan, lastBlendFrame, longestBlendGap, revealed;
     private int[] before, middle;
     private int fraction, intermediate, a = -1, b, directions;
     private boolean held, advanced;
@@ -307,18 +307,26 @@ public final class SessionTest extends Activity {
             engine.configure(dissolve);
         } else if (phase == 10) {
             int alpha = engine.opacity();
+            long now = LiveSession.now();
+            if (lastBlendFrame != 0) longestBlendGap = Math.max(longestBlendGap, now - lastBlendFrame);
             if (engine.selected() == 0) {
                 if (before == null) {
                     before = pixels;
-                    restored = SystemClock.elapsedRealtime();
+                    restored = now;
                 }
-                if (alpha > 0) intermediate++;
+                if (alpha > 0) {
+                    if (intermediate == 0) overlapBegan = now - restored;
+                    lastBlendFrame = now;
+                    intermediate++;
+                }
                 if (middle == null && alpha > 30000 && alpha < 36000) {
                     middle = pixels;
                     fraction = alpha;
                 }
             } else {
-                long elapsed = SystemClock.elapsedRealtime() - restored;
+                long elapsed = now - restored;
+                Log.i(TAG, "Photo timing: first overlap " + overlapBegan + " ms, longest gap "
+                        + longestBlendGap + " ms, midpoint " + fraction + "/65536, total " + elapsed + " ms");
                 if (middle == null || intermediate < 25 || elapsed < 9400 || elapsed > 12000) {
                     finishTest(false, "missing overlap, frames " + intermediate + ", elapsed " + elapsed); return;
                 }
@@ -371,6 +379,7 @@ public final class SessionTest extends Activity {
             skipHidden(13, 2300, true);
         } else if (phase == 13) {
             int position = engine.position();
+            logResume(2300, position);
             if (engine.selected() != 0 || Math.abs(position - 2300) > 550 || engine.opacity() > 0) {
                 finishTest(false, "retained seek " + position); return;
             }
@@ -379,6 +388,7 @@ public final class SessionTest extends Activity {
             skipHidden(14, 9000, false);
         } else if (phase == 14) {
             int out = engine.position(), in = engine.incomingPosition(), opacity = engine.opacity();
+            logResume(9000, out);
             if (engine.selected() != 0 || Math.abs(out - 9000) > 600 ||
                     Math.abs(in - 1000) > 600 || Math.abs(opacity - 32768) > 16000) {
                 finishTest(false, "overlap seek " + out + " / " + in + " at " + opacity); return;
@@ -388,9 +398,15 @@ public final class SessionTest extends Activity {
             skipHidden(15, 12700, false);
         } else if (phase == 15) {
             int position = engine.position();
+            logResume(4700, position);
             finishTest(engine.selected() == 1 && Math.abs(position - 4700) < 800 && engine.opacity() < 0,
                     "hidden boundary, step " + engine.selected() + " at " + position + " ms");
         }
+    }
+
+    private void logResume(int planned, int actual) {
+        Log.i(TAG, "Resume phase " + phase + ", planned " + planned + " ms, got " + actual
+                + " ms, setup " + (LiveSession.now() - revealed) + " ms");
     }
 
     private void skipHidden(int target, long point, boolean resident) {
@@ -403,6 +419,8 @@ public final class SessionTest extends Activity {
                 finishTest(false, "unexpected hidden work before " + target); return;
             }
             phase = target;
+            revealed = LiveSession.now();
+            Log.i(TAG, "Show phase " + target + ", scheduler delay " + (revealed - anchor - point) + " ms");
             engine.visible(true);
         }, Math.max(1, anchor + point - LiveSession.now()));
     }
