@@ -7,9 +7,11 @@ param(
     [string]$BuildTools='37.0.0',
     [string]$Keystore,
     [string]$Alias='wallpaperdesk',
-    [switch]$PlayerTest
+    [switch]$PlayerTest,
+    [switch]$ScaleTest
 )
 $ErrorActionPreference='Stop'
+if ($ScaleTest) {$PlayerTest=$true}
 if (!$IsWindows) {throw 'Use PowerShell on Windows with the Windows NDK tools'}
 $root=Split-Path -Parent $PSScriptRoot
 $source=Join-Path $root 'platforms/android'
@@ -49,11 +51,12 @@ try {
     foreach ($abi in $targets.Keys) {
         $dir=(New-Item -ItemType Directory -Force "$build/lib/$abi").FullName
         $shared="$dir/libwallpaperdesk.so"
-        & "$tools/clang.exe" "--target=$($targets[$abi])" -shared -std=c23 -Oz -fPIC `
+        & "$tools/clang.exe" "--target=$($targets[$abi])" -shared -std=c23 -O2 -fPIC `
             -ffunction-sections -fdata-sections -fvisibility=hidden -Wall -Wextra -Wpedantic -Werror -Isrc `
             '-Wl,--gc-sections,-z,max-page-size=16384,-z,common-page-size=16384,-z,relro,-z,now,--no-undefined' `
             -s -o $shared src/core.c src/playlist.c src/deck.c src/plan.c src/update.c platforms/android/update.c `
-            platforms/android/bridge.c platforms/android/render.c -landroid -lEGL -lGLESv2 -ljnigraphics
+            src/upscale.c platforms/android/scale.c platforms/android/bridge.c platforms/android/render.c `
+            -landroid -lEGL -lGLESv2 -ljnigraphics -lm
         Confirm-AndroidStep "C23 compilation for $abi"
         $loads=(& "$tools/llvm-readelf.exe" -lW $shared) -match '^\s*LOAD\s+'
         if (!$loads -or ($loads -notmatch '\s0x4000\s*$')) {throw "Bad ELF alignment in $abi"}
@@ -69,6 +72,15 @@ try {
 
     Get-ChildItem "$root/examples" -File | Where-Object Extension -In '.mp4','.png','.wdlist' |
         Copy-Item -Destination "$build/assets/examples"
+    if ($ScaleTest) {
+        & ffmpeg -loglevel error -nostdin -f lavfi -i 'testsrc2=size=320x180:rate=24:duration=2' `
+            -f lavfi -i 'anullsrc=r=48000:cl=stereo:d=2' -c:a aac -c:v libx264 -pix_fmt yuv420p `
+            -colorspace bt709 -color_trc bt709 -color_primaries bt709 -g 24 "$build/assets/examples/scale.mp4"
+        Confirm-AndroidStep 'Android scale fixture'
+        & ffmpeg -loglevel error -nostdin -display_rotation 90 -i "$build/assets/examples/scale.mp4" `
+            -an -c:v copy "$build/assets/examples/rotate.mp4"
+        Confirm-AndroidStep 'Android portrait fixture'
+    }
     Copy-Item -LiteralPath "$root/LICENSE" -Destination "$build/assets/LICENSE"
     & "$bin/aapt2.exe" compile --dir "$source/res" -o "$build/compiled.zip"
     Confirm-AndroidStep 'Resources'
@@ -77,7 +89,7 @@ try {
         --version-code $number --version-name $version.ToString() -o "$build/base.apk" "$build/compiled.zip"
     Confirm-AndroidStep 'Resource linking'
     $files=(Get-ChildItem "$source/java","$build/gen" -Filter '*.java' -Recurse).FullName
-    if ($PlayerTest) { $files+="$source/tests/SessionTest.java" }
+    if ($PlayerTest) { $files+=(Get-ChildItem "$source/tests" -Filter '*.java').FullName }
     & "$Jdk/bin/javac.exe" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$bin/core-lambda-stubs.jar;$platform" `
         -d "$build/classes" @files
     Confirm-AndroidStep 'Java API bridge'

@@ -43,7 +43,7 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 
 public final class MainActivity extends Activity {
-    private static final int ADD = 1, OPEN = 2, SAVE = 3;
+    private static final int ADD = 1, OPEN = 2, SAVE = 3, VIDEO = 4;
     private static final int INK = 0xff17294a, DIM = 0xff546683, BLUE = 0xff2356db;
     private static final int FOG = 0xfff3f6fb, SKY = 0xffe6efff, WHITE = Color.WHITE;
     private static final int FULL = -1, AUTO = -2;
@@ -63,6 +63,8 @@ public final class MainActivity extends Activity {
     private SeekBar slider;
     private Button apply;
     private boolean busy;
+    private ScaleJob processing;
+    private Show.Step exportVideo;
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private LinearLayout group(boolean horizontal) {
@@ -210,6 +212,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onDestroy() {
+        if (processing != null) processing.cancelled = true;
         pictures.close();
         if (isFinishing()) {
             try { Show.load(this, null).releaseUnused(this); }
@@ -483,6 +486,36 @@ public final class MainActivity extends Activity {
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         form.addView(name);
         form.addView(gap(), 1, dp(12));
+        Show.Step[] selected = {s};
+        if (s.video) {
+            Button export = button("Сохранить MP4 в файлы", false, () -> {
+                exportVideo = selected[0];
+                choose(VIDEO);
+            });
+            export.setVisibility(s.uri.startsWith(ScaleJob.PREFIX) ? View.VISIBLE : View.GONE);
+            Button enlarge = button("Апскейл видео", false, () -> {});
+            enlarge.setOnClickListener(v -> {
+                if (busy) return;
+                if (selected[0] != s) {
+                    selected[0] = s;
+                    name.setText(s.name);
+                    pictures.bind(preview, s, true);
+                    enlarge.setText("Апскейл видео");
+                    export.setVisibility(s.uri.startsWith(ScaleJob.PREFIX) ? View.VISIBLE : View.GONE);
+                    return;
+                }
+                upscale(s, result -> {
+                    selected[0] = result;
+                    name.setText(result.name);
+                    pictures.bind(preview, result, true);
+                    enlarge.setText("Вернуть исходное видео");
+                    export.setVisibility(View.VISIBLE);
+                });
+            });
+            form.addView(enlarge, FULL, AUTO);
+            form.addView(export, FULL, AUTO);
+            form.addView(gap(), 1, dp(12));
+        }
         EditText seconds = new EditText(this);
         if (show.mode == 3) {
             form.addView(text("Начало по местному времени", 14, DIM, false));
@@ -495,7 +528,7 @@ public final class MainActivity extends Activity {
         } else if (show.mode == Show.THEME) {
             form.addView(text(index == 0 ? "Светлая тема" : index == 1 ? "Тёмная тема" : "Вручную", 14, DIM, false));
         } else {
-            form.addView(text("Длительность в секундах · 0–86 400", 14, DIM, false));
+            form.addView(text("Длительность, с · 0–86 400", 14, DIM, false));
             seconds.setInputType(InputType.TYPE_CLASS_NUMBER);
             seconds.setSingleLine(true);
             seconds.setText(String.valueOf(s.seconds));
@@ -555,10 +588,141 @@ public final class MainActivity extends Activity {
                     }
                     s.fit = fit.getSelectedItemPosition();
                     show.steps.remove(index);
-                    show.steps.add(target[0], s);
+                    show.steps.add(target[0], selected[0] == s ? s : s.withVideo(selected[0]));
                     update();
                     dialog.dismiss();
                 }));
+        dialog.show();
+    }
+
+    private void upscale(Show.Step source, java.util.function.Consumer<Show.Step> accept) {
+        if (processing != null) { message("Дождитесь остановки обработки"); return; }
+        LinearLayout form = group(false);
+        pad(form, 20, 10);
+        TextView name = text(source.name, 16, INK, true);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        form.addView(name);
+        form.addView(gap(), 1, dp(8));
+        form.addView(text("Размер копии", 14, DIM, false));
+        Spinner target = spinner(new String[]{"Проверка форматов…"}), detail = spinner(ScaleJob.DETAILS);
+        target.setEnabled(false);
+        detail.setSelection(1);
+        form.addView(target, FULL, AUTO);
+        TextView estimate = text("", 13, DIM, false);
+        form.addView(estimate);
+        form.addView(gap(), 1, dp(8));
+        form.addView(text("Резкость", 14, DIM, false));
+        form.addView(detail, FULL, AUTO);
+        TextView note = text("Обработка пройдёт на устройстве. Исходник останется без изменений. " +
+                "Копия MP4 займёт место в памяти приложения. Для звука нужна дорожка AAC.", 14, DIM, false);
+        form.addView(note);
+        android.widget.ProgressBar gauge = new android.widget.ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        gauge.setMax(1000);
+        gauge.setVisibility(View.GONE);
+        form.addView(gauge, FULL, dp(24));
+        form.addView(gap(), 1, dp(10));
+        Button action = button("Создать копию", true, () -> {});
+        action.setEnabled(false);
+        form.addView(action, FULL, AUTO);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Апскейл видео")
+                .setView(scroll).setNegativeButton("Отмена", null).create();
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnDismissListener(ignored -> { if (processing != null) processing.cancelled = true; });
+        Show.Step[] ready = new Show.Step[1];
+        ArrayList<Integer> available = new ArrayList<>();
+        new Thread(() -> {
+            ArrayList<String> labels = new ArrayList<>();
+            ArrayList<Long> sizes = new ArrayList<>();
+            ArrayList<Integer> ids = new ArrayList<>();
+            String problem = "На устройстве нет подходящего размера для увеличения этого видео.";
+            try {
+                ScaleJob.Option[] choices = ScaleJob.options(getApplicationContext(), source);
+                for (int i = 0; i < choices.length; ++i) if (choices[i] != null) {
+                    labels.add(choices[i].title);
+                    sizes.add(choices[i].mib);
+                    ids.add(i);
+                }
+            } catch (IOException e) { problem = e.getMessage(); }
+            String error = problem;
+            runOnUiThread(() -> {
+                if (isDestroyed() || !dialog.isShowing()) return;
+                if (ids.isEmpty()) {
+                    note.setText(error);
+                    note.setTextColor(0xff9c302a);
+                    labels.add("Недоступно");
+                    detail.setEnabled(false);
+                    action.setVisibility(View.GONE);
+                }
+                available.addAll(ids);
+                ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                        android.R.layout.simple_spinner_item, labels);
+                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                target.setAdapter(adapter);
+                target.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                    @Override public void onItemSelected(AdapterView<?> list, View row, int i, long id) {
+                        if (i < sizes.size()) estimate.setText("Около " + sizes.get(i) + " МиБ");
+                    }
+                    @Override public void onNothingSelected(AdapterView<?> list) { estimate.setText(""); }
+                });
+                target.setEnabled(!ids.isEmpty());
+                action.setEnabled(!ids.isEmpty());
+            });
+        }, "WallpaperDesk video capabilities").start();
+        action.setOnClickListener(v -> {
+            if (ready[0] != null) {
+                accept.accept(ready[0]);
+                dialog.dismiss();
+                return;
+            }
+            if (processing != null) return;
+            int size = available.get(target.getSelectedItemPosition()), sharpness = detail.getSelectedItemPosition();
+            ScaleJob job = new ScaleJob();
+            processing = job;
+            target.setEnabled(false);
+            detail.setEnabled(false);
+            gauge.setVisibility(View.VISIBLE);
+            action.setVisibility(View.GONE);
+            note.setTextColor(DIM);
+            Runnable tick = new Runnable() {
+                @Override public void run() {
+                    if (processing != job || job.cancelled || !dialog.isShowing()) return;
+                    note.setText(job.stage + " · " + job.progress / 10 + " %");
+                    gauge.setProgress(job.progress);
+                    note.postDelayed(this, 160);
+                }
+            };
+            tick.run();
+            new Thread(() -> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                Show.Step result = null;
+                String problem = null;
+                try { result = job.run(getApplicationContext(), source, size, sharpness); }
+                catch (IOException e) { problem = e.getMessage(); }
+                Show.Step copy = result;
+                String error = problem;
+                runOnUiThread(() -> {
+                    if (processing == job) processing = null;
+                    note.removeCallbacks(tick);
+                    if (job.cancelled || isDestroyed() || !dialog.isShowing()) return;
+                    gauge.setVisibility(View.GONE);
+                    action.setVisibility(View.VISIBLE);
+                    if (copy == null) {
+                        target.setEnabled(true);
+                        detail.setEnabled(true);
+                        note.setTextColor(0xff9c302a);
+                        note.setText(error == null ? "Не удалось создать копию" : error);
+                    } else {
+                        ready[0] = copy;
+                        note.setText((job.cached ? "Найдена готовая копия" : "Копия готова") + "\n" + copy.name);
+                        action.setText("Использовать в шаге");
+                    }
+                });
+            }, "WallpaperDesk video export").start();
+        });
         dialog.show();
     }
 
@@ -603,22 +767,27 @@ public final class MainActivity extends Activity {
     }
 
     private void choose(int request) {
-        Intent intent = new Intent(request == SAVE ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
+        Intent intent = new Intent(request == SAVE || request == VIDEO ?
+                Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType(request == SAVE ? "application/octet-stream" : "*/*");
+        intent.setType(request == VIDEO ? "video/mp4" : request == SAVE ? "application/octet-stream" : "*/*");
         intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
         if (request == ADD) {
             intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         } else if (request == SAVE) intent.putExtra(Intent.EXTRA_TITLE, "WallpaperDesk.wdlist");
+        else if (request == VIDEO) intent.putExtra(Intent.EXTRA_TITLE, exportVideo.name);
         try { startActivityForResult(intent, request); }
         catch (android.content.ActivityNotFoundException e) { message("Установите системный выбор файлов"); }
     }
 
     @Override public void onActivityResult(int request, int code, Intent data) {
         super.onActivityResult(request, code, data);
+        Show.Step media = exportVideo;
+        if (request == VIDEO) exportVideo = null;
         if (code != RESULT_OK || data == null || busy) return;
+        if (request == VIDEO && media == null) { message("Откройте копию ещё раз"); return; }
         sync();
         final String snapshot;
         try { snapshot = show.serialize(); } catch (org.json.JSONException e) { return; }
@@ -643,6 +812,13 @@ public final class MainActivity extends Activity {
                     try (InputStream input = getContentResolver().openInputStream(data.getData())) {
                         copy.read(this, input, false);
                     }
+                } else if (request == VIDEO) {
+                    try (InputStream source = media.open(this);
+                         OutputStream output = getContentResolver().openOutputStream(data.getData(), "wt")) {
+                        if (output == null) throw new IOException("Нет доступа к файлу");
+                        byte[] buffer = new byte[128 * 1024];
+                        for (int n; (n = source.read(buffer)) > 0;) output.write(buffer, 0, n);
+                    }
                 } else if (request == SAVE) {
                     byte[] content = copy.export();
                     try (OutputStream output = getContentResolver().openOutputStream(data.getData(), "wt")) {
@@ -652,7 +828,8 @@ public final class MainActivity extends Activity {
                 }
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
-                    if (request == SAVE) message("Плейлист сохранён");
+                    if (request == VIDEO) message("Копия MP4 сохранена");
+                    else if (request == SAVE) message("Плейлист сохранён");
                     else {
                         sync();
                         copy.rate = show.rate;

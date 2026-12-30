@@ -42,9 +42,17 @@ public final class SessionTest extends Activity {
         thread = new HandlerThread("WallpaperDesk test player");
         thread.start();
         worker = new Handler(thread.getLooper());
+        boolean scale = getIntent().getBooleanExtra("scale", false);
         worker.post(() -> {
-            try { exercise(); }
-            catch (Exception | AssertionError e) { finishTest(false, e.toString()); }
+            try {
+                if (scale) {
+                    ScaleTest.run(this);
+                    finishTest(true, "scale · 48 frames per file");
+                } else exercise();
+            } catch (Exception | AssertionError e) {
+                Log.e(TAG, "Test exception", e);
+                finishTest(false, e.toString());
+            }
         });
     }
 
@@ -424,7 +432,7 @@ public final class SessionTest extends Activity {
     private void finishTest(boolean ok, String detail) {
         if (done) return;
         done = true;
-        String result = (ok ? "PASS " : "FAIL ") + detail + " (" + frames + " frames)";
+        String result = (ok ? "PASS " : "FAIL ") + detail + (frames > 0 ? " (" + frames + " frames)" : "");
         Log.i(TAG, result);
         release();
         runOnUiThread(() -> status.setText(result));

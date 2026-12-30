@@ -93,16 +93,27 @@ final class Show {
         AssetFileDescriptor descriptor(Context context) throws IOException {
             AssetFileDescriptor fd = uri.isEmpty()
                     ? context.getAssets().openFd("examples/" + name)
-                    : context.getContentResolver().openAssetFileDescriptor(Uri.parse(uri), "r");
+                    : context.getContentResolver().openAssetFileDescriptor(location(context), "r");
             if (fd == null) throw new IOException("Нет доступа к файлу");
             return fd;
         }
         InputStream open(Context context) throws IOException {
             InputStream stream = uri.isEmpty()
                     ? context.getAssets().open("examples/" + name)
-                    : context.getContentResolver().openInputStream(Uri.parse(uri));
+                    : context.getContentResolver().openInputStream(location(context));
             if (stream == null) throw new IOException("Нет доступа к файлу");
             return stream;
+        }
+        private Uri location(Context context) throws IOException {
+            return uri.startsWith(ScaleJob.PREFIX) ? Uri.fromFile(ScaleJob.file(context, uri)) : Uri.parse(uri);
+        }
+
+        Step withVideo(Step other) {
+            Step next = new Step(other);
+            next.fit = fit;
+            next.minute = minute;
+            next.seconds = seconds;
+            return next;
         }
     }
 

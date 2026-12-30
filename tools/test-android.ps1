@@ -5,6 +5,7 @@ param(
     [ValidateSet('x86','x86_64','armeabi-v7a','arm64-v8a')][string[]]$Abi,
     [string]$Sdk=$env:ANDROID_HOME,
     [int]$Port=5037,
+    [switch]$ScaleTest,
     [string]$TestApk=(Join-Path $PSScriptRoot '../out/android/SessionTest.apk')
 )
 $ErrorActionPreference='Stop'
@@ -14,13 +15,27 @@ function Invoke-DeskTestDevice {
     & $adb -P $Port -s $Serial @args
     if ($LASTEXITCODE) {throw "adb command failed on $Serial"}
 }
-if (!(Test-Path -LiteralPath $TestApk)) { throw 'First run tools/build-android.ps1 -PlayerTest' }
+if (!(Test-Path -LiteralPath $TestApk)) { throw 'First run tools/build-android.ps1 -PlayerTest or -ScaleTest' }
+if ($ScaleTest) {
+    $dir=(New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot "../out/android/scale-$([Guid]::NewGuid())")).FullName
+    $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $TestApk).Path)
+    try {
+        foreach($name in 'scale','rotate') {
+            $item=$archive.GetEntry("assets/examples/$name.mp4")
+            if (!$item) {throw 'Build the test APK with tools/build-android.ps1 -ScaleTest'}
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($item,"$dir/$name.mp4")
+        }
+    } finally { $archive.Dispose() }
+    $digest=ffmpeg -v error -i "$dir/scale.mp4" -vn -acodec copy -f hash -
+    if ($LASTEXITCODE -or $digest -notmatch '^SHA256=[0-9a-f]{64}$') {throw 'Cannot check AAC'}
+}
 $available=(Invoke-DeskTestDevice shell getprop ro.product.cpu.abilist).Trim().Split(',')
 if (!$Abi) {$Abi=@($available[0])}
 foreach ($target in $Abi) {
     if ($target -notin $available) {throw "Device does not support $target"}
     Invoke-DeskTestDevice install --no-streaming -r --abi $target $TestApk
-    Invoke-DeskTestDevice shell am start -W -S -n "$package/io.github.kodkalcor.wallpaperdesk.SessionTest"
+    $extra=if($ScaleTest){@('--ez','scale','true')}else{@()}
+    Invoke-DeskTestDevice shell am start -W -S -n "$package/io.github.kodkalcor.wallpaperdesk.SessionTest" @extra
     $process=(Invoke-DeskTestDevice shell pidof $package).Trim()
     if ($process -notmatch '^\d+$') {throw 'Expected one test process'}
     $wait=[Diagnostics.Stopwatch]::StartNew()
@@ -31,4 +46,24 @@ foreach ($target in $Abi) {
     }
     $state
     if (!(($state -join ' ') -match 'WdSessionTest: PASS')) {throw "Test failed for $target"}
+    if ($ScaleTest) {
+        foreach ($name in 'scale','rotate') {
+            $copy="$dir/$target-$name.mp4"
+            Invoke-DeskTestDevice pull "/sdcard/Android/data/$package/files/$name-copy.mp4" "$copy"
+            $media=ffprobe -v error -of json -show_streams "$copy" | ConvertFrom-Json
+            $video=$media.streams | Where-Object codec_type -eq video
+            $audio=$media.streams | Where-Object codec_type -eq audio
+            if ($LASTEXITCODE -or $video.codec_name -ne 'h264' -or $video.width -ne 640 -or
+                $video.height -ne 360 -or $video.nb_frames -ne 48 -or [double]$video.start_time -gt 0.001 -or
+                [Math]::Abs([double]$video.duration-2) -gt 0.002) {throw "$target $name video stream"}
+            if ($name -eq 'scale') {
+                $hash=ffmpeg -v error -i $copy -vn -acodec copy -f hash -
+                if ($LASTEXITCODE -or $audio.codec_name -ne 'aac' -or [double]$audio.start_time -gt 0.001 -or
+                    [Math]::Abs([double]$audio.duration-2) -gt 0.07 -or $hash -ne $digest) {throw "$target AAC mismatch"}
+            } elseif ($audio -or $video.side_data_list.rotation -ne 90) {throw "$target portrait rotation"}
+            ffmpeg -v error -xerror -i $copy -f null -
+            if ($LASTEXITCODE) {throw "$target $name decode"}
+        }
+        Write-Output "$target 2x, 48 frames, zero start, 90 degree rotation, exact AAC, silent track, reuse and cancellation OK"
+    }
 }

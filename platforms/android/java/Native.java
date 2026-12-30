@@ -30,6 +30,11 @@ final class Native {
     static native int[] follow(long deck, int position, long now, int local, int fade);
     static native byte[][] parse(byte[] source);
     static native String[] catalog(byte[] document, String installed);
+    static native int[] scaleSizes(int w, int h);
+    static native long scaleOpen(int w, int h, int target, int detail, int[] dimensions);
+    static native boolean scaleFrame(long handle, boolean output, java.nio.ByteBuffer y,
+            java.nio.ByteBuffer u, java.nio.ByteBuffer v, int[] layout);
+    static native void scaleClose(long handle);
 
     // Called only by the C23 catalog parser. Use the platform's RSA provider.
     private static boolean verifySignature(byte[] key, byte[] body, byte[] signed) {
