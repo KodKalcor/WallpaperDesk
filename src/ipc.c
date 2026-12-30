@@ -279,7 +279,7 @@ static void issue(WdServer *s,Phase phase)
         ok=ConnectNamedPipe(s->pipe,&s->io);
         if (!ok && GetLastError()==ERROR_PIPE_CONNECTED) ok=TRUE;
     } else {
-        s->timeout=GetTickCount64()+TIMEOUT;
+        s->timeout=wd_clock_ms()+TIMEOUT;
         if (phase==WRITE_REPLY) ok=WriteFile(s->pipe,s->buffer,sizeof(s->buffer),&s->size,&s->io);
         else ok=ReadFile(s->pipe,s->buffer,phase==ACK ? 1u : HEADER*sizeof(Word),&s->size,&s->io);
     }
@@ -321,7 +321,7 @@ void wd_server_pump(WdServer *s)
 {
     if (!s->complete && !GetOverlappedResult(s->pipe,&s->io,&s->size,FALSE)) {
         if (GetLastError()==ERROR_IO_INCOMPLETE) {
-            if (!s->timeout || GetTickCount64()<s->timeout) return;
+            if (!s->timeout || wd_clock_ms()<s->timeout) return;
             cancel(s);
         }
         s->phase=RESET;

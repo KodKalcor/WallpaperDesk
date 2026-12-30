@@ -47,6 +47,12 @@ typedef struct {
 
 void wd_initialize(void);
 int64_t wd_clock(void);
+// All controller deadlines and hidden intervals use the same QPC epoch.
+// Mixing a coarse tick count with video time accumulates rounding errors.
+static inline uint64_t wd_clock_ms(void)
+{
+    return (uint64_t)(wd_clock()/WD_MS_100NS);
+}
 bool wd_copy(WCHAR *dst, size_t cap, const WCHAR *src);
 bool wd_join(WCHAR *out, size_t cap, const WCHAR *dir, const WCHAR *name);
 bool wd_sibling(WCHAR *path, const WCHAR *name);

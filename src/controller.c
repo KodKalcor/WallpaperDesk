@@ -220,7 +220,7 @@ static void failure(Slot *s,HRESULT hr,bool changing)
     wd_child_close(&s->player,false);
     if (++s->failures>=3 || hr==WD_E_MOVED || hr==WD_E_VIDEO || hr==WD_E_DECODER ||
         hr==WD_E_FORMAT || hr==WD_E_TOO_BIG) s->broken=true;
-    else s->retry_at=GetTickCount64()+WD_RETRY_MS;
+    else s->retry_at=wd_clock_ms()+WD_RETRY_MS;
 }
 
 static void restore(int index)
@@ -372,7 +372,7 @@ static void reconcile(int i,uint64_t now)
         } else {
             if (s->kind==WD_VIDEO) wd_child_volume(&s->player,wd_group_volume(current.run));
             wd_child_route(&s->player,current.run,current.retain,fps);
-            if (now-s->player.started>60000) s->failures=0;
+            if (now>s->player.started+60000) s->failures=0;
         }
     }
 
@@ -477,7 +477,7 @@ void wd_refresh(void)
     }
     app.rescan=false;
     wd_rule_apply();
-    uint64_t now=GetTickCount64();
+    uint64_t now=wd_clock_ms();
     bool repeat=false;
     for (int i=0;i<app.count;i++) {
         if (!owner(i)) continue;
@@ -621,7 +621,7 @@ static HRESULT move_list(int i,int direction)
         show->ended=false;
         show->timer=(WdTimer){};
     } else {
-        wd_timer_due(&show->timer,GetTickCount64(),false);
+        wd_timer_due(&show->timer,wd_clock_ms(),false);
         show->preserve=true;
     }
     return queue_step(i,show);
@@ -641,7 +641,7 @@ static void reject_step(Slot *s,HRESULT hr)
         int i=(int)(s-app.slots);
         HRESULT next=queue_step(i,show);
         if (SUCCEEDED(next)) {
-            uint64_t now=GetTickCount64();
+            uint64_t now=wd_clock_ms();
             if (transition) {
                 plan_blend(s,now,early);
                 // A failed asynchronous load may report after Pause. Do not
@@ -653,7 +653,7 @@ static void reject_step(Slot *s,HRESULT hr)
         }
         s->error=next;
     } else free(show);
-    if (s->active && (early || !wd_timer_left(&s->active->timer,GetTickCount64())))
+    if (s->active && (early || !wd_timer_left(&s->active->timer,wd_clock_ms())))
         s->active->ended=true;
 }
 
@@ -703,12 +703,21 @@ static void follow_time(int i,uint64_t now)
         wd_clear_stage(s);
         *hidden=prior;
     }
+    int64_t clock_ms=(int64_t)now;
     if (!hidden->running && !hidden->elapsed) {
         if (!covered || !s->player.shared) return;
         WdChannel *ch=s->player.shared;
-        s->hidden_position=s->kind==WD_VIDEO ?
-            (uint64_t)InterlockedCompareExchange64(&ch->position,0,0)/WD_MS_100NS : 0;
         s->hidden_length=ch->source.duration>0 ? (uint64_t)ch->source.duration/WD_MS_100NS : 0;
+        s->hidden_position=0;
+        if (s->kind==WD_VIDEO && s->hidden_length) {
+            // The displayed PTS is quantized to a frame (and possibly a
+            // lower FPS cap). Reusing it on each hide gradually loses time.
+            int64_t base=InterlockedCompareExchange64(&ch->media_origin_ms,0,0);
+            LONG state=ch->state;
+            s->hidden_position=(state==WD_PLAYING || state==WD_SEEKING) && clock_ms>=base ?
+                (uint64_t)(clock_ms-base)%s->hidden_length :
+                (uint64_t)InterlockedCompareExchange64(&ch->position,0,0)/WD_MS_100NS;
+        }
         s->hidden_left=timed ? wd_timer_left(s->early ? &s->blend.end : &show->timer,now) : 0;
     }
     wd_hidden_clock(hidden,now,covered);
@@ -748,17 +757,18 @@ static void follow_time(int i,uint64_t now)
         }
         if (wd_current(&next->sequence)==wd_current(&show->sequence) &&
             next->sequence.seed==show->sequence.seed &&
-            (s->kind==WD_PHOTO || wd_child_seek(&s->player,seek))) {
+            (s->kind==WD_PHOTO || wd_child_seek(&s->player,seek,clock_ms))) {
             // Same playlist item. A photo is already correct. A resident
             // video can seek without replacing its decoder or its windows.
             *show=*next;
             show->preserve=false;
+            if (timed && !show->ended) wd_timer_due(&show->timer,now,true);
             free(next);
             *hidden=(WdHidden){};
             return;
         }
         hr=queue_step(i,next);
-    } else if (wd_child_seek(&s->player,seek)) {
+    } else if (wd_child_seek(&s->player,seek,clock_ms)) {
         *hidden=(WdHidden){};
         return;
     } else hr=assign(i,s->saved);
@@ -781,10 +791,11 @@ static void playlist_tick(int i,uint64_t now)
         show->ended=true;
         return;
     }
-    bool running=!s->pending && s->player.process && s->player.shared->state==WD_PLAYING &&
-                 wd_route_for(app.links,i,WD_VIDEO,true,now,false).run!=0;
-    if (!running) {
-        wd_timer_due(&show->timer,now,false);
+    bool visible=!s->pending && s->player.process && wd_route_for(app.links,i,WD_VIDEO,true,now,false).run!=0;
+    if (!visible || s->player.shared->state!=WD_PLAYING) {
+        // A visible in-place seek is already on the playlist clock. Wait
+        // for its status event before trying to prepare a second decoder.
+        if (!visible) wd_timer_due(&show->timer,now,false);
         return;
     }
     HRESULT hr=S_OK;
@@ -841,7 +852,7 @@ static void status(WdStatus *r,HRESULT result)
             a->playlist=s->active->list.info.id;
             a->position=1u+(unsigned)wd_current(&s->active->sequence);
             a->steps=s->active->list.info.count;
-            a->remaining=wd_timer_left(s->early ? &s->blend.end : &s->active->timer,GetTickCount64());
+            a->remaining=wd_timer_left(s->early ? &s->blend.end : &s->active->timer,wd_clock_ms());
             a->ended=s->active->ended;
         }
         if (s->queued && !s->early) a->queued_list=s->queued->list.info.id;
@@ -992,7 +1003,7 @@ static HRESULT execute(const WdCommand *c)
     case WD_NEXT: {
         if (app.slots[i].active) {
             HRESULT hr=move_list(i,c->op==WD_NEXT ? 1 : -1);
-            if (SUCCEEDED(hr)) plan_blend(&app.slots[i],GetTickCount64(),false);
+            if (SUCCEEDED(hr)) plan_blend(&app.slots[i],wd_clock_ms(),false);
             return hr;
         }
         if (c->op==WD_PREVIOUS) return WD_E_REJECT;
@@ -1268,7 +1279,8 @@ static void loop(void)
                     sooner(&deadline,s->stage.started+WD_READY_MS+1);
             }
             sooner(&deadline,s->blend_wake);
-            if (s->active && s->active->timer.running && !s->pending && !s->active->ended) {
+            if (s->active && s->active->timer.running && !s->pending && !s->active->ended &&
+                s->player.shared && s->player.shared->state==WD_PLAYING) {
                 unsigned lead=preroll(s);
                 uint64_t end=s->active->timer.deadline;
                 sooner(&deadline,end>lead ? end-lead : 1);
@@ -1276,7 +1288,7 @@ static void loop(void)
             if (s->retry_at && (s->pending || (s->decision.action==WD_RUN && !s->broken)))
                 sooner(&deadline,s->retry_at);
         }
-        uint64_t now=GetTickCount64();
+        uint64_t now=wd_clock_ms();
         DWORD timeout=deadline ? (deadline>now ? (DWORD)(deadline-now) : 0u) : INFINITE;
         DWORD result=MsgWaitForMultipleObjectsEx(n,events,timeout,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         if (result==WAIT_FAILED) break;
@@ -1288,7 +1300,7 @@ static void loop(void)
             }
         } else if (result==WAIT_OBJECT_0) wd_server_pump(app.server);
         else if (result==WAIT_TIMEOUT) {
-            if (wd_server_timeout(app.server) && GetTickCount64()>=wd_server_timeout(app.server))
+            if (wd_server_timeout(app.server) && wd_clock_ms()>=wd_server_timeout(app.server))
                 wd_server_pump(app.server);
             app.refresh=true;
         } else if (app.updater && result==WAIT_OBJECT_0+upgrade_index) {
@@ -1333,7 +1345,7 @@ static int start(HINSTANCE instance,bool silent,bool safe)
     tray(NIM_ADD);
     if (completed_token && !app.headless) {
         app.upgrade.view.state=completed_ok ? WD_UP_DONE : WD_UP_FAILED;
-        app.check_at=app.prefs.updates==WD_UPDATE_MANUAL ? 0 : GetTickCount64()+1000ULL*WD_CHECK_INTERVAL;
+        app.check_at=app.prefs.updates==WD_UPDATE_MANUAL ? 0 : wd_clock_ms()+1000ULL*WD_CHECK_INTERVAL;
         SetTimer(app.window,TIMER_CLEAN,2500,nullptr);
         NOTIFYICONDATAW notice={.cbSize=sizeof(notice),.hWnd=app.window,.uID=ID_TRAY,
             .uFlags=NIF_INFO,.dwInfoFlags=completed_ok ? NIIF_INFO : NIIF_WARNING};

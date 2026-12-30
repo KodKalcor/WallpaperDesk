@@ -302,8 +302,12 @@ static HRESULT advance(Host *p)
         int fps=p->cadence.fps;
         if (p->seeking) {
             // Until this sample arrives, the last frame and both swap
-            // chains stay intact. Restart video, cadence and sound together.
-            p->origin=wd_clock()-p->pts;
+            // chains stay intact. Preserve the fraction of a frame and the
+            // time spent seeking. A slow reader is bounded by the same late
+            // frame policy as normal playback below.
+            int64_t target=InterlockedCompareExchange64(&p->ch->media_origin_ms,0,0)*WD_MS_100NS;
+            int64_t latest=wd_clock()-p->pts;
+            p->origin=target<latest ? target : latest;
             p->cadence=(WdCadence){};
             if (p->timings) p->timings->previous=0;
         }
@@ -430,6 +434,8 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             if (FAILED(hr)) return hr;
             p->paused_at=wd_clock();
             p->origin=p->paused_at-p->pts;
+            if (ch->resume_at>p->pts && ch->resume_at-p->pts<WD_SECOND/4)
+                p->origin=p->paused_at-ch->resume_at;
             ch->first_position=wd_video_position(p->video);
             InterlockedExchange64(&ch->position,ch->first_position);
             InterlockedExchange64(&ch->last_pts,p->pts);
@@ -462,6 +468,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             if (p->cadence.fps!=fps) wd_frame_due(p->pts,fps,&p->cadence);
             if (current!=WD_SHOW) {
                 p->origin+=wd_clock()-p->paused_at;
+                if (!p->seeking) InterlockedExchange64(&ch->media_origin_ms,p->origin/WD_MS_100NS);
                 if (ch->mode==WD_MODE_TEST) ((WdTimings *)(ch+1))->previous=wd_clock();
                 if (p->armed) hr=advance(p);
             } else if (result==WAIT_OBJECT_0+1) hr=advance(p);

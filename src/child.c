@@ -69,7 +69,7 @@ HRESULT wd_child_open(WdChild *c,HANDLE job,const WdSource *s,WdLaunch o)
         (o.active&~o.group.mask) || (o.group.mode==WD_SINGLE && (o.group.mask&(o.group.mask-1u))) ||
         (o.group.mode!=WD_SINGLE && (o.mode==WD_MODE_PROBE || o.mode==WD_MODE_PREVIEW))) return E_INVALIDARG;
     unsigned active=o.active ? o.active : o.group.mask;
-    *c=(WdChild){.started=GetTickCount64()};
+    *c=(WdChild){.started=wd_clock_ms()};
     SECURITY_ATTRIBUTES sa={sizeof(sa),nullptr,TRUE};
     DWORD size=wd_channel_size(o.mode);
     HANDLE mapping=CreateFileMappingW(INVALID_HANDLE_VALUE,&sa,PAGE_READWRITE,0,size,nullptr);
@@ -124,7 +124,7 @@ static void control(WdChild *c,LONG route)
     if (InterlockedExchange(&c->shared->control,route)!=route) SetEvent(c->control);
 }
 
-bool wd_child_seek(WdChild *c,uint64_t milliseconds)
+bool wd_child_seek(WdChild *c,uint64_t milliseconds,int64_t clock_ms)
 {
     WdChannel *ch=c->shared;
     if (!ch || ch->state!=WD_FROZEN || (ch->control&255)!=WD_FREEZE || ch->source.kind!=WD_VIDEO ||
@@ -132,6 +132,7 @@ bool wd_child_seek(WdChild *c,uint64_t milliseconds)
         milliseconds>=(uint64_t)ch->source.duration/WD_MS_100NS) return false;
     // The following route change signals the host, after the volume and
     // requested position have both been written. No extra wake is needed.
+    InterlockedExchange64(&ch->media_origin_ms,clock_ms-(int64_t)milliseconds);
     InterlockedExchange(&ch->seek_ms_plus_one,(LONG)milliseconds+1);
     return true;
 }

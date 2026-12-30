@@ -337,7 +337,7 @@ void wd_layout_pump(uint64_t now)
             continue;
         }
         if (wd_failed(&s->stage,&hr)) { wd_layout_cancel(hr); return; }
-        if (now-s->stage.started>WD_READY_MS) { wd_layout_cancel(WD_E_TIMEOUT); return; }
+        if (now>s->stage.started+WD_READY_MS) { wd_layout_cancel(WD_E_TIMEOUT); return; }
         if (s->stage.shared->state!=WD_PREPARED && s->stage.shared->state!=WD_PLAYING) waiting=true;
     }
     if (waiting || (assigned && !runnable && (!change->temporary || app.manual==WD_PAUSE))) return;

@@ -50,13 +50,13 @@ static DWORD WINAPI run_task(void *arg)
 
 void wd_upgrade_schedule(void)
 {
-    app.check_at=app.headless || app.prefs.updates==WD_UPDATE_MANUAL ? 0 : GetTickCount64()+20000;
+    app.check_at=app.headless || app.prefs.updates==WD_UPDATE_MANUAL ? 0 : wd_clock_ms()+20000;
 }
 
 static void later(void)
 {
     app.check_at=app.headless || app.prefs.updates==WD_UPDATE_MANUAL ? 0 :
-        GetTickCount64()+1000ULL*WD_CHECK_INTERVAL;
+        wd_clock_ms()+1000ULL*WD_CHECK_INTERVAL;
 }
 
 HRESULT wd_upgrade_command(WdOperation op,bool user)
@@ -107,10 +107,10 @@ void wd_upgrade_tick(void)
     if (app.headless || app.updater || app.ending || app.prefs.updates==WD_UPDATE_MANUAL) return;
     bool wait=app.safe || app.sleeping || app.locked || app.disconnected || app.display_off ||
               app.fullscreen || app.change || app.saver;
-    bool due=app.check_at && GetTickCount64()>=app.check_at;
+    bool due=app.check_at && wd_clock_ms()>=app.check_at;
     if (due) later();
     if (wait) {
-        if (due) app.check_at=GetTickCount64()+300000;
+        if (due) app.check_at=wd_clock_ms()+300000;
         return;
     }
     WdUpgradeState state=app.upgrade.view.state;

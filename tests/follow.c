@@ -3,7 +3,8 @@
 #include <stdlib.h>
 
 // Two real playback hosts, isolated controller and simulated visibility.
-// Only the long gaps are injected. Neither desktop nor system time changes.
+// The real-time and repeated modes do not inject time. Neither the system
+// clock nor desktop is changed, even in the accelerated long-gap tests.
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"follow:%d %s (error %lx)\n", \
     __LINE__,#x,(DWORD)s->error); goto done; } } while (0)
 static Slot *const s=&app.slots[0];
@@ -80,7 +81,7 @@ static bool seek_latency(int64_t id,unsigned rounds)
         // Use the entire clip, including non-keyframes and loop boundaries.
         uint64_t wanted=(73+1637u*i)%(s->hidden_length-90);
         s->hidden.elapsed=s->hidden_length*2+wanted-(s->hidden_position%s->hidden_length);
-        s->hidden.since=GetTickCount64();
+        s->hidden.since=wd_clock_ms();
         int64_t begin=wd_clock();
         hide(false);
         if (!wait_for(id,false)) return false;
@@ -102,10 +103,105 @@ static bool seek_latency(int64_t id,unsigned rounds)
     return kept==rounds;
 }
 
+// Exercise the user's timeline with actual elapsed time and two real
+// decoders. Only the two monitors' visibility flags are simulated. Do not
+// write to the hidden clock or accelerate the transition.
+static bool elapsed_return(int64_t a,int64_t b)
+{
+    bool ok=false;
+    app.prefs.unload_seconds=0;
+    HANDLE resident=s->player.process;
+    hide(true);
+    CHECK(s->hidden.running && s->hidden_left>10000);
+    uint64_t before=GetTickCount64(),origin=s->hidden_position;
+    Sleep(2000);
+    uint64_t gap=GetTickCount64()-before;
+    hide(false);
+    CHECK(wait_for(a,false));
+    CHECK(resident==s->player.process && llabs(first(&s->player)-(int64_t)(origin+gap))<95);
+    printf("Real gap %llu ms, same decoder, wanted %llu got %lld ms\n",
+           (unsigned long long)gap,(unsigned long long)(origin+gap),first(&s->player));
+
+    app.prefs.unload_seconds=1;
+    for (unsigned i=0;i<2;i++) {
+        hide(true);
+        CHECK(s->hidden.running && s->hidden_left>(i ? 1300u : 4400u));
+        uint64_t left=s->hidden_left;
+        uint64_t when=GetTickCount64()+(i ? left+1200 : left-2500);
+        Sleep(1150);
+        wd_refresh();
+        CHECK(!s->player.process && !s->stage.process && s->hidden.running);
+        uint64_t now=GetTickCount64();
+        if (now<when) Sleep((DWORD)(when-now));
+        int64_t late=(int64_t)GetTickCount64()-(int64_t)when;
+        hide(false);
+        CHECK(wait_for(i ? b : a,!i));
+        if (!i) {
+            printf("Real return during fade %lld + %lld ms, opacity %ld/255\n",
+                   first(&s->player),first(&s->stage),s->stage.shared->opacity);
+            CHECK(llabs(first(&s->player)-9500-late)<110 && llabs(first(&s->stage)-2500-late)<110);
+            CHECK(s->stage.shared->opacity>=118 && s->stage.shared->opacity<165);
+        } else {
+            printf("Real return after boundary %lld ms, group on clip B\n",first(&s->player));
+            CHECK(llabs(first(&s->player)-6200-late)<110 && wd_current(&s->active->sequence)==1);
+            CHECK(wd_list_playing(app.db,app.displays[1].key).position==1);
+        }
+    }
+    ok=true;
+done:
+    return ok;
+}
+
+static int64_t circular_error(int64_t value,int64_t reference,int64_t period)
+{
+    int64_t diff=(value-reference)%period;
+    return diff>period/2 ? diff-period : diff<-period/2 ? diff+period : diff;
+}
+
+static bool repeated_return(int64_t id,unsigned rounds)
+{
+    bool ok=false;
+    app.prefs.unload_seconds=0;
+    HANDLE resident=s->player.process;
+    WdChannel *ch=s->player.shared;
+    int64_t period=ch->source.duration/WD_MS_100NS;
+    CHECK(period>400 && ch->source.fps1000>0);
+    int64_t initial=InterlockedCompareExchange64(&ch->position,0,0)/WD_MS_100NS;
+    int64_t frame=1000000/ch->source.fps1000+1;
+    uint64_t deadline=s->active ? s->active->timer.deadline : 0;
+    int64_t anchor=wd_clock(),waiting=0,peak=0,late=0,error=0,worst=0;
+    for (unsigned i=0;i<rounds;i++) {
+        Sleep(112+(i*29)%110);
+        hide(true);
+        Sleep(157+(i*43)%137);
+        CHECK(s->player.process==resident && s->hidden.running && ch->state==WD_FROZEN);
+        int64_t opened=wd_clock();
+        int64_t target=initial+(opened-anchor)/WD_MS_100NS;
+        hide(false);
+        CHECK(wait_for(id,false) && s->player.process==resident);
+        int64_t restored=wd_clock();
+        error=circular_error(first(&s->player),target,period);
+        if (deadline) {
+            CHECK(s->active && s->active->timer.running);
+            late=(int64_t)s->active->timer.deadline-(int64_t)deadline;
+            if (llabs(late)>worst) worst=llabs(late);
+        }
+        if (llabs(error)>peak) peak=llabs(error);
+        waiting+=restored-opened;
+        if ((i+1)%10==0 || i+1==rounds)
+            printf("Real resume %u, wall error %lld ms (peak %lld), deadline error %lld ms (peak %lld), waits %.1f ms\n",
+                   i+1,error,peak,late,worst,(double)waiting/WD_MS_100NS);
+    }
+    CHECK(peak<=frame+50 && worst<=5);
+    ok=true;
+done:
+    return ok;
+}
+
 int wmain(int argc,WCHAR **argv)
 {
     wd_initialize();
-    if ((argc!=4 && argc!=5 && argc!=6) || !GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0) ||
+    if (argc<4 || argc>7 || !GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0) ||
         FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 2;
     int result=1;
     app.headless=true;
@@ -115,20 +211,36 @@ int wmain(int argc,WCHAR **argv)
     for (int i=0;i<2;i++) app.links[i]=(Link){.owner=i,.members=1u<<i};
     app.prefs=wd_defaults();
     app.prefs.unload_seconds=1;
-    bool benchmark=argc==4 && !wcscmp(argv[1],L"--measure");
-    bool audio=argc==6 && !wcscmp(argv[5],L"--silent-track");
+    bool timed=argc>=4 && !wcscmp(argv[1],L"--repeat-list");
+    bool repeat=timed || (argc>=4 && !wcscmp(argv[1],L"--repeat"));
+    bool benchmark=repeat || (argc==4 && !wcscmp(argv[1],L"--measure"));
+    bool audio=false,realtime=false;
+    for (int i=benchmark ? 4 : 5;i<argc;i++) {
+        if (!wcscmp(argv[i],L"--silent-track")) audio=true;
+        else if (!wcscmp(argv[i],L"--realtime")) realtime=true;
+        else goto done;
+    }
     if (audio) { app.prefs.sound=true; app.prefs.volume=50; }
     app.db=wd_store_open();
     app.job=wd_job();
     CHECK(app.db && app.job && app.prefs.sync_hidden);
     int64_t a=import(argv[benchmark ? 2 : 1]);
     CHECK(a);
-    CHECK(command((WdCommand){.op=WD_GROUP,.members=3,.layout=WD_SPAN,.asset={.id=a}}));
+    if (timed) {
+        WdPlaylist plan={.info={.name=L"Частые скрытия",.count=2,.mode=WD_LOOP},
+            .steps={{a,1800,0,WD_COVER},{a,60,0,WD_CONTAIN}}};
+        CHECK(wd_list_save(app.db,&plan)==S_OK);
+        CHECK(command((WdCommand){.op=WD_GROUP,.members=3,.layout=WD_SPAN,.list=true,.asset={.id=plan.info.id}}));
+    } else CHECK(command((WdCommand){.op=WD_GROUP,.members=3,.layout=WD_SPAN,.asset={.id=a}}));
     CHECK(wait_for(a,false));
+    if (timed) {
+        wd_refresh(); // A just-committed group is armed on the next event.
+        CHECK(s->active && s->active->timer.running);
+    }
     if (argc>=5 || benchmark) {
         unsigned long rounds=wcstoul(argv[benchmark ? 3 : 4],nullptr,10);
         CHECK(rounds<=1000);
-        if (rounds) CHECK(seek_latency(a,(unsigned)rounds));
+        if (rounds) CHECK(repeat ? repeated_return(a,(unsigned)rounds) : seek_latency(a,(unsigned)rounds));
         if (benchmark) { CHECK(rounds); result=0; goto done; }
     }
     HANDLE original=s->player.process;
@@ -171,6 +283,11 @@ int wmain(int argc,WCHAR **argv)
     CHECK(wd_list_save(app.db,&list)==S_OK);
     CHECK(command((WdCommand){.op=WD_PLAY_LIST,.asset={.id=list.info.id}}) && wait_for(a,false));
     CHECK(s->active && s->active->list.media_ms[0]==12000 && s->active->list.media_ms[1]==12000);
+    if (realtime) {
+        CHECK(elapsed_return(a,b));
+        result=0;
+        goto done;
+    }
     hide(true);
     Sleep(1100);
     wd_refresh();
@@ -178,7 +295,7 @@ int wmain(int argc,WCHAR **argv)
     // Reappear 1.2 s after the end of clip A. Five seconds of B have
     // already played in the dissolve, so the first frame should be at 6.2 s.
     s->hidden.elapsed=s->hidden_left+1200;
-    s->hidden.since=GetTickCount64();
+    s->hidden.since=wd_clock_ms();
     hide(false);
     CHECK(wait_for(b,false));
     CHECK(llabs(first(&s->player)-6200)<90 && wd_current(&s->active->sequence)==1);
@@ -189,7 +306,7 @@ int wmain(int argc,WCHAR **argv)
     // Cross B and the photo, then jump back to the middle of A -> B.
     // The full repeated period is 12+12+6 - (5+3+3) = 19 seconds.
     s->hidden.elapsed=s->hidden_left+3000+6500+19000ULL*1234;
-    s->hidden.since=GetTickCount64();
+    s->hidden.since=wd_clock_ms();
     hide(false);
     CHECK(wait_for(a,true));
     printf("Mid-transition restore %lld + %lld ms, opacity %ld/255\n",
@@ -200,14 +317,14 @@ int wmain(int argc,WCHAR **argv)
     Sleep(220);
     CHECK(s->hidden.running);
     s->hidden.elapsed=3000;
-    s->hidden.since=GetTickCount64();
+    s->hidden.since=wd_clock_ms();
     hide(false);
     CHECK(wait_for(b,false));
     CHECK(first(&s->player)>=5440 && first(&s->player)<5900);
     // Crossing several entries never starts those intermediate decoders.
     hide(true);
     s->hidden.elapsed=s->hidden_left+1000;
-    s->hidden.since=GetTickCount64();
+    s->hidden.since=wd_clock_ms();
     hide(false);
     CHECK(wait_for(still,true));
     CHECK(s->stage.shared->source.id==a && llabs(first(&s->stage)-1000)<90);

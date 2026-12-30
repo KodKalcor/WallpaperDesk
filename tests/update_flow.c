@@ -37,7 +37,7 @@ static int check_flow(const WCHAR *catalog,bool portable)
     }
     app.prefs.updates=WD_UPDATE_ASK;
     wd_upgrade_schedule();
-    CHECK(app.check_at>GetTickCount64());
+    CHECK(app.check_at>wd_clock_ms());
     wd_upgrade_tick();
     CHECK(!app.updater && !job->token && job->view.state==WD_UP_OFFER);
     CHECK(FAILED(wd_upgrade_command(WD_INSTALL_UPDATE,true)));
