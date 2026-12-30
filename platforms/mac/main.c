@@ -1,5 +1,6 @@
 #include "desk.h"
 #include "release.h"
+#include "updates.h"
 #include "export.h"
 #include <signal.h>
 #include <stddef.h>
@@ -271,7 +272,9 @@ static void window_event(Obj self,Sel selector,Obj note)
 static bool close_window(Obj self,Sel selector,Obj window)
 {
     (void)self; (void)selector;
-    if (window==mac.window) {
+    if (window==mac.info_window) mac_info_command(CLOSE_INFO);
+    else if (window==mac.window) {
+        mac_info_command(CLOSE_INFO);
         PUT(window,"orderOut:",nullptr);
         (void)A1(bool,mac.app,"setActivationPolicy:",long,1);
     } else {
@@ -295,6 +298,7 @@ static void global_event(Obj self,Sel selector,Obj note)
     if (selector==SEL("light:")) mac.screen_sleep=false;
     if (selector==SEL("lock:")) mac.locked=true;
     if (selector==SEL("unlock:")) mac.locked=false;
+    if (selector!=SEL("ended:") && selector!=SEL("failed:")) mac_update_activity();
     for (unsigned i=0;i<=WD_MAX_OUTPUTS;i++) {
         MacHost *host=&mac.hosts[i];
         if (!host->window) continue;
@@ -344,6 +348,7 @@ static void clicked(Obj self,Sel selector,Obj sender)
 {
     (void)self; (void)selector;
     long code=A0(long,sender,"tag");
+    if (code>=ABOUT && code<=CLOSE_INFO) { mac_info_command(code); return; }
     switch (code) {
         case EDITOR: case NEXT: case PREVIOUS: case MUTE: case PAUSE: case QUIT: case STOP: case STOP_ALL:
             control(code);
@@ -389,6 +394,9 @@ static void menus(void)
     PUT(bar,"addItem:",first);
     PUT(bar,"addItem:",second);
     PUT(mac.app,"setMainMenu:",bar);
+    menu_entry(application,"О программе","",ABOUT,"command:");
+    menu_entry(application,"Обновления…","",UPDATES,"command:");
+    PUT(application,"addItem:",GET(CLS("NSMenuItem"),"separatorItem"));
     menu_entry(application,"Редактор","o",EDITOR,"command:");
     menu_entry(application,"Закрыть окно","w",0,"performClose:");
     menu_entry(application,"Завершить WallpaperDesk","q",QUIT,"command:");
@@ -403,6 +411,8 @@ static void menus(void)
     PUT(mac.status_icon,"setTitle:",wd_string("WallpaperDesk"));
     Obj menu=NEW("NSMenu");
     menu_entry(menu,"Редактор…","",EDITOR,"command:");
+    menu_entry(menu,"О программе","",ABOUT,"command:");
+    menu_entry(menu,"Обновления…","",UPDATES,"command:");
     PUT(menu,"addItem:",GET(CLS("NSMenuItem"),"separatorItem"));
     menu_entry(menu,"Пауза / Продолжить","",PAUSE,"command:");
     menu_entry(menu,"Предыдущий шаг","",PREVIOUS,"command:");
@@ -450,6 +460,7 @@ static void launched(Obj self,Sel selector,Obj note)
 static void terminating(Obj self,Sel selector,Obj notification)
 {
     (void)self; (void)selector; (void)notification;
+    wd_updates_active(false,nullptr);
     mac_cancel_export();
 }
 

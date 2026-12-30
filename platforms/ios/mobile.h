@@ -6,15 +6,19 @@
 // background image decode can still finish after a scene has disconnected.
 enum MobileCommand {
     EXAMPLES,PREVIOUS,PAUSE,NEXT,EXPAND,ADD,OPEN,EXPORT,ORDER,
-    UP,DOWN,REPEAT,REMOVE,APPLY,SHARE,VOLUME,NEW_LIST,UNLOAD_AFTER,FADE,SYNC_HIDDEN,COUNT
+    UP,DOWN,REPEAT,REMOVE,APPLY,SHARE,VOLUME,NEW_LIST,UNLOAD_AFTER,FADE,SYNC_HIDDEN,
+    ABOUT,UPDATES,AUTHOR,PUBLISHER,CODE,RELEASES,UPDATE_MODE,UPDATE_GO,UPDATE_LATER,
+    UPDATE_YES,UPDATE_NO,COUNT
 };
 typedef struct {
     Obj scene,window,controller,root,delegate;
     Obj title,preview,status,scroll,list,header,caption,credit,level,hint;
     Obj controls[COUNT],seconds,time,fit,unload,fade,sync;
+    Obj version,about,policy,result;
     Obj documents,examples,current;
     WdOptions draft;
     unsigned row;
+    int information;
     bool active,paused,expanded,picking_plan,connected,busy,typing;
 } Mobile;
 
@@ -34,6 +38,7 @@ void mobile_refresh(unsigned index);
 void mobile_size(void);
 void mobile_run(bool remember);
 void mobile_activity(void);
+void mobile_updates_active(void);
 void mobile_choose(bool plan);
 void mobile_share(bool frame);
 void mobile_picked(Obj self,Sel selector,Obj picker,Obj urls);

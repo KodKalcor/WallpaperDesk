@@ -556,8 +556,10 @@ static void create_editor(void)
     mac.draft.auto_pause=!A1(bool,prefs,"boolForKey:",Obj,wd_string("keepPlaying"));
     mac.window=mac_window(box(0,0,856,604),1|2|4,"WallpaperDesk");
     ACTION(mac.window,"center");
-    label("WallpaperDesk",box(24,550,300,32),24,true);
-    label("Разработчик — KodKalcor   ·   Издатель — VARNETH INTERACTIVE",box(362,558,470,18),12,false);
+    label("WallpaperDesk",box(24,564,300,32),24,true);
+    label("Разработчик — KodKalcor   ·   Издатель — VARNETH INTERACTIVE",box(24,545,480,18),12,false);
+    button("О программе",ABOUT,box(513,551,142,34));
+    mac.updates=button("Обновления",UPDATES,box(659,551,176,34));
     button("Добавить…",ADD_FILES,box(19,506,123,32));
     button("Открыть…",IMPORT_FILE,box(141,506,118,32));
     button("Сохранить…",EXPORT_FILE,box(257,506,130,32));
@@ -641,6 +643,7 @@ void mac_show(void)
     mac.interactive=true;
     (void)A1(bool,mac.app,"setActivationPolicy:",long,0);
     if (!mac.window) create_editor();
+    mac_update_activity();
     FLAG(mac.app,"activateIgnoringOtherApps:",true);
     PUT(mac.window,"makeKeyAndOrderFront:",nullptr);
 }

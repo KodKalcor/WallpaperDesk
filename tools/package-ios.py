@@ -15,7 +15,7 @@ icon = assets + "/AppIcon.appiconset"
 sources = {
     "src": "core playlist deck plan update",
     "platforms/posix": "options local release",
-    "platforms/apple": "album native stage net",
+    "platforms/apple": "album native stage net updates",
     "platforms/ios": "main editor files share",
 }
 code = [f"{folder}/{name}.c" for folder, names in sources.items() for name in names.split()]

@@ -126,6 +126,7 @@ static void scene_event(Obj self,Sel cmd,Obj scene)
 {
     if (scene!=ui.scene || !ui.connected || self!=ui.delegate) return;
     ui.active=cmd==SEL("sceneDidBecomeActive:");
+    mobile_updates_active();
     mobile_activity();
     if (cmd==SEL("sceneDidEnterBackground:")) stage_background(&stage);
     if (cmd!=SEL("sceneDidDisconnect:")) return;

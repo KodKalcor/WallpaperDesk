@@ -26,13 +26,20 @@ if(BUILD_TESTING)
         target_include_directories(wd_stage_test PRIVATE tests/apple platforms/apple platforms/posix)
         target_link_libraries(wd_stage_test PRIVATE wd_core)
         add_test(NAME stage_simulation COMMAND wd_stage_test)
+        foreach(platform mac ios)
+            add_executable(wd_${platform}_approvals tests/apple/approvals.c)
+            target_include_directories(wd_${platform}_approvals PRIVATE tests/apple platforms/apple platforms/posix)
+            target_link_libraries(wd_${platform}_approvals PRIVATE wd_core)
+            add_test(NAME ${platform}_approvals COMMAND wd_${platform}_approvals)
+        endforeach()
+        target_compile_definitions(wd_ios_approvals PRIVATE WD_IOS=1)
     endif()
 endif()
 
 if(NOT WIN32)
     if(APPLE)
         add_library(wd_apple STATIC platforms/posix/options.c platforms/apple/album.c
-            platforms/apple/native.c platforms/apple/stage.c platforms/apple/net.c
+            platforms/apple/native.c platforms/apple/stage.c platforms/apple/net.c platforms/apple/updates.c
             platforms/posix/local.c platforms/posix/release.c)
         target_include_directories(wd_apple PUBLIC platforms/posix platforms/apple)
         target_link_libraries(wd_apple PUBLIC wd_core)
@@ -43,7 +50,7 @@ if(NOT WIN32)
             set_source_files_properties(${WD_EXAMPLES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/examples)
             set_source_files_properties(res/WallpaperDesk.icns LICENSE PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
             add_executable(wallpaperdesk MACOSX_BUNDLE platforms/mac/main.c platforms/mac/editor.c
-                res/WallpaperDesk.icns LICENSE ${WD_EXAMPLES})
+                platforms/mac/info.c res/WallpaperDesk.icns LICENSE ${WD_EXAMPLES})
             set_target_properties(wallpaperdesk PROPERTIES OUTPUT_NAME WallpaperDesk
                 MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/macos-Info.plist"
                 XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "io.github.kodkalcor.wallpaperdesk")

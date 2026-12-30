@@ -1,4 +1,6 @@
 #include "mobile.h"
+#include "updates.h"
+#include "update.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -94,6 +96,37 @@ static const int fades[]={0,1000,2000,3000,5000,10000};
 enum { FADE_COUNT=sizeof(fades)/sizeof(*fades) };
 enum { DELAY_COUNT=sizeof(delays)/sizeof(*delays) };
 
+static void display_update(const WdUpdateView *view,const char *path)
+{
+    if (!ui.connected || !ui.active) return;
+    A2(void,ui.controls[UPDATES],"setTitle:forState:",Obj,
+        wd_string(view->available ? "Есть обновление" : "Обновления"),unsigned long,0);
+    if (ui.information!=UPDATES) return;
+    A1(void,ui.controls[UPDATE_MODE],"setSelectedSegmentIndex:",long,view->mode);
+    FLAG(ui.controls[UPDATE_MODE],"setEnabled:",!view->busy && !view->confirming);
+    PUT(ui.policy,"setText:",wd_string(view->description));
+    PUT(ui.result,"setText:",wd_string(view->status));
+    A2(void,ui.controls[UPDATE_GO],"setTitle:forState:",Obj,wd_string(view->action),unsigned long,0);
+    A2(void,ui.controls[UPDATE_YES],"setTitle:forState:",Obj,wd_string(view->accept),unsigned long,0);
+    FLAG(ui.controls[UPDATE_GO],"setEnabled:",!view->confirming);
+    FLAG(ui.controls[UPDATE_LATER],"setHidden:",!view->available || view->confirming);
+    FLAG(ui.controls[UPDATE_YES],"setHidden:",!view->confirming);
+    FLAG(ui.controls[UPDATE_NO],"setHidden:",!view->confirming);
+    if (path && !ui.expanded && !GET(ui.controller,"presentedViewController")) {
+        Obj urls=A1(Obj,CLS("NSArray"),"arrayWithObject:",Obj,wd_file_url(path));
+        Obj picker=A2(Obj,GET(CLS("UIDocumentPickerViewController"),"alloc"),
+                      "initForExportingURLs:asCopy:",Obj,urls,bool,true);
+        if (!picker) { mobile_message("Не удалось открыть «Файлы»."); return; }
+        A3(void,ui.controller,"presentViewController:animated:completion:",Obj,picker,bool,true,Obj,nullptr);
+        wd_drop(picker);
+    }
+}
+
+void mobile_updates_active(void)
+{
+    wd_updates_active(ui.connected && ui.active,display_update);
+}
+
 void mobile_editor(void)
 {
     PUT(ui.root,"setBackgroundColor:",color("systemBackgroundColor"));
@@ -178,6 +211,28 @@ void mobile_editor(void)
     A1(void,ui.hint,"setNumberOfLines:",long,3);
     ui.credit=label(ui.scroll,"Разработчик — KodKalcor\nИздатель — VARNETH INTERACTIVE",13,false);
     A1(void,ui.credit,"setNumberOfLines:",long,2);
+    button(ui.scroll,ABOUT,"О программе");
+    button(ui.scroll,UPDATES,"Обновления");
+    ui.version=label(ui.scroll,"WallpaperDesk " WD_VERSION "   ·   iOS и iPadOS",17,true);
+    ui.about=label(ui.scroll,"Плейлисты с фото и видео. Сохраните кадр для установки в настройках обоев.\n\n"
+                   "© 2026 KodKalcor   ·   Лицензия MIT",14,false);
+    A1(void,ui.about,"setNumberOfLines:",long,0);
+    button(ui.scroll,AUTHOR,"Разработчик · KodKalcor");
+    button(ui.scroll,PUBLISHER,"Издатель · VARNETH INTERACTIVE");
+    button(ui.scroll,CODE,"Исходный код и лицензия");
+    button(ui.scroll,RELEASES,"История версий на GitHub");
+    const char *update_modes[]={"Спросить","Авто","Вручную"};
+    static_assert(sizeof(update_modes)/sizeof(*update_modes)==WD_UPDATE_COUNT);
+    bind(segments(update_modes,WD_UPDATE_COUNT),UPDATE_MODE,true);
+    PUT(ui.controls[UPDATE_MODE],"setAccessibilityLabel:",wd_string("Проверка обновлений"));
+    ui.policy=label(ui.scroll,"",14,false);
+    ui.result=label(ui.scroll,"",14,false);
+    A1(void,ui.policy,"setNumberOfLines:",long,0);
+    A1(void,ui.result,"setNumberOfLines:",long,0);
+    button(ui.scroll,UPDATE_GO,"Проверить сейчас");
+    button(ui.scroll,UPDATE_LATER,"Позже");
+    button(ui.scroll,UPDATE_YES,"Подтвердить");
+    button(ui.scroll,UPDATE_NO,"Отмена");
 }
 
 static void frame(Obj view,double x,double y,double w,double h)
@@ -251,7 +306,30 @@ void mobile_size(void)
     row(APPLY,2,0,808,content);
     frame(ui.hint,0,862,content,58);
     frame(ui.credit,0,928,content,48);
-    Extent size={content,ui.typing ? 1356 : 996};
+    row(ABOUT,2,0,981,content);
+    bool about=ui.information==ABOUT,updates=ui.information==UPDATES;
+    FLAG(ui.version,"setHidden:",!about && !updates);
+    frame(ui.version,0,1038,content,32);
+    FLAG(ui.about,"setHidden:",!about);
+    frame(ui.about,0,1078,content,108);
+    for (int i=AUTHOR;i<=CODE;i++) {
+        FLAG(ui.controls[i],"setHidden:",!about);
+        frame(ui.controls[i],0,1192+(i-AUTHOR)*48,content,44);
+    }
+    FLAG(ui.policy,"setHidden:",!updates);
+    FLAG(ui.result,"setHidden:",!updates);
+    FLAG(ui.controls[RELEASES],"setHidden:",!about && !updates);
+    for (int i=UPDATE_MODE;i<COUNT;i++) {
+        if (!updates || i==UPDATE_MODE || i==UPDATE_GO) FLAG(ui.controls[i],"setHidden:",!updates);
+    }
+    frame(ui.controls[UPDATE_MODE],0,1082,content,36);
+    frame(ui.policy,0,1124,content,74);
+    frame(ui.result,0,1203,content,126);
+    row(UPDATE_YES,2,0,1334,content);
+    frame(ui.controls[UPDATE_GO],0,1385,content-74,44);
+    frame(ui.controls[UPDATE_LATER],content-72,1385,72,44);
+    frame(ui.controls[RELEASES],0,updates ? 1437 : 1336,content,44);
+    Extent size={content,updates ? 1506 : about ? 1408 : ui.typing ? 1356 : 1052};
     A1(void,ui.scroll,"setContentSize:",Extent,size);
 }
 
@@ -375,11 +453,45 @@ static bool done(Obj self,Sel cmd,Obj input)
     return true;
 }
 
+static void information(int action)
+{
+    const char *url=nullptr;
+    switch (action) {
+    case ABOUT: case UPDATES: {
+        wd_updates_hide();
+        ui.information=ui.information==action ? 0 : action;
+        mobile_size();
+        wd_updates_refresh();
+        Box target=box(0,981,1,ui.information ? 275 : 44);
+        A2(void,ui.scroll,"scrollRectToVisible:animated:",Box,target,bool,true);
+        return;
+    }
+    case UPDATE_MODE: wd_updates_mode(A0(long,ui.controls[UPDATE_MODE],"selectedSegmentIndex")); return;
+    case UPDATE_GO: wd_updates_click(WD_NOTICE_ACTION); return;
+    case UPDATE_YES: wd_updates_click(WD_NOTICE_ACCEPT); return;
+    case UPDATE_NO: wd_updates_click(WD_NOTICE_CANCEL); return;
+    case UPDATE_LATER: wd_updates_click(WD_NOTICE_LATER); return;
+    case AUTHOR: url="https://github.com/KodKalcor"; break;
+    case PUBLISHER: url="https://varneth.ru/"; break;
+    case CODE: url="https://github.com/KodKalcor/WallpaperDesk/blob/main/LICENSE"; break;
+    case RELEASES: url=WD_RELEASES_URL; break;
+    default: return;
+    }
+    Obj target=A1(Obj,CLS("NSURL"),"URLWithString:",Obj,wd_string(url));
+    A3(void,GET(CLS("UIApplication"),"sharedApplication"),"openURL:options:completionHandler:",
+       Obj,target,Obj,GET(CLS("NSDictionary"),"dictionary"),Obj,nullptr);
+}
+
 static void command(Obj self,Sel cmd,Obj view)
 {
     (void)cmd;
     int action=(int)A0(long,view,"tag");
     if (!ui.connected || self!=ui.delegate || (unsigned)action>=COUNT) return;
+    if (action>=ABOUT) {
+        (void)A1(bool,ui.root,"endEditing:",bool,true);
+        information(action);
+        return;
+    }
     if (action==FADE || action==SYNC_HIDDEN) {
         long index=A0(long,ui.controls[FADE],"selectedSegmentIndex");
         if (index<0 || index>=FADE_COUNT) return;
@@ -420,6 +532,7 @@ static void command(Obj self,Sel cmd,Obj view)
         A2(void,view,"setTitle:forState:",Obj,wd_string(ui.paused ? "Пуск" : "Пауза"),unsigned long,0);
         return;
     case EXPAND:
+        wd_updates_hide();
         ui.expanded=!ui.expanded;
         A2(void,view,"setTitle:forState:",Obj,wd_string(ui.expanded ? "Свернуть" : "Развернуть"),unsigned long,0);
         mobile_size();
