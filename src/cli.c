@@ -36,6 +36,7 @@ static int usage(int error)
           "  wdctl config covered|battery|autostart|sound on|off\n"
           "  wdctl config unload_after 1..3600|never\n"
           "  wdctl config fade_ms 0..10000 | config updates ask|auto|manual\n"
+          "  wdctl config sync_hidden on|off\n"
           "  wdctl check-updates\n"
           "  wdctl config volume 0..100 | config speaker SCREEN | mute on|off\n"
           "Screen numbers begin at 1. Add and list also work while the app is closed.\n",f);
@@ -79,7 +80,7 @@ static void status(const WdStatus *s)
     printf("{\"version\":\"%s\",\"pid\":%lu,\"mode\":\"%s\",\"safe\":%d,\"locked\":%d,"
            "\"battery\":%d,\"preset\":\"%s\",\"fps\":%d,\"limit\":%d,\"pause_covered\":%d,"
            "\"pause_battery\":%d,\"unload_seconds\":%u,\"autostart\":%d,\"gpu\":\"%s\",\"detected\":%d,"
-           "\"fade_ms\":%u,\"updates\":\"%s\","
+           "\"fade_ms\":%u,\"updates\":\"%s\",\"sync_hidden\":%d,"
            "\"update_state\":\"%s\",\"update_version\":\"%s\",\"update_bytes\":%u,"
            "\"sound\":%d,\"volume\":%u,\"speaker\":%u,\"switching\":%u,\"temporary_profile\":%lld,"
            "\"rule_id\":%lld,\"key_conflicts\":%u,\"deferred\":%d,\"screens\":[",
@@ -87,7 +88,7 @@ static void status(const WdStatus *s)
         (unsigned)s->prefs.preset<WD_LEN(presets) ? presets[s->prefs.preset] : "unknown",
         s->prefs.fps,wd_limit(s->prefs),s->prefs.pause_covered,s->prefs.pause_battery,s->prefs.unload_seconds,
         s->prefs.autostart,(unsigned)s->prefs.gpu<WD_LEN(policies) ? policies[s->prefs.gpu] : "unknown",s->total,
-        s->prefs.fade_ms,updates[s->prefs.updates],
+        s->prefs.fade_ms,updates[s->prefs.updates],s->prefs.sync_hidden,
         upgrade[s->update.state],s->update.version,s->update.size,
         s->prefs.sound,s->prefs.volume,s->prefs.speaker+1,s->switching,s->temporary,
         s->rule_id,s->key_conflicts,s->deferred);
@@ -659,6 +660,7 @@ static int run(int argc,WCHAR **args)
             bool value;
             if (!parse_bool(args[3],&value)) return usage(2);
             if (!wcscmp(args[2],L"covered")) c.prefs.pause_covered=value;
+            else if (!wcscmp(args[2],L"sync_hidden")) c.prefs.sync_hidden=value;
             else if (!wcscmp(args[2],L"sound")) c.prefs.sound=value;
             else if (!wcscmp(args[2],L"battery")) c.prefs.pause_battery=value;
             else if (!wcscmp(args[2],L"autostart")) c.prefs.autostart=value;

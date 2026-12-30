@@ -3,7 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-enum { VERSION=0x5744010c, HEADER=23, FIELDS=43, LABEL_WORDS=32,
+enum { VERSION=0x5744010d, HEADER=23, FIELDS=43, LABEL_WORDS=32,
        ROW=FIELDS+LABEL_WORDS, REPLY=HEADER+ROW*WD_MAX_OUTPUTS, TIMEOUT=2000 };
 typedef uint64_t Word;
 typedef enum { CONNECT, READ_REQUEST, WRITE_REPLY, ACK, RESET } Phase;
@@ -41,14 +41,15 @@ static Word options(WdSettings s)
     return (unsigned)s.preset | ((Word)(unsigned)s.fps<<8) | ((Word)s.pause_covered<<16) |
         ((Word)s.pause_battery<<17) | ((Word)s.autostart<<18) | ((Word)s.gpu<<19) | ((Word)s.sound<<21) |
         ((Word)s.volume<<22) | ((Word)s.speaker<<29) | ((Word)s.unload_seconds<<32) |
-        ((Word)s.fade_ms<<44) | ((Word)s.updates<<58);
+        ((Word)s.fade_ms<<44) | ((Word)s.updates<<58) | ((Word)s.sync_hidden<<60);
 }
 static WdSettings settings(Word value)
 {
     return (WdSettings){(WdPreset)(value&255),(int)((value>>8)&255),
         (value&0x10000)!=0,(value&0x20000)!=0,(value&0x40000)!=0,(WdGpuMode)((value>>19)&3),
         (value&0x200000)!=0,(unsigned)((value>>22)&127),(unsigned)((value>>29)&7),
-        (unsigned)((value>>32)&4095),(unsigned)((value>>44)&16383),(WdUpdateMode)(value>>58)};
+        (unsigned)((value>>32)&4095),(unsigned)((value>>44)&16383),(WdUpdateMode)((value>>58)&3),
+        ((value>>60)&1)!=0};
 }
 
 static bool decode(const Word *w,WdCommand *c)
@@ -56,7 +57,7 @@ static bool decode(const Word *w,WdCommand *c)
     if (w[0]!=VERSION || w[1]>WD_LATER_UPDATE || w[2]>=WD_MAX_OUTPUTS || w[3]>UINT_MAX ||
         w[4]>INT64_MAX || w[5]>=WD_FIT_COUNT || w[6]>0xffffff || w[8]>WD_UNLOAD)
         return false;
-    if (w[9]>WD_SPAN || w[10]>=(1u<<WD_MAX_OUTPUTS) || w[11]>1) return false;
+    if (w[9]>WD_SPAN || w[10]>=(1u<<WD_MAX_OUTPUTS) || w[11]>1 || w[7]>>61) return false;
     for (int i=12;i<HEADER;i++) if (w[i]) return false;
     *c=(WdCommand){.op=(WdOperation)w[1],.index=(int)w[2],.topology=(unsigned)w[3],
         .asset={(int64_t)w[4],(WdFit)w[5],(COLORREF)w[6]},.prefs=settings(w[7]),.manual=(WdManual)w[8],

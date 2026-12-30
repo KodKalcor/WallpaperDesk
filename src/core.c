@@ -120,7 +120,7 @@ WdSettings wd_defaults(void)
 {
     return (WdSettings){.preset=WD_BALANCE,.fps=30,.pause_covered=true,.pause_battery=true,
                         .volume=25,.unload_seconds=WD_UNLOAD_DEFAULT,
-                        .fade_ms=WD_FADE_DEFAULT,.updates=WD_UPDATE_ASK};
+                        .fade_ms=WD_FADE_DEFAULT,.updates=WD_UPDATE_ASK,.sync_hidden=true};
 }
 
 bool wd_fps_valid(int fps)

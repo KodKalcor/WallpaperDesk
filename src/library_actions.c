@@ -558,6 +558,7 @@ static void set_prefs(Library *ui,int id)
     if (id>=UI_SPEAKER_ID && id<UI_SPEAKER_ID+ui->status.count)
         options.speaker=(unsigned)(id-UI_SPEAKER_ID);
     if (id==UI_COVERED) options.pause_covered=!options.pause_covered;
+    if (id==UI_SYNC_HIDDEN) options.sync_hidden=!options.sync_hidden;
     if (id==UI_BATTERY) options.pause_battery=!options.pause_battery;
     if (id==UI_AUTOSTART) options.autostart=!options.autostart;
     if (id>=UI_PRESET && id<UI_PRESET+4) {
@@ -756,6 +757,7 @@ void ui_activate(Library *ui,int id)
     case UI_RULES: case UI_KEYS: ui_controls(ui,id==UI_KEYS); break;
     case UI_THEME: ui_theme(ui,true); break;
     case UI_SOUND:
+    case UI_SYNC_HIDDEN:
     case UI_COVERED:
     case UI_BATTERY:
     case UI_AUTOSTART: set_prefs(ui,id); break;

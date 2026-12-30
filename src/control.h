@@ -13,7 +13,7 @@ typedef struct {
     uint64_t duration;
     int daily, direction;
     int64_t marker;
-    unsigned tried;
+    unsigned tried, restore_intro;
     bool ended, preserve;
 } Show;
 
@@ -31,6 +31,9 @@ typedef struct {
     // Volatile playback state belongs only to the current assignment.
     int64_t resume_at;
     WdStamp resume_stamp;
+    WdHidden hidden;
+    uint64_t hidden_position, hidden_length, hidden_left, seek_ms;
+    bool catching_up;
     unsigned failures;
     HRESULT error;
     bool broken, pending;

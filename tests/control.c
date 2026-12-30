@@ -221,6 +221,7 @@ int wmain(int argc,WCHAR **argv)
         CHECK(video>0);
         WdCommand prefs={.op=WD_PREFS,.prefs=app.prefs};
         prefs.prefs.unload_seconds=1;
+        prefs.prefs.sync_hidden=false; // opt out and resume at the exact paused frame
         prefs.prefs.sound=false;
         CHECK(dispatch(prefs,nullptr));
         CHECK(dispatch((WdCommand){.op=WD_GROUP,.members=7,.layout=WD_SPAN,.asset={.id=video}},nullptr));

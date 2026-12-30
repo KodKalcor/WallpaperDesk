@@ -95,6 +95,12 @@ HRESULT wd_stage(int i,Slot *slot,Link *links,WdAssignment a,unsigned run)
         if (source->kind==WD_VIDEO && !slot->pending && slot->resume_at>0 &&
             a.id==slot->saved.id && !memcmp(&source->stamp,&slot->resume_stamp,sizeof(source->stamp)))
             o.resume_at=slot->resume_at;
+        if (source->kind==WD_VIDEO && source->duration>0 && slot->pending) {
+            uint64_t at=slot->catching_up ? slot->seek_ms :
+                slot->early && slot->active ? slot->active->restore_intro : 0;
+            uint64_t length=(uint64_t)source->duration/WD_MS_100NS;
+            if (at && length) o.resume_at=(int64_t)(at%length)*WD_MS_100NS;
+        }
         for (int j=0;j<app.count;j++) if (o.group.mask&(1u<<j)) o.group.panels[j]=app.displays[j].bounds;
         hr=wd_child_open(&slot->stage,app.job,source,o);
     }

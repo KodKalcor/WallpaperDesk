@@ -28,7 +28,11 @@ typedef struct {
     unsigned count;
     WdTrigger trigger;
 } WdListInfo;
-typedef struct { WdListInfo info; WdStep steps[WD_STEPS]; } WdPlaylist;
+typedef struct {
+    WdListInfo info;
+    WdStep steps[WD_STEPS];
+    uint64_t media_ms[WD_STEPS]; // read-only durations from the catalog
+} WdPlaylist;
 typedef struct { WdListInfo *items; unsigned count; } WdLists;
 typedef struct {
     int64_t id, revision;

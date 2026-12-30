@@ -101,6 +101,8 @@ int wmain(void)
     CHECK(wd_store_prefs(db).gpu==WD_GPU_DISPLAY);
     CHECK(wd_store_prefs(db).unload_seconds==WD_UNLOAD_DEFAULT);
     CHECK(wd_store_prefs(db).fade_ms==5000 && wd_store_prefs(db).updates==WD_UPDATE_ASK);
+    CHECK(wd_store_prefs(db).sync_hidden);
+    options.sync_hidden=false;
     options.fade_ms=10001;
     CHECK(FAILED(wd_store_settings(db,options)));
     options.fade_ms=10000;
@@ -133,6 +135,7 @@ int wmain(void)
     CHECK(db && wd_store_prefs(db).fps==24 && wd_store_prefs(db).gpu==WD_GPU_SPEED);
     CHECK(wd_store_prefs(db).unload_seconds==3600);
     CHECK(wd_store_prefs(db).fade_ms==10000 && wd_store_prefs(db).updates==WD_UPDATE_MANUAL);
+    CHECK(!wd_store_prefs(db).sync_hidden);
     CHECK(wd_store_prefs(db).volume==73 && wd_store_prefs(db).sound && wd_store_prefs(db).speaker==2);
     CHECK(wd_store_assignment(db,L"display-a").matte==0x765432);
     WdCatalog list;

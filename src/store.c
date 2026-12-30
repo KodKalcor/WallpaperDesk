@@ -117,6 +117,11 @@ static const char transitions[]=
     "CHECK(update_mode BETWEEN 0 AND 2);"
     "PRAGMA user_version=8;";
 
+static const char sync_hidden[]=
+    "ALTER TABLE settings ADD COLUMN sync_hidden INTEGER NOT NULL DEFAULT 1 "
+    "CHECK(sync_hidden IN (0,1));"
+    "PRAGMA user_version=9;";
+
 static bool exec(WdStore *db,const char *sql)
 {
     return sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK;
@@ -155,7 +160,7 @@ static int schema_version(WdStore *db)
     return version;
 }
 
-enum { LATEST_SCHEMA=8 };
+enum { LATEST_SCHEMA=9 };
 
 static bool migrate(WdStore *db,int version,HRESULT *result)
 {
@@ -181,6 +186,7 @@ static bool migrate(WdStore *db,int version,HRESULT *result)
         (version>=3 || exec(db,playlists)) && (version>=4 || exec(db,layouts)) &&
         (version>=5 || exec(db,controls)) && (version>=6 || exec(db,events)) &&
         (version>=7 || exec(db,release_delay)) && (version>=8 || exec(db,transitions)) &&
+        (version>=9 || exec(db,sync_hidden)) &&
         (version==LATEST_SCHEMA || wd_store_check(db,LATEST_SCHEMA)) && exec(db,"COMMIT");
     if (!ok) exec(db,"ROLLBACK");
     return ok;
@@ -435,7 +441,7 @@ WdAssignment wd_store_assignment(WdStore *db,const WCHAR *key)
 HRESULT wd_store_settings(WdStore *db,WdSettings s)
 {
     sqlite3_stmt *q=prepare(db,"UPDATE settings SET preset=?,fps=?,covered=?,battery=?,gpu=?,sound=?,"
-                              "volume=?,speaker=?,unload_seconds=?,fade_ms=?,update_mode=? WHERE id=1");
+                              "volume=?,speaker=?,unload_seconds=?,fade_ms=?,update_mode=?,sync_hidden=? WHERE id=1");
     if (!q) return WD_E_STORE;
     sqlite3_bind_int(q,1,s.preset);
     sqlite3_bind_int(q,2,s.fps);
@@ -448,6 +454,7 @@ HRESULT wd_store_settings(WdStore *db,WdSettings s)
     sqlite3_bind_int64(q,9,s.unload_seconds);
     sqlite3_bind_int64(q,10,s.fade_ms);
     sqlite3_bind_int(q,11,s.updates);
+    sqlite3_bind_int(q,12,s.sync_hidden);
     int rc=step(q);
     sqlite3_finalize(q);
     return rc==SQLITE_DONE ? S_OK : WD_E_STORE;
@@ -457,7 +464,7 @@ WdSettings wd_store_prefs(WdStore *db)
 {
     WdSettings s=wd_defaults();
     sqlite3_stmt *q=prepare(db,"SELECT preset,fps,covered,battery,gpu,sound,volume,speaker,unload_seconds,"
-                              "fade_ms,update_mode "
+                              "fade_ms,update_mode,sync_hidden "
                               "FROM settings WHERE id=1");
     if (step(q)==SQLITE_ROW) {
         s.preset=(WdPreset)sqlite3_column_int(q,0);
@@ -471,6 +478,7 @@ WdSettings wd_store_prefs(WdStore *db)
         s.unload_seconds=(unsigned)sqlite3_column_int(q,8);
         s.fade_ms=(unsigned)sqlite3_column_int(q,9);
         s.updates=(WdUpdateMode)sqlite3_column_int(q,10);
+        s.sync_hidden=sqlite3_column_int(q,11)!=0;
     }
     sqlite3_finalize(q);
     s.autostart=wd_autostart_enabled();

@@ -187,6 +187,9 @@ int wmain(void)
     CHECK(invoke(L"Настройки") && invoke(L"24"));
     CHECK(status(&snapshot,0,24,WD_AUTO));
     CHECK(invoke(L"30") && status(&snapshot,0,30,WD_AUTO));
+    CHECK(invoke(L"Учитывать время, пока обои скрыты, включено"));
+    CHECK(invoke(L"Учитывать время, пока обои скрыты, выключено"));
+    CHECK(wait_button(L"Учитывать время, пока обои скрыты, включено"));
     CHECK(wait_button(L"Через 30 с") && snapshot.prefs.unload_seconds==30);
     // Dispatch the same commands as the delay menu without showing a system
     // popup or sending input to the user's desktop.
@@ -196,6 +199,7 @@ int wmain(void)
     CHECK(wait_button(L"Не выгружать") && status(&snapshot,0,30,WD_AUTO) && !snapshot.prefs.unload_seconds);
     SendMessageW(window,UI_ACTIVATE,UI_UNLOAD_DELAY+3,0);
     CHECK(wait_button(L"Через 30 с"));
+    SendMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,-2*WHEEL_DELTA),0);
     CHECK(invoke(L"Звук видеообоев, выключено") && wait_button(L"Звук видеообоев, включено"));
     for (int i=0;i<100 && !snapshot.prefs.sound;i++) {
         Sleep(10);

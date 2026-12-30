@@ -131,11 +131,14 @@ static void reset_blend(Slot *s)
 
 void wd_clear_stage(Slot *s)
 {
+    if (s->catching_up) s->hidden=(WdHidden){};
     wd_child_close(&s->stage,false);
     reset_blend(s);
     free(s->queued);
     s->queued=nullptr;
     s->pending=false;
+    s->catching_up=false;
+    s->seek_ms=0;
     s->wanted=(WdAssignment){};
 }
 
@@ -150,6 +153,7 @@ void wd_reset_slot(Slot *s)
 static HRESULT begin_list(int i,WdPlayback playing);
 static HRESULT move_list(int i,int direction);
 static void playlist_tick(int i,uint64_t now);
+static void follow_time(int i,uint64_t now);
 static void reject_step(Slot *s,HRESULT hr);
 
 static void plan_blend(Slot *s,uint64_t now,bool early)
@@ -288,16 +292,25 @@ static bool blend_ready(Slot *s,Route route,uint64_t now,int fps)
             // decoder during preroll. Hold the still briefly, preserving the
             // requested dissolve without decoding a third clip. A movie or a
             // wall-clock schedule must instead keep its original deadline.
-            if (s->early && s->kind==WD_PHOTO && wd_timer_left(&mix->end,now)<mix->span) {
+            if (s->early && s->kind==WD_PHOTO && !s->active->restore_intro &&
+                wd_timer_left(&mix->end,now)<mix->span) {
                 wd_timer_set(&mix->end,mix->span);
                 wd_timer_due(&mix->end,now,true);
             }
         }
-        if (!wd_blend_start(mix,now)) {
+        unsigned intro=s->early ? s->active->restore_intro : 0;
+        if (intro && intro<mix->span) {
+            // Both newly prepared decoders are already inside the overlap.
+            // Resume the shared envelope at the same point as their video.
+            mix->started=true;
+            wd_timer_set(&mix->end,mix->span-intro);
+            wd_timer_due(&mix->end,now,true);
+        } else if (!wd_blend_start(mix,now)) {
             s->blend_wake=mix->end.deadline-mix->span;
             return false;
-        }
-        s->blend_at=wd_clock();
+        } else intro=0;
+        s->active->restore_intro=0;
+        s->blend_at=wd_clock()-(int64_t)intro*WD_MS_100NS;
         sync_blend(s);
     }
     if (s->next_kind==WD_VIDEO) wd_child_volume(&s->stage,wd_group_volume(route.run));
@@ -352,6 +365,11 @@ static void reconcile(int i,uint64_t now)
                 reset_blend(s);
             }
             else failure(s,hr,false);
+        } else if (s->catching_up) {
+            // Keep the last frame still and silent until the replacement
+            // decoder presents the frame corresponding to wall time.
+            wd_child_volume(&s->player,0);
+            wd_child_route(&s->player,0,current.retain,fps);
         } else {
             if (s->kind==WD_VIDEO) wd_child_volume(&s->player,wd_group_volume(current.run));
             wd_child_route(&s->player,current.run,current.retain,fps);
@@ -421,6 +439,9 @@ static void reconcile(int i,uint64_t now)
         s->saved=s->wanted;
         s->kind=s->next_kind;
         s->pending=false;
+        s->catching_up=false;
+        s->seek_ms=0;
+        s->hidden=(WdHidden){};
         s->failures=0;
     }
     wd_child_close(&s->player,false);
@@ -456,7 +477,10 @@ void wd_refresh(void)
     for (int i=0;i<app.count;i++) {
         if (!owner(i)) continue;
         bool switching=app.change && (app.change->mask&(1u<<i));
-        if (!switching) playlist_tick(i,now);
+        if (!switching) {
+            follow_time(i,now);
+            playlist_tick(i,now);
+        }
         else if (app.slots[i].active) wd_timer_due(&app.slots[i].active->timer,now,false);
         reconcile(i,now);
         if (!switching && !app.slots[i].pending) {
@@ -585,6 +609,7 @@ static HRESULT move_list(int i,int direction)
     if (!show) return E_OUTOFMEMORY;
     *show=*s->active;
     show->tried=0;
+    show->restore_intro=0;
     if (direction) {
         if (!wd_advance(&show->sequence,direction)) { free(show); return WD_E_REJECT; }
         show->direction=direction;
@@ -633,6 +658,7 @@ static HRESULT next_daily(int i,unsigned boundary)
     Show *next=malloc(sizeof(*next));
     if (!next) return E_OUTOFMEMORY;
     *next=*active;
+    next->restore_intro=0;
     unsigned wait;
     next->daily=wd_schedule(next->list.steps,next->list.info.count,boundary,&wait);
     if (next->daily<0 || !wd_sequence(&next->sequence,next->list.info.count,WD_DAILY,0,next->daily)) {
@@ -643,6 +669,96 @@ static HRESULT next_daily(int i,unsigned boundary)
     next->timer=(WdTimer){};
     next->direction=1;
     return queue_step(i,next);
+}
+
+// While every member of an output group is hidden, the event loop does
+// no playlist work. Save the original cursor once. Rebuild only the one
+// or two scenes that actually belong on screen when the group returns.
+static void follow_time(int i,uint64_t now)
+{
+    Slot *s=&app.slots[i];
+    Show *show=s->active;
+    WdHidden *hidden=&s->hidden;
+    if (!app.prefs.sync_hidden || !s->saved.id || s->broken ||
+        (s->pending && !s->early && !s->catching_up)) {
+        *hidden=(WdHidden){};
+        return;
+    }
+    bool timed=show && !show->ended && show->list.info.count>1 &&
+        show->list.info.trigger==WD_TIMED;
+    if (!timed && s->kind!=WD_VIDEO) return;
+    Route route=wd_route_for(app.links,i,WD_VIDEO,true,now,false);
+    bool covered=app.manual==WD_AUTO && !route.run &&
+        (route.choice.reason==WD_COVERED || route.choice.reason==WD_GAME_ACTIVE);
+    if (s->catching_up) {
+        if (route.run) return;
+        // The user covered the desktop again before the seek completed.
+        // Keep the original cursor, with no intermediate playlist write.
+        WdHidden prior=*hidden;
+        wd_clear_stage(s);
+        *hidden=prior;
+    }
+    if (!hidden->running && !hidden->elapsed) {
+        if (!covered || !s->player.shared) return;
+        WdChannel *ch=s->player.shared;
+        s->hidden_position=s->kind==WD_VIDEO ?
+            (uint64_t)InterlockedCompareExchange64(&ch->position,0,0)/WD_MS_100NS : 0;
+        s->hidden_length=ch->source.duration>0 ? (uint64_t)ch->source.duration/WD_MS_100NS : 0;
+        s->hidden_left=timed ? wd_timer_left(s->early ? &s->blend.end : &show->timer,now) : 0;
+    }
+    wd_hidden_clock(hidden,now,covered);
+    if (!route.run || !hidden->elapsed) return;
+    uint64_t elapsed=hidden->elapsed;
+    if (s->player.shared && elapsed<1000u/(unsigned)wd_limit(app.prefs)) {
+        *hidden=(WdHidden){};
+        return;
+    }
+    if (s->early) wd_clear_stage(s);
+    uint64_t seek=wd_media_after(s->hidden_position,elapsed,s->hidden_length);
+    HRESULT hr=S_OK;
+    if (show) {
+        Show *next=malloc(sizeof(*next));
+        if (!next) { *hidden=(WdHidden){}; s->error=E_OUTOFMEMORY; return; }
+        *next=*show;
+        next->tried=next->restore_intro=0;
+        next->preserve=true;
+        if (timed) {
+            WdMoment m;
+            if (!wd_follow(&m,show->list.steps,show->list.media_ms,&show->sequence,
+                           s->hidden_position,s->hidden_left,elapsed,app.prefs.fade_ms,local_ms())) {
+                free(next);
+                *hidden=(WdHidden){};
+                s->error=WD_E_LIST;
+                return;
+            }
+            next->sequence=m.at;
+            next->preserve=false;
+            next->ended=m.ended;
+            next->duration=m.duration;
+            next->direction=1;
+            next->restore_intro=m.intro_ms;
+            if (next->sequence.mode==WD_DAILY) next->daily=wd_current(&next->sequence);
+            wd_timer_set(&next->timer,m.left);
+            seek=m.position_ms;
+        }
+        if (s->kind==WD_PHOTO && wd_current(&next->sequence)==wd_current(&show->sequence) &&
+            next->sequence.seed==show->sequence.seed) {
+            // A still at the same playlist index is already the correct frame.
+            *show=*next;
+            show->preserve=false;
+            free(next);
+            *hidden=(WdHidden){};
+            return;
+        }
+        hr=queue_step(i,next);
+    } else hr=assign(i,s->saved);
+    if (SUCCEEDED(hr)) {
+        s->catching_up=true;
+        s->seek_ms=seek;
+    } else {
+        *hidden=(WdHidden){};
+        s->error=hr;
+    }
 }
 
 static void playlist_tick(int i,uint64_t now)

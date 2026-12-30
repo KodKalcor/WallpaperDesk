@@ -632,7 +632,7 @@ static void settings_view(Library *ui,int bottom)
     int area=bottom-top;
     int height=ui->settings_page==UI_INFO ? 553 :
         ui->settings_page==UI_UPDATES ? (width<650 ? 583 : 543) :
-        small ? 1146 : 1032;
+        small ? 1205 : 1091;
     int max=height-area;
     if (max<0) max=0;
     ui->settings_max=max;
@@ -672,7 +672,7 @@ static void settings_view(Library *ui,int bottom)
         action(ui,UI_PRESET+i,r,modes[i]);
     }
     y+=small ? 221 : 108;
-    WdRect block=BOX(x,y,width,295);
+    WdRect block=BOX(x,y,width,354);
     wd_fill(c,block,12,p.panel);
     wd_border(c,block,12,p.line,1);
     wd_glyph(c,BOX(x+16,y,26,60),MONITOR,17,p.muted);
@@ -691,7 +691,11 @@ static void settings_view(Library *ui,int bottom)
     }
     wd_fill(c,BOX(x+17,y+60,width-34,1),0,p.line);
     toggle(ui,BOX(x+1,y+61,width-2,57),UI_COVERED,
-           small ? L"Пауза при перекрытии" : L"Приостанавливать видео, когда экран перекрыт",options.pause_covered,PAUSE);
+           small ? L"Пауза при перекрытии" : L"Приостанавливать отрисовку, когда экран перекрыт",options.pause_covered,PAUSE);
+    wd_fill(c,BOX(x+17,y+118,width-34,1),0,p.line);
+    toggle(ui,BOX(x+1,y+119,width-2,58),UI_SYNC_HIDDEN,
+           L"Учитывать время, пока обои скрыты",options.sync_hidden,0xe895);
+    y+=59;
     wd_fill(c,BOX(x+17,y+118,width-34,1),0,p.line);
     toggle(ui,BOX(x+1,y+119,width-2,58),UI_BATTERY,
            small ? L"Пауза на батарее" : L"Приостанавливать видео при работе от батареи",options.pause_battery,0xe850);

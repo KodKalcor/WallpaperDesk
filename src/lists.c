@@ -73,8 +73,10 @@ HRESULT wd_lists(WdStore *db,WdLists *out)
 
 HRESULT wd_list_load(WdStore *db,int64_t id,WdPlaylist *list)
 {
-    sqlite3_stmt *q=prepare(db,"SELECT p.id,p.revision,p.mode,p.name,p.trigger_mode,s.ordinal,s.asset,s.seconds,s.minute,s.fit"
-                              " FROM playlist p LEFT JOIN step s ON s.playlist=p.id WHERE p.id=? ORDER BY s.ordinal");
+    sqlite3_stmt *q=prepare(db,"SELECT p.id,p.revision,p.mode,p.name,p.trigger_mode,s.ordinal,s.asset,"
+                              "s.seconds,s.minute,s.fit,c.duration FROM playlist p"
+                              " LEFT JOIN step s ON s.playlist=p.id LEFT JOIN catalog c ON c.id=s.asset"
+                              " WHERE p.id=? ORDER BY s.ordinal");
     if (!q) return WD_E_STORE;
     sqlite3_bind_int64(q,1,id);
     list->info=(WdListInfo){};
@@ -86,6 +88,7 @@ HRESULT wd_list_load(WdStore *db,int64_t id,WdPlaylist *list)
         if (n>=WD_STEPS || (unsigned)sqlite3_column_int(q,5)!=n) break;
         list->steps[n]=(WdStep){sqlite3_column_int64(q,6),(unsigned)sqlite3_column_int(q,7),
                              (unsigned)sqlite3_column_int(q,8),(WdFit)sqlite3_column_int(q,9)};
+        list->media_ms[n]=(uint64_t)sqlite3_column_int64(q,10)/WD_MS_100NS;
         list->info.count++;
     }
     sqlite3_finalize(q);

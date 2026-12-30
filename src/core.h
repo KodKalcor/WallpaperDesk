@@ -38,6 +38,7 @@ typedef struct {
     unsigned unload_seconds; // Zero disables timed release during automatic pauses.
     unsigned fade_ms;
     WdUpdateMode updates;
+    bool sync_hidden;
 } WdSettings;
 typedef struct {
     WdKind kind;
