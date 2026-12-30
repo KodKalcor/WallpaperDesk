@@ -21,6 +21,9 @@ final class Native {
     static native int weight(long deck, long now);
     static native void commit(long deck, long now, int local);
     static native void cancel(long deck);
+    static native void length(long deck, int item, int duration);
+    static native void hidden(long deck, long now, boolean count);
+    static native int[] follow(long deck, int position, long now, int local, int fade);
     static native byte[][] parse(byte[] source);
 
     static native long surface(Surface surface);

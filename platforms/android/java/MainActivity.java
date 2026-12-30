@@ -58,7 +58,7 @@ public final class MainActivity extends Activity {
     private ListView list;
     private TextView title, hint, volume;
     private Spinner order, speed, delay, transition;
-    private Switch gestures;
+    private Switch gestures, syncHidden;
     private SeekBar slider;
     private Button apply;
     private boolean busy;
@@ -346,6 +346,12 @@ public final class MainActivity extends Activity {
         delay = spinner(times);
         delay.setContentDescription("Время до выгрузки скрытых обоев");
         panel.addView(setting("Выгрузка при скрытии", delay, dp(122)));
+        syncHidden = new Switch(this);
+        syncHidden.setText("Учитывать время, пока обои скрыты");
+        syncHidden.setTextColor(INK);
+        syncHidden.setTextSize(14);
+        syncHidden.setMinHeight(dp(48));
+        panel.addView(syncHidden);
         gestures = new Switch(this);
         gestures.setText("Двойное касание меняет фон");
         gestures.setTextColor(INK);
@@ -369,6 +375,7 @@ public final class MainActivity extends Activity {
         if (selected >= 0) show.unloadSeconds = Show.DELAYS[selected];
         show.mode = order.getSelectedItemPosition();
         show.gestures = gestures.isChecked();
+        show.syncHidden = syncHidden.isChecked();
         show.volume = slider.getProgress();
     }
     private void refresh() {
@@ -378,6 +385,7 @@ public final class MainActivity extends Activity {
         transition.setSelection(show.fadeIndex());
         slider.setProgress(show.volume);
         gestures.setChecked(show.gestures);
+        syncHidden.setChecked(show.syncHidden);
         audioLabel();
         update();
     }
@@ -626,6 +634,7 @@ public final class MainActivity extends Activity {
                         copy.rate = show.rate;
                         copy.unloadSeconds = show.unloadSeconds;
                         copy.fadeMs = show.fadeMs;
+                        copy.syncHidden = show.syncHidden;
                         copy.volume = show.volume;
                         copy.gestures = show.gestures;
                         if (request == ADD) copy.mode = show.mode;

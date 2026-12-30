@@ -164,7 +164,8 @@ public final class PreviewActivity extends Activity implements SurfaceHolder.Cal
     @Override protected void onPause() {
         resumed = false;
         controls.removeCallbacks(hide);
-        worker.post(() -> engine.visible(false));
+        if (paused) worker.post(engine::manualPause);
+        else worker.post(() -> engine.visible(false));
         super.onPause();
     }
 

@@ -5,7 +5,12 @@
 #include <string.h>
 
 #define ENTRY(name) Java_io_github_kodkalcor_wallpaperdesk_Native_##name
-typedef struct { WdDeck deck; WdTransition transition; } Session;
+typedef struct {
+    WdDeck deck;
+    WdTransition transition;
+    WdHidden hidden;
+    uint64_t media[WD_STEPS];
+} Session;
 #define DECK ((WdDeck *)(intptr_t)handle)
 #define MIX (&((Session *)(intptr_t)handle)->transition)
 #define UNUSED (void)env; (void)type
@@ -99,6 +104,39 @@ JNIEXPORT void JNICALL ENTRY(cancel)(JNIEnv *env,jclass type,jlong handle)
 {
     UNUSED;
     if (DECK) wd_transition_cancel(MIX,DECK);
+}
+
+JNIEXPORT void JNICALL ENTRY(length)(JNIEnv *env,jclass type,jlong handle,jint item,jint duration)
+{
+    UNUSED;
+    Session *s=(Session *)(intptr_t)handle;
+    if (s && (unsigned)item<s->deck.count && duration>0) s->media[item]=(unsigned)duration;
+}
+
+JNIEXPORT void JNICALL ENTRY(hidden)(JNIEnv *env,jclass type,jlong handle,jlong now,jboolean count)
+{
+    UNUSED;
+    Session *s=(Session *)(intptr_t)handle;
+    if (s) wd_hidden_clock(&s->hidden,(uint64_t)now,count);
+}
+
+JNIEXPORT jintArray JNICALL ENTRY(follow)(JNIEnv *env,jclass type,jlong handle,jint position,
+                                           jlong now,jint local,jint fade)
+{
+    (void)type;
+    Session *s=(Session *)(intptr_t)handle;
+    if (!s) return nullptr;
+    wd_hidden_clock(&s->hidden,(uint64_t)now,false);
+    uint64_t elapsed=s->hidden.elapsed;
+    s->hidden=(WdHidden){};
+    WdMoment m;
+    if (!elapsed || !wd_transition_follow(MIX,DECK,s->media,(uint64_t)position,elapsed,
+                                          (unsigned)fade,(unsigned)local,&m)) return nullptr;
+    int amount=m.incoming>=0 ? (int)wd_blend_weight(&MIX->blend,(uint64_t)now) : WD_STAY;
+    jint values[]={wd_current(&m.at),(jint)m.position_ms,m.incoming,(jint)m.intro_ms,amount};
+    jintArray result=(*env)->NewIntArray(env,5);
+    if (result) (*env)->SetIntArrayRegion(env,result,0,5,values);
+    return result;
 }
 
 static bool line(JNIEnv *env,jobjectArray result,unsigned i,const char *prefix,const char *path)

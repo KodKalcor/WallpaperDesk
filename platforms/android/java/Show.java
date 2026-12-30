@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 
@@ -36,7 +37,7 @@ final class Show {
     static final int[] FADES = {0, 500, 1000, 2000, 3000, 5000, 8000, 10000};
 
     int mode, volume, rate = 2, unloadSeconds = 30, fadeMs = 5000;
-    boolean gestures;
+    boolean gestures, syncHidden = true;
     final ArrayList<Step> steps = new ArrayList<>();
 
     int fadeIndex() {
@@ -62,7 +63,7 @@ final class Show {
     static final class Step {
         final String uri, name;
         final boolean video;
-        int seconds, minute, fit;
+        int seconds, minute, fit, duration;
 
         Step(String location, String display, boolean movie) {
             uri = location;
@@ -74,6 +75,20 @@ final class Show {
             seconds = other.seconds;
             minute = other.minute;
             fit = other.fit;
+            duration = other.duration;
+        }
+        // Header only. Run on a file worker, never on a display callback.
+        int measure(Context context) {
+            if (!video || duration > 0) return duration;
+            try (AssetFileDescriptor fd = descriptor(context)) {
+                MediaMetadataRetriever metadata = new MediaMetadataRetriever();
+                try {
+                    if (fd.getDeclaredLength() < 0) metadata.setDataSource(fd.getFileDescriptor());
+                    else metadata.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getDeclaredLength());
+                    String length = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                    return Math.max(0, Integer.parseInt(length));
+                } finally { metadata.release(); }
+            } catch (IOException | RuntimeException ignored) { return 0; }
         }
         AssetFileDescriptor descriptor(Context context) throws IOException {
             AssetFileDescriptor fd = uri.isEmpty()
@@ -127,11 +142,11 @@ final class Show {
         JSONArray data = new JSONArray();
         for (Step s : steps) {
             data.put(new JSONArray().put(s.uri).put(s.name).put(s.video)
-                    .put(s.seconds).put(s.minute).put(s.fit));
+                    .put(s.seconds).put(s.minute).put(s.fit).put(s.duration));
         }
         return new JSONObject().put("steps", data).put("mode", mode).put("volume", volume)
                 .put("rate", rate).put("gestures", gestures).put("unloadSeconds", unloadSeconds)
-                .put("fadeMs", fadeMs).toString();
+                .put("fadeMs", fadeMs).put("syncHidden", syncHidden).toString();
     }
 
     static Show load(Context context, String saved) {
@@ -144,6 +159,7 @@ final class Show {
                 result.volume = json.getInt("volume");
                 result.rate = json.getInt("rate");
                 result.gestures = json.optBoolean("gestures");
+                result.syncHidden = json.optBoolean("syncHidden", true);
                 result.fadeMs = json.optInt("fadeMs", 5000);
                 result.fadeMs = FADES[result.fadeIndex()];
                 result.unloadSeconds = json.optInt("unloadSeconds", 30);
@@ -158,6 +174,7 @@ final class Show {
                     s.seconds = row.getInt(3);
                     s.minute = row.getInt(4);
                     s.fit = row.getInt(5);
+                    s.duration = s.video ? Math.max(0, row.optInt(6)) : 0;
                     if (s.minute < 0 || s.minute >= 1440 || s.seconds < 0 || s.seconds > 86400 ||
                             s.fit < 0 || s.fit >= FITS.length) throw new JSONException("step");
                     result.steps.add(s);
@@ -195,7 +212,9 @@ final class Show {
         if (mime == null || (!mime.startsWith("image/") && !mime.startsWith("video/")))
             throw new IOException("Нужно выбрать фото или видео");
         resolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        return new Step(uri.toString(), name, mime.startsWith("video/"));
+        Step step = new Step(uri.toString(), name, mime.startsWith("video/"));
+        step.duration = step.measure(context);
+        return step;
     }
 
     private static HashMap<String, Step> names(ArrayList<Step> list) throws IOException {

@@ -22,7 +22,8 @@ public final class SessionTest extends Activity {
     private static final String TAG = "WdSessionTest";
     private HandlerThread thread;
     private LiveSession engine;
-    private Show themed, quick, retained, dissolve;
+    private Show themed, quick, retained, dissolve, synced;
+    private long anchor;
     private int[] before, middle;
     private int fraction, intermediate, a = -1, b, directions;
     private boolean held, advanced;
@@ -79,6 +80,8 @@ public final class SessionTest extends Activity {
         }
         check(tour.volume == 0 && !tour.gestures && tour.rate == 2 && tour.unloadSeconds == 30, "safe defaults");
         org.json.JSONObject legacy = new org.json.JSONObject(tour.serialize());
+        legacy.remove("syncHidden");
+        check(tour.syncHidden && Show.load(this, legacy.toString()).syncHidden, "default hidden clock");
         check(tour.fadeMs == 5000, "default overlap");
         legacy.remove("fadeMs");
         check(Show.load(this, legacy.toString()).fadeMs == 5000, "legacy overlap");
@@ -95,8 +98,19 @@ public final class SessionTest extends Activity {
             dissolve.steps.add(step);
         }
         dissolve.validate();
+        synced = new Show();
+        synced.fadeMs = 2000;
+        synced.unloadSeconds = 3;
+        for (int i : new int[]{1, 3}) {
+            Show.Step step = new Show.Step(tour.steps.get(i));
+            step.seconds = 0;
+            check(Math.abs(step.measure(this) - 10000) < 120, "movie duration");
+            synced.steps.add(step);
+        }
+        synced.validate();
         Show demo = new Show();
         demo.gestures = true;
+        demo.syncHidden = false;
         demo.fadeMs = 0; // verify the instant-switch option before the overlap tests
         tour.steps.get(0).seconds = 2;
         tour.steps.get(1).seconds = 60;
@@ -111,7 +125,7 @@ public final class SessionTest extends Activity {
         quick.rate = 1;
         retained = Show.load(this, demo.serialize());
         retained.unloadSeconds = 0;
-        check(Show.load(this, quick.serialize()).unloadSeconds == 1 &&
+        check(!quick.syncHidden && Show.load(this, quick.serialize()).unloadSeconds == 1 &&
                 Show.load(this, retained.serialize()).unloadSeconds == 0 &&
                 quick.samePlaylist(retained) && !demo.samePlaylist(tour), "memory settings");
         themed = new Show();
@@ -303,8 +317,13 @@ public final class SessionTest extends Activity {
         } else if (phase == 11) {
             int current = engine.selected(), alpha = engine.opacity();
             if (current == 0) {
-                finishTest(directions == 14 && held && advanced, "overlap mask " + directions
-                        + ", both streams advancing " + advanced + ", held " + held);
+                if (directions != 14 || !held || !advanced) {
+                    finishTest(false, "overlap mask " + directions + ", live " + advanced + ", held " + held);
+                    return;
+                }
+                Log.i(TAG, "All four overlap directions passed");
+                phase = 12;
+                engine.configure(synced);
                 return;
             }
             if (alpha < 3000 || alpha > 63000) return;
@@ -327,7 +346,45 @@ public final class SessionTest extends Activity {
                     engine.visible(true);
                 }, 1100);
             }
+        } else if (phase == 12 && engine.position() >= 700) {
+            anchor = LiveSession.now() - engine.position();
+            skipHidden(13, 2300, true);
+        } else if (phase == 13) {
+            int position = engine.position();
+            if (engine.selected() != 0 || Math.abs(position - 2300) > 550 || engine.opacity() > 0) {
+                finishTest(false, "retained seek " + position); return;
+            }
+            Log.i(TAG, "Synchronized resident video " + position + " ms");
+            anchor = LiveSession.now() - position;
+            skipHidden(14, 9000, false);
+        } else if (phase == 14) {
+            int out = engine.position(), in = engine.incomingPosition(), opacity = engine.opacity();
+            if (engine.selected() != 0 || Math.abs(out - 9000) > 600 ||
+                    Math.abs(in - 1000) > 600 || Math.abs(opacity - 32768) > 16000) {
+                finishTest(false, "overlap seek " + out + " / " + in + " at " + opacity); return;
+            }
+            Log.i(TAG, "Rebuilt two layers " + out + " / " + in + " ms at " + opacity);
+            anchor = LiveSession.now() - out;
+            skipHidden(15, 12700, false);
+        } else if (phase == 15) {
+            int position = engine.position();
+            finishTest(engine.selected() == 1 && Math.abs(position - 4700) < 800 && engine.opacity() < 0,
+                    "hidden boundary, step " + engine.selected() + " at " + position + " ms");
         }
+    }
+
+    private void skipHidden(int target, long point, boolean resident) {
+        engine.visible(false);
+        phase = -target;
+        int frozen = frames;
+        worker.postDelayed(() -> {
+            if (done) return;
+            if (frames > frozen + 1 || engine.resident() != resident) {
+                finishTest(false, "unexpected hidden work before " + target); return;
+            }
+            phase = target;
+            engine.visible(true);
+        }, Math.max(1, anchor + point - LiveSession.now()));
     }
 
     private void hidden() {

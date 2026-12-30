@@ -22,8 +22,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 // All MediaPlayer, SurfaceTexture and EGL calls run on the engine's looper.
-// Only still-image decoding runs elsewhere, so a slow document provider
-// cannot stall the outgoing movie while the next scene is being prepared.
+// Still images and missing duration metadata are read on a file worker.
 final class LiveSession {
     private static final AudioAttributes MEDIA = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build();
@@ -49,6 +48,9 @@ final class LiveSession {
     private Surface surface;
     private int index = -1, width, height, rate, weight = -1;
     private boolean visible, manual, accepted, shown, closed, granted;
+    private boolean following, measuring;
+    private int measured, hiddenAt;
+    private int[] lengths;
     private Layer front, back;
     private AudioFocusRequest focus;
     private int requestId;
@@ -60,7 +62,7 @@ final class LiveSession {
         MediaPlayer player;
         SurfaceTexture texture;
         int w, h, offset;
-        boolean loading, prepared, playing, seeking, ready, hasSound;
+        boolean loading, prepared, playing, seeking, ready, hasSound, rewind;
         volatile int generation;
 
         Layer(int slot, int item) {
@@ -130,6 +132,7 @@ final class LiveSession {
                     p.setLooping(true);
                     w = p.getVideoWidth();
                     h = p.getVideoHeight();
+                    noteLength(item, duration());
                     for (MediaPlayer.TrackInfo track : p.getTrackInfo())
                         if (track.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) hasSound = true;
                 } catch (RuntimeException ignored) {}
@@ -148,7 +151,8 @@ final class LiveSession {
             if (!prepared || seeking || playing || !active()) return;
             if (ready && (manual || (this == back && weight < 0))) return;
             try {
-                if (offset > 0) {
+                if (offset > 0 || rewind) {
+                    rewind = false;
                     seeking = true;
                     try {
                         player.seekTo((long)offset, MediaPlayer.SEEK_CLOSEST);
@@ -210,7 +214,7 @@ final class LiveSession {
         }
 
         int position() {
-            if (prepared && !seeking) {
+            if (prepared && !seeking && !rewind) {
                 try { return Math.max(0, player.getCurrentPosition()); }
                 catch (RuntimeException ignored) {}
             }
@@ -232,7 +236,7 @@ final class LiveSession {
                 texture = null;
             }
             if (graphics != 0) Native.discard(graphics, slot);
-            loading = prepared = seeking = playing = ready = hasSound = false;
+            loading = prepared = seeking = playing = ready = hasSound = rewind = false;
         }
     }
 
@@ -265,12 +269,43 @@ final class LiveSession {
 
     boolean gesturesEnabled() { return show != null && show.gestures; }
 
+    private void noteLength(int item, int duration) {
+        if (duration > 0) {
+            lengths[item] = duration;
+            Native.length(deck, item, duration);
+        }
+    }
+
+    // Older saved lists and built-in examples have no duration field. Read
+    // one missing header at a time after the first frame and yield to photos.
+    private void measureNext() {
+        if (closed || measuring || !visible || !shown || !show.syncHidden) return;
+        while (measured < lengths.length) {
+            int item = measured++;
+            Show.Step step = show.steps.get(item);
+            if (!step.video || lengths[item] != 0) continue;
+            int[] current = lengths;
+            measuring = true;
+            photos.execute(() -> {
+                int duration = step.measure(context);
+                work.post(() -> {
+                    if (closed || current != lengths) return;
+                    measuring = false;
+                    if (lengths[item] == 0) noteLength(item, duration);
+                    measureNext();
+                });
+            });
+            return;
+        }
+    }
+
     void configure(Show snapshot) {
         if (closed) return;
         if (show != null && index >= 0 && show.samePlaylist(snapshot)) {
             boolean changed = show.unloadSeconds != snapshot.unloadSeconds;
             if (show.fadeMs != snapshot.fadeMs && back != null && weight < 0) cancel();
             show = snapshot;
+            if (!visible || surface == null) freeze();
             if (changed && !visible) scheduleUnload();
             if (show.volume == 0) dropAudio();
             if (active()) resume();
@@ -281,6 +316,10 @@ final class LiveSession {
         Native.dispose(deck);
         show = snapshot;
         deck = show.createDeck();
+        following = measuring = false;
+        measured = 0;
+        lengths = new int[show.steps.size()];
+        for (int i = 0; i < lengths.length; ++i) noteLength(i, show.steps.get(i).duration);
         Native.appearance(deck, dark);
         index = Native.start(deck, show.mode, (int)System.nanoTime(), -1, Show.local());
         accepted = false;
@@ -299,7 +338,7 @@ final class LiveSession {
     }
 
     void detach() {
-        if (deck != 0) Native.tick(deck, now(), Show.local(), false, show.fadeMs);
+        freeze();
         dropSurface();
         surface = null;
     }
@@ -307,6 +346,54 @@ final class LiveSession {
     void visible(boolean active) { setVisibility(active, false); }
 
     void manualPause() { setVisibility(false, true); }
+
+    private void freeze() {
+        if (deck == 0) return;
+        long time = now();
+        Native.tick(deck, time, Show.local(), false, show.fadeMs);
+        boolean count = accepted && !manual && show.syncHidden;
+        if (count && !following) {
+            following = true;
+            hiddenAt = position();
+        }
+        Native.hidden(deck, time, count);
+    }
+
+    private Layer restore(Layer old, int slot, int target, int offset) {
+        if (old != null && old.item == target && old.ready) {
+            if (!old.step.video) return old;
+            if (old.prepared && !old.seeking) {
+                old.pause();
+                old.ready = false;
+                old.loading = old.rewind = true;
+                old.offset = offset;
+                return old;
+            }
+        }
+        if (old != null) old.release();
+        if (target < 0) return null;
+        Layer fresh = new Layer(slot, target);
+        fresh.offset = offset;
+        return fresh;
+    }
+
+    private void followTimeline() {
+        if (!following) return;
+        following = false;
+        int[] target = Native.follow(deck, hiddenAt, now(), Show.local(), show.fadeMs);
+        if (target == null) return;
+        int slot = front == null ? 0 : front.slot;
+        // Keep a resident decoder when returning to the same movie. No
+        // intermediate scenes are opened, even after a long absence.
+        boolean unchanged = front != null && front.item == target[0] && !front.step.video &&
+                back == null && target[2] < 0;
+        index = target[0];
+        front = restore(front, slot, index, target[1]);
+        back = restore(back, 1 - slot, target[2], target[3]);
+        weight = target[4];
+        if (!unchanged) shown = false;
+        nextFrame = 0;
+    }
 
     private void setVisibility(boolean active, boolean hold) {
         if (closed || (visible == active && manual == hold)) return;
@@ -319,7 +406,7 @@ final class LiveSession {
         }
         work.removeCallbacks(advance);
         work.removeCallbacks(dissolve);
-        if (deck != 0) Native.tick(deck, now(), Show.local(), false, show.fadeMs);
+        freeze();
         dropAudio();
         if (front != null) front.pause();
         if (back != null) {
@@ -361,6 +448,7 @@ final class LiveSession {
     void resume() {
         work.removeCallbacks(advance);
         if (!active()) return;
+        followTimeline();
         rate = power.isPowerSaveMode() ? 15 : Show.RATES[show.rate];
         if (graphics == 0) graphics = Native.surface(surface);
         if (graphics == 0) {
@@ -389,6 +477,7 @@ final class LiveSession {
             // A lone photo never needs another swap while its surface survives.
             if (!front.step.video && show.steps.size() == 1) Native.discard(graphics, front.slot);
         }
+        measureNext();
         if (manual) {
             Native.tick(deck, now(), Show.local(), false, show.fadeMs);
             front.pause();
