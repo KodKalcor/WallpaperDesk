@@ -10,6 +10,62 @@
   <object class="GtkAdjustment" id="timeout">
     <property name="value">30</property><property name="lower">0</property><property name="upper">3600</property><property name="step-increment">1</property><property name="page-increment">10</property>
   </object>
+  <object class="GtkAdjustment" id="fade_range">
+    <property name="value">5</property><property name="lower">0</property><property name="upper">10</property><property name="step-increment">0.5</property><property name="page-increment">1</property>
+  </object>
+  <object class="GtkPopover" id="scale_popup">
+    <child>
+      <object class="GtkBox" id="scale_body">
+        <property name="orientation">vertical</property><property name="spacing">11</property><property name="margin">16</property><property name="width-request">320</property>
+        <child>
+          <object class="GtkLabel">
+            <property name="label">Апскейл видео</property><property name="xalign">0</property>
+            <style><class name="title"/></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="scale_name">
+            <property name="xalign">0</property><property name="ellipsize">middle</property><property name="max-width-chars">32</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkComboBoxText" id="scale_size">
+            <property name="active">0</property>
+            <items><item>Увеличить в 2 раза</item><item>HD · 720p</item><item>Full HD · 1080p</item><item>QHD · 1440p</item><item>4K · 2160p</item></items>
+          </object>
+        </child>
+        <child>
+          <object class="GtkComboBoxText" id="scale_detail">
+            <property name="active">1</property>
+            <items><item>Мягко</item><item>Баланс</item><item>Чётко</item></items>
+          </object>
+        </child>
+        <child>
+          <object class="GtkProgressBar" id="scale_progress">
+            <property name="show-text">1</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="scale_note">
+            <property name="label">FFmpeg создаст копию MP4 на этом компьютере. Оригинал сохранится.</property>
+            <property name="xalign">0</property><property name="wrap">1</property><property name="max-width-chars">33</property>
+            <style><class name="hint"/></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkButton" id="scale_run">
+            <property name="label">Создать копию</property>
+            <style><class name="suggested-action"/></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkButton" id="scale_use">
+            <property name="label">Использовать в этом шаге</property><property name="sensitive">0</property>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
   <object class="GtkPopover" id="pause_settings">
     <child>
       <object class="GtkBox" id="pause_body">
@@ -24,6 +80,12 @@
           <object class="GtkCheckButton" id="auto_pause">
             <property name="label">Пауза при полном перекрытии</property>
             <property name="tooltip-text">При блокировке GNOME и Plasma показ всегда на паузе</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkCheckButton" id="sync_hidden">
+            <property name="label">Учитывать время, пока обои скрыты</property>
+            <property name="tooltip-text">Вернуться к текущей сцене и позиции видео</property>
           </object>
         </child>
         <child>
@@ -51,6 +113,24 @@
             <style><class name="hint"/></style>
           </object>
         </child>
+        <child><object class="GtkSeparator"/></child>
+        <child>
+          <object class="GtkBox">
+            <property name="orientation">horizontal</property><property name="spacing">12</property>
+            <child>
+              <object class="GtkLabel">
+                <property name="label">Плавный переход, с</property><property name="xalign">0</property><property name="hexpand">1</property>
+                <property name="mnemonic-widget">fade</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkSpinButton" id="fade">
+                <property name="adjustment">fade_range</property><property name="numeric">1</property><property name="digits">2</property>
+                <property name="tooltip-text">Изображение и звук меняются вместе. Укажите 0, чтобы отключить.</property>
+              </object>
+            </child>
+          </object>
+        </child>
       </object>
     </child>
   </object>
@@ -71,7 +151,7 @@
             </child>
             <child>
               <object class="GtkMenuButton" id="preferences">
-                <property name="label">Пауза и память</property>
+                <property name="label">Воспроизведение</property>
                 <property name="popover">pause_settings</property>
               </object>
             </child>
@@ -134,7 +214,13 @@
                         <property name="orientation">horizontal</property><property name="spacing">8</property>
                         <child>
                           <object class="GtkButton" id="add">
-                            <property name="label">+  Добавить файлы</property><property name="hexpand">1</property>
+                            <property name="label">+  Добавить</property><property name="hexpand">1</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkMenuButton" id="upscale">
+                            <property name="label">Апскейл</property><property name="popover">scale_popup</property>
+                            <property name="tooltip-text">Выберите видео, чтобы создать улучшенную копию</property>
                           </object>
                         </child>
                         <child>

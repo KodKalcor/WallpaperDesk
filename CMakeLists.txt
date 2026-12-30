@@ -40,7 +40,8 @@ if(NOT WIN32)
             set_target_properties(wallpaperdesk PROPERTIES OUTPUT_NAME WallpaperDesk
                 MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/macos-Info.plist"
                 XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "io.github.kodkalcor.wallpaperdesk")
-            target_link_libraries(wallpaperdesk PRIVATE wd_apple)
+            target_sources(wallpaperdesk PRIVATE platforms/posix/local.c platforms/posix/export.c)
+            target_link_libraries(wallpaperdesk PRIVATE wd_apple wd_scale)
             target_compile_options(wallpaperdesk PRIVATE -Wall -Wextra -Wpedantic)
             install(TARGETS wallpaperdesk BUNDLE DESTINATION .)
         elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -72,7 +73,8 @@ if(NOT WIN32)
         add_executable(wallpaperdesk platforms/posix/options.c platforms/unix/main.c
             platforms/unix/player.c platforms/unix/render.c platforms/unix/x11.c platforms/unix/gstreamer.c
             platforms/unix/appearance.c platforms/unix/session.c platforms/unix/plasma.c platforms/unix/gnome.c)
-        target_link_libraries(wallpaperdesk PRIVATE wd_core ${CMAKE_DL_LIBS})
+        target_sources(wallpaperdesk PRIVATE platforms/posix/local.c platforms/posix/export.c)
+        target_link_libraries(wallpaperdesk PRIVATE wd_core wd_scale ${CMAKE_DL_LIBS})
         target_include_directories(wallpaperdesk PRIVATE platforms/posix)
         target_include_directories(wallpaperdesk SYSTEM PRIVATE
             ${WD_X11_INCLUDE} ${WD_SHAPE_INCLUDE} ${WD_XINERAMA_INCLUDE} ${WD_IMLIB_INCLUDE})

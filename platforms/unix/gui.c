@@ -1,4 +1,5 @@
 #include "gui.h"
+#include "export.h"
 #include "x11.h"
 #include <gtk/gtk.h>
 #include <glib-unix.h>
@@ -30,7 +31,8 @@ static const unsigned char theme[]={
     F(gtk_builder_get_object) F(gtk_widget_show_all) F(gtk_widget_destroy) F(gtk_widget_set_sensitive) \
     F(gtk_widget_set_tooltip_text) F(gtk_button_set_label) F(gtk_entry_set_text) F(gtk_entry_get_text) \
     F(gtk_combo_box_set_active) F(gtk_combo_box_get_active) F(gtk_combo_box_text_remove) F(gtk_spin_button_set_value) \
-    F(gtk_spin_button_get_value_as_int) F(gtk_range_set_value) F(gtk_range_get_value) \
+    F(gtk_spin_button_get_value_as_int) F(gtk_spin_button_get_value) F(gtk_range_set_value) F(gtk_range_get_value) \
+    F(gtk_progress_bar_set_fraction) F(gtk_popover_popdown) F(g_thread_try_new) F(g_thread_join) F(g_timeout_add) \
     F(gtk_toggle_button_set_active) F(gtk_toggle_button_get_active) \
     F(gtk_label_new) F(gtk_label_set_text) F(gtk_label_set_xalign) F(gtk_label_set_ellipsize) \
     F(gtk_label_set_max_width_chars) F(gtk_list_box_insert) F(gtk_list_box_get_row_at_index) \
@@ -63,6 +65,15 @@ static bool load(void)
 }
 
 typedef struct {
+    WdExport work;
+    GThread *thread;
+    atomic_bool done;
+    WdExportResult result;
+    char *source;
+    guint timer;
+} Export;
+
+typedef struct {
     GtkBuilder *builder;
     WdOptions *o;
     const char *executable;
@@ -71,6 +82,7 @@ typedef struct {
     guint fd_source;
     bool updating,paused,stopping,quitting,restart,ready;
     char *session;
+    Export *render;
 } Panel;
 
 #define GET(id) ui.gtk_builder_get_object(p->builder,id)
@@ -81,6 +93,8 @@ typedef struct {
 #define LIST ((GtkListBox *)GET("playlist"))
 #define SPIN ((GtkSpinButton *)GET("seconds"))
 #define UNLOAD ((GtkSpinButton *)GET("unload_after"))
+#define FADE ((GtkSpinButton *)GET("fade"))
+#define SYNC ((GtkToggleButton *)GET("sync_hidden"))
 #define AUTO_PAUSE ((GtkToggleButton *)GET("auto_pause"))
 #define VOLUME ((GtkRange *)GET("volume"))
 #define CONNECT(id,event,fn) ui.g_signal_connect_data(GET(id),event,G_CALLBACK(fn),p,nullptr,0)
@@ -102,6 +116,40 @@ static bool selected(Panel *p)
     return p->selected>=0 && (unsigned)p->selected<p->o->plan.deck.count;
 }
 
+static bool matching_copy(Panel *p)
+{
+    Export *e=p->render;
+    return e && !e->thread && e->result==WD_EXPORT_READY && selected(p) &&
+        p->o->plan.paths[p->selected] && !strcmp(p->o->plan.paths[p->selected],e->source) &&
+        ui.gtk_combo_box_get_active(COMBO("scale_size"))==(int)e->work.target &&
+        ui.gtk_combo_box_get_active(COMBO("scale_detail"))==(int)e->work.detail;
+}
+
+static void render_controls(Panel *p)
+{
+    Export *e=p->render;
+    bool active=e && e->thread,match=matching_copy(p);
+    const char *path=selected(p) && p->o->video[p->selected] ? p->o->plan.paths[p->selected] : nullptr;
+    ui.gtk_label_set_text((GtkLabel *)GET("scale_name"),base(active ? e->source : path));
+    ui.gtk_widget_set_sensitive(WIDGET("upscale"),active || path);
+    ui.gtk_widget_set_sensitive(WIDGET("scale_size"),!active);
+    ui.gtk_widget_set_sensitive(WIDGET("scale_detail"),!active);
+    ui.gtk_widget_set_sensitive(WIDGET("scale_use"),match);
+    ui.gtk_widget_set_sensitive(WIDGET("scale_run"),!match && (active || path));
+    ui.gtk_button_set_label(BUTTON("scale_run"),active ? "Отменить обработку" :
+                            match ? "Копия готова" : "Создать копию");
+    if (!active) {
+        const char *note="FFmpeg создаст копию MP4 на этом компьютере. Оригинал сохранится.";
+        if (match) note=e->work.cached ? "Найдена готовая копия. Повторный рендер не нужен." :
+                                        "Копия готова. Выберите её для этого шага и нажмите «Применить».";
+        else if (e && path && !strcmp(path,e->source) && e->result!=WD_EXPORT_READY)
+            note=wd_export_message(e->result);
+        ui.gtk_label_set_text((GtkLabel *)GET("scale_note"),note);
+        ui.gtk_widget_set_tooltip_text(WIDGET("scale_use"),match ? e->work.path : nullptr);
+        ui.gtk_progress_bar_set_fraction((GtkProgressBar *)GET("scale_progress"),match ? 1 : 0);
+    }
+}
+
 static void controls(Panel *p)
 {
     WdPlan *plan=&p->o->plan;
@@ -120,6 +168,7 @@ static void controls(Panel *p)
     ui.gtk_widget_set_sensitive(WIDGET("stop"),playing);
     ui.gtk_button_set_label(BUTTON("apply"),p->pid>0 ? "Применить" : "Запустить");
     ui.gtk_button_set_label(BUTTON("pause"),p->paused ? "Продолжить" : "Пауза");
+    render_controls(p);
 }
 
 static void preview(Panel *p)
@@ -441,7 +490,10 @@ static void finished(GPid pid,int result,gpointer data)
     p->pid=0;
     p->paused=p->stopping=p->ready=false;
     release_session(p);
-    if (p->quitting) { ui.gtk_main_quit(); return; }
+    if (p->quitting) {
+        if (!p->render || !p->render->thread) ui.gtk_main_quit();
+        return;
+    }
     controls(p);
     if (p->restart) { p->restart=false; start(p); return; }
     if (stopped) status(p,"Показ остановлен");
@@ -489,9 +541,9 @@ static void start(Panel *p)
     p->control=pair[0];
     fcntl(pair[0],F_SETFD,FD_CLOEXEC);
     fcntl(pair[1],F_SETFD,FD_CLOEXEC);
-    char volume[12],delay[12];
+    char volume[12],delay[12],fade[12];
     snprintf(volume,sizeof(volume),"%d",(int)ui.gtk_range_get_value(VOLUME));
-    const char *args[24];
+    const char *args[30];
     int n=0;
     args[n++]=p->executable;
     args[n++]="--panel-child";
@@ -499,6 +551,11 @@ static void start(Panel *p)
     args[n++]=wd_backend_name(backend);
     args[n++]="--volume";
     args[n++]=volume;
+    snprintf(fade,sizeof(fade),"%d",p->o->fade_ms);
+    args[n++]="--fade-ms";
+    args[n++]=fade;
+    args[n++]="--sync-hidden";
+    args[n++]=p->o->sync_hidden ? "on" : "off";
     if (decoder==GST_INDEX) {
         args[n++]="--player";
         args[n++]="gstreamer";
@@ -559,8 +616,11 @@ static void pause_settings(GtkWidget *widget,Panel *p)
     if (p->updating) return;
     p->o->auto_pause=ui.gtk_toggle_button_get_active(AUTO_PAUSE)!=0;
     p->o->unload_seconds=ui.gtk_spin_button_get_value_as_int(UNLOAD);
+    p->o->sync_hidden=ui.gtk_toggle_button_get_active(SYNC)!=0;
+    p->o->fade_ms=(int)(ui.gtk_spin_button_get_value(FADE)*1000+.5);
     if (p->control>=0) {
-        WdPauseSettings update={(uint16_t)p->o->auto_pause,(uint16_t)p->o->unload_seconds};
+        WdPauseSettings update={(uint16_t)p->o->auto_pause,(uint16_t)p->o->unload_seconds,
+                                (uint16_t)p->o->sync_hidden,(uint16_t)p->o->fade_ms};
         if (send(p->control,&update,sizeof(update),MSG_DONTWAIT)!=sizeof(update))
             status(p,"Нажмите «Применить», чтобы обновить параметры паузы");
     }
@@ -570,7 +630,96 @@ static void pause_available(GtkWidget *widget,Panel *p)
 {
     (void)widget;
     WdBackend mode=(WdBackend)ui.gtk_combo_box_get_active(COMBO("backend"));
-    ui.gtk_widget_set_sensitive(WIDGET("preferences"),mode!=WD_PREVIEW && !wd_photo_backend(mode));
+    ui.gtk_widget_set_sensitive(WIDGET("preferences"),!wd_photo_backend(mode));
+    ui.gtk_widget_set_sensitive(WIDGET("auto_pause"),mode!=WD_PREVIEW);
+    ui.gtk_widget_set_sensitive(WIDGET("unload_after"),mode!=WD_PREVIEW);
+    ui.gtk_widget_set_sensitive(WIDGET("sync_hidden"),mode!=WD_PREVIEW);
+}
+
+static void release_export(Export *e)
+{
+    if (!e) return;
+    if (e->timer) ui.g_source_remove(e->timer);
+    if (e->thread) {
+        atomic_store(&e->work.cancel,true);
+        ui.g_thread_join(e->thread);
+    }
+    free(e->source);
+    free(e->work.path);
+    free(e);
+}
+
+static gpointer render_thread(gpointer data)
+{
+    Export *e=data;
+    e->result=wd_export(&e->work);
+    atomic_store(&e->done,true);
+    return nullptr;
+}
+
+static gboolean render_progress(gpointer data)
+{
+    Panel *p=data;
+    Export *e=p->render;
+    int amount=atomic_load(&e->work.permille);
+    if (!atomic_load(&e->done)) {
+        char text[64];
+        snprintf(text,sizeof(text),"Апскейл · %d %%",amount/10);
+        ui.gtk_button_set_label(BUTTON("upscale"),text);
+        ui.gtk_progress_bar_set_fraction((GtkProgressBar *)GET("scale_progress"),amount/1000.);
+        return G_SOURCE_CONTINUE;
+    }
+    ui.g_thread_join(e->thread);
+    e->thread=nullptr;
+    e->timer=0;
+    ui.gtk_button_set_label(BUTTON("upscale"),"Апскейл");
+    status(p,wd_export_message(e->result));
+    render_controls(p);
+    if (p->quitting && !p->pid) ui.gtk_main_quit();
+    return G_SOURCE_REMOVE;
+}
+
+static void render_change(GtkWidget *widget,Panel *p)
+{
+    if (p->quitting) return;
+    Export *e=p->render;
+    if (e && e->thread) {
+        if (widget==WIDGET("scale_run")) {
+            atomic_store(&e->work.cancel,true);
+            ui.gtk_widget_set_sensitive(widget,FALSE);
+        }
+        return;
+    }
+    if (widget==WIDGET("scale_use") && matching_copy(p)) {
+        if (!update(p)) return;
+        char *copy=strdup(e->work.path);
+        if (!copy) return;
+        free(p->o->plan.paths[p->selected]);
+        p->o->plan.paths[p->selected]=copy;
+        ui.gtk_popover_popdown((GtkPopover *)GET("scale_popup"));
+        redraw(p,p->selected);
+        status(p,"Копия выбрана. Оригинал сохранён.");
+        return;
+    }
+    if (widget!=WIDGET("scale_run") || !selected(p) || !p->o->video[p->selected] ||
+        !p->o->plan.paths[p->selected]) { render_controls(p); return; }
+    release_export(e);
+    e=p->render=calloc(1,sizeof(*e));
+    if (e && (e->source=strdup(p->o->plan.paths[p->selected]))) {
+        e->work.input=e->source;
+        e->work.target=(WdScaleTarget)ui.gtk_combo_box_get_active(COMBO("scale_size"));
+        e->work.detail=(WdDetail)ui.gtk_combo_box_get_active(COMBO("scale_detail"));
+        e->thread=ui.g_thread_try_new("WD-Export",render_thread,e,nullptr);
+        if (e->thread) e->timer=ui.g_timeout_add(120,render_progress,p);
+    }
+    if (!e || !e->timer) {
+        release_export(e);
+        p->render=nullptr;
+        status(p,"Не удалось запустить обработку");
+    } else {
+        ui.gtk_label_set_text((GtkLabel *)GET("scale_note"),"Идёт обработка. Это меню можно закрыть.");
+    }
+    render_controls(p);
 }
 
 static void clicked(GtkWidget *widget,Panel *p)
@@ -594,8 +743,10 @@ static gboolean closing(GtkWidget *widget,GdkEvent *event,Panel *p)
 {
     (void)widget; (void)event;
     p->quitting=true;
+    bool busy=p->render && p->render->thread;
+    if (busy) atomic_store(&p->render->work.cancel,true);
     if (p->pid>0) stop(p);
-    else ui.gtk_main_quit();
+    else if (!busy) ui.gtk_main_quit();
     return TRUE;
 }
 
@@ -630,6 +781,9 @@ int wd_gui(const char *executable,WdOptions *initial)
     ui.gtk_range_set_value(VOLUME,initial->volume);
     ui.gtk_toggle_button_set_active(AUTO_PAUSE,initial->auto_pause);
     ui.gtk_spin_button_set_value(UNLOAD,initial->unload_seconds);
+    ui.gtk_toggle_button_set_active(SYNC,initial->sync_hidden);
+    ui.gtk_spin_button_set_value(FADE,initial->fade_ms/1000.);
+    ui.gtk_widget_show_all(WIDGET("scale_body"));
     ui.gtk_widget_show_all(WIDGET("pause_body"));
     pause_available(nullptr,p);
     if (initial->screen) {
@@ -649,11 +803,19 @@ int wd_gui(const char *executable,WdOptions *initial)
     CONNECT("backend","changed",pause_available);
     CONNECT("auto_pause","toggled",pause_settings);
     CONNECT("unload_after","value-changed",pause_settings);
+    CONNECT("sync_hidden","toggled",pause_settings);
+    CONNECT("fade","value-changed",pause_settings);
+    CONNECT("scale_size","changed",render_change);
+    CONNECT("scale_detail","changed",render_change);
+    CONNECT("scale_run","clicked",render_change);
+    CONNECT("scale_use","clicked",render_change);
     redraw(p,0);
     if (mate) status(p,"MATE сохранит последнее фото на рабочем столе после выхода.");
     ui.gtk_widget_show_all(WIDGET("window"));
     ui.gtk_main();
     p->updating=true;
+    release_export(p->render);
+    p->render=nullptr;
     ui.gtk_widget_destroy(WIDGET("window"));
     ui.g_object_unref(p->builder);
     return 0;

@@ -14,8 +14,8 @@ typedef struct {
     WdBackend backend;
     enum { WD_PLAYER_AUTO, WD_PLAYER_MPV, WD_PLAYER_GST } player;
     const char *hwdec,*output,*executable;
-    int screen,volume,control,unload_seconds;
-    bool check,verbose,auto_pause,software;
+    int screen,volume,control,unload_seconds,fade_ms;
+    bool check,verbose,auto_pause,software,sync_hidden;
     bool video[WD_STEPS];
 } WdOptions;
 

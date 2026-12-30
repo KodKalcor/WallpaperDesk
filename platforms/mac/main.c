@@ -1,4 +1,5 @@
 #include "desk.h"
+#include "export.h"
 #include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -470,6 +471,7 @@ static bool callback_class(void)
 
 int main(int argc,char **argv)
 {
+    if (argc>1 && !strcmp(argv[1],"--upscale")) return wd_export_cli(argc,argv);
     wd_options_init(&mac.draft);
     wd_options_init(&mac.launch);
     mac.interactive=argc==1 || !strncmp(argv[1],"-psn_",5) || !strcmp(argv[1],"--gui");

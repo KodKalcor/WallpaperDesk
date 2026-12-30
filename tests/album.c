@@ -26,9 +26,11 @@ int main(void)
 
     WdOptions a={},b={},c={};
     wd_options_init(&a);
-    CHECK(a.unload_seconds==WD_UNLOAD_DEFAULT);
+    CHECK(a.unload_seconds==WD_UNLOAD_DEFAULT && a.fade_ms==5000 && a.sync_hidden);
     a.volume=38;
     a.unload_seconds=15;
+    a.fade_ms=3200;
+    a.sync_hidden=false;
     const char *files[]={"Пейзаж с луной.png","stars.mp4"};
     CHECK(sample(files[0]) && sample(files[1]));
     char *args[]={"wallpaperdesk","--unload-after","never","--","stars.mp4"};
@@ -37,6 +39,18 @@ int main(void)
     args[2]="3600";
     CHECK(!wd_options_parse(&b,5,args) && b.unload_seconds==WD_UNLOAD_MAX);
     wd_plan_release(&b.plan);
+    char *timing[]={"wallpaperdesk","--fade-ms","0","--sync-hidden","off","--","stars.mp4"};
+    CHECK(!wd_options_parse(&b,7,timing) && !b.fade_ms && !b.sync_hidden);
+    wd_plan_release(&b.plan);
+    timing[2]="10000";
+    timing[4]="on";
+    CHECK(!wd_options_parse(&b,7,timing) && b.fade_ms==WD_FADE_MAX && b.sync_hidden);
+    wd_plan_release(&b.plan);
+    timing[2]="10001";
+    CHECK(wd_options_parse(&b,7,timing)==2);
+    timing[2]="5000";
+    timing[4]="true";
+    CHECK(wd_options_parse(&b,7,timing)==2);
     CHECK(album_append(&a,files,2));
     CHECK(!a.video[0] && a.video[1] && a.plan.deck.count==2);
     CHECK(album_edit(&a,0,"5","07:00",WD_CONTAIN));
@@ -48,6 +62,7 @@ int main(void)
     CHECK(a.video[0] && !a.video[1] && a.video[2]);
     CHECK(album_remove(&a,2));
     CHECK(album_copy(&b,&a) && b.volume==38 && b.unload_seconds==15 && b.plan.paths[0]!=a.plan.paths[0]);
+    CHECK(b.fade_ms==3200 && !b.sync_hidden);
     CHECK(album_save(&b,path));
     CHECK(album_edit(&b,1,"5","12:00",WD_CONTAIN) && !album_save(&b,path));
     CHECK(album_open(&c,path) && c.plan.deck.count==2 && c.plan.mode==WD_DAILY);

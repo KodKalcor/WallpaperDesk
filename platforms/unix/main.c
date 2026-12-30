@@ -1,4 +1,5 @@
 #include "options.h"
+#include "export.h"
 #include "appearance.h"
 #include "gui.h"
 #include <sys/socket.h>
@@ -131,9 +132,12 @@ static void settings(WdOptions *o,WdPlayer *p)
         if (n!=sizeof(WdPauseSettings)) continue;
         WdPauseSettings change;
         memcpy(&change,bytes,sizeof(change));
-        if (change.automatic>1 || change.seconds>3600) continue;
+        if (change.automatic>1 || change.seconds>WD_UNLOAD_MAX || change.sync_hidden>1 ||
+            change.fade_ms>WD_FADE_MAX) continue;
         o->auto_pause=change.automatic!=0;
         o->unload_seconds=change.seconds;
+        o->sync_hidden=change.sync_hidden!=0;
+        o->fade_ms=change.fade_ms;
         p->release_at=0;
         if (o->backend==WD_PLASMA) wd_plasma_settings();
     }
@@ -331,6 +335,7 @@ static int play(WdOptions *o)
 
 int main(int argc,char **argv)
 {
+    if (argc>1 && !strcmp(argv[1],"--upscale")) return wd_export_cli(argc,argv);
     if (argc>1 && !strcmp(argv[1],"--render")) return wd_render_main(argc,argv);
     WdOptions options;
     bool child=argc>1 && !strcmp(argv[1],"--panel-child");

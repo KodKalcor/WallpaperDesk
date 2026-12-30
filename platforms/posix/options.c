@@ -27,6 +27,9 @@ static int usage(int rc)
         "  Developer: KodKalcor   Publisher: VARNETH INTERACTIVE (https://varneth.ru/)\n"
         "  wallpaperdesk [options] -- FILE [FILE ...]\n"
         "  wallpaperdesk [options] --playlist PATH.wdlist\n"
+#ifndef WD_IOS
+        "  wallpaperdesk --upscale 2x|720|1080|1440|2160 soft|balanced|sharp INPUT [OUTPUT.mp4]\n"
+#endif
         "  --order loop|shuffle|once|theme    --seconds 0..86400   --volume 0..100\n"
         "  --fit cover|contain|stretch|center    --screen N (1-based)\n"
 #ifdef __APPLE__
@@ -42,6 +45,7 @@ static int usage(int rc)
         "  --hwdec auto|auto-safe|no|vaapi|nvdec|vdpau|vulkan|drm    --software\n"
 #endif
         "  --unload-after 1..3600|never   (seconds hidden, default 30)\n"
+        "  --fade-ms 0..10000 (default 5000)    --sync-hidden on|off (default on)\n"
         "  --check    --verbose    --no-auto-pause    --help    --version\n"
         "  Signals: USR1 next, USR2 previous, HUP pause/resume, TERM quit.\n"
         "  Daily schedules and per-file settings are read from .wdlist files.\n",
@@ -81,7 +85,8 @@ uint32_t wd_seed(void)
 
 void wd_options_init(WdOptions *o)
 {
-    *o=(WdOptions){.control=-1,.hwdec="auto-safe",.output="*",.auto_pause=true,.unload_seconds=WD_UNLOAD_DEFAULT};
+    *o=(WdOptions){.control=-1,.hwdec="auto-safe",.output="*",.auto_pause=true,
+                   .unload_seconds=WD_UNLOAD_DEFAULT,.fade_ms=WD_FADE_DEFAULT,.sync_hidden=true};
 }
 
 bool wd_read_plan(WdPlan *plan,const char *file)
@@ -252,6 +257,11 @@ int wd_options_parse(WdOptions *o,int argc,char **argv)
             if (choice<0) return usage(2);
             o->player=choice;
 #endif
+        } else if (!strcmp(a,"--sync-hidden")) {
+            if (strcmp(arg,"on") && strcmp(arg,"off")) return usage(2);
+            o->sync_hidden=!strcmp(arg,"on");
+        } else if (!strcmp(a,"--fade-ms")) {
+            if ((o->fade_ms=wd_decimal(arg,WD_FADE_MAX))<0) return usage(2);
         } else if (!strcmp(a,"--unload-after")) {
             if (!strcmp(arg,"never")) o->unload_seconds=0;
             else if ((o->unload_seconds=wd_decimal(arg,WD_UNLOAD_MAX))<1) return usage(2);
