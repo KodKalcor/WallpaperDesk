@@ -2,7 +2,7 @@
 #include "options.h"
 
 // The main loop is the only owner of the X connection.
-int wd_x_open(int screen);
+int wd_x_open(int screen,bool track_fullscreen);
 bool wd_x_connect_layer(unsigned long layer);
 void wd_x_close(void);
 bool wd_x_events(bool *covered,bool *resized);

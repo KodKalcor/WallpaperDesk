@@ -16,6 +16,7 @@
 // Types come from the system headers, including the native XID width.
 #define X_API(F) F(XInitThreads) F(XOpenDisplay) F(XCloseDisplay) F(XPending) F(XNextEvent) F(XFree) \
     F(XInternAtom) F(XChangeProperty) F(XStoreName) F(XSetWMHints) F(XSelectInput) \
+    F(XGetWindowProperty) F(XGetWindowAttributes) F(XTranslateCoordinates) F(XSetErrorHandler) \
     F(XLowerWindow) F(XMapWindow) F(XRaiseWindow) F(XCreateSimpleWindow) F(XDestroyWindow) \
     F(XChangeWindowAttributes) F(XMoveResizeWindow) F(XSync) F(XCreatePixmap) F(XFreePixmap) F(XSetWindowBackgroundPixmap) \
     F(XClearWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) F(XGetGeometry)
@@ -40,6 +41,10 @@ static Window desktop,root;
 static WdRect bounds;
 static int monitor;
 static bool have_images,have_screens,mapped,obscured;
+static Atom active_key,state_key,fullscreen_key;
+static Window active,retired;
+static XErrorHandler previous_error;
+static bool fullscreen;
 
 static void *library(const char *soname,const char *alternate)
 {
@@ -116,7 +121,70 @@ static void property(const char *name,Atom type,const unsigned long *values,int 
                         (const unsigned char *)values,n);
 }
 
-int wd_x_open(int screen)
+// A window can disappear between a focus notification and the geometry
+// query. Ignore only stale XIDs during the short, synchronous EWMH query.
+static int focus_error(Display *d,XErrorEvent *event)
+{
+    if (d==display && (event->resourceid==active || event->resourceid==retired) &&
+        (event->error_code==BadWindow || event->error_code==BadDrawable)) return 0;
+    return previous_error ? previous_error(d,event) : 0;
+}
+
+static unsigned long *values(Window window,Atom key,Atom type,long limit,unsigned long *count)
+{
+    unsigned char *data=nullptr;
+    Atom actual;
+    int format;
+    unsigned long more;
+    int status=api.XGetWindowProperty(display,window,key,0,limit,False,type,&actual,&format,
+                                      count,&more,&data);
+    if (status==Success && actual==type && format==32 && !more) return (unsigned long *)data;
+    if (data) api.XFree(data);
+    return nullptr;
+}
+
+static bool covers_output(void)
+{
+    unsigned long n;
+    unsigned long *states=values(active,state_key,XA_ATOM,128,&n);
+    if (!states) return false;
+    bool found=false;
+    for (unsigned long i=0;i<n;i++) if (states[i]==fullscreen_key) found=true;
+    api.XFree(states);
+    if (!found) return false;
+    // Ignore movement and resize notifications for ordinary windows.
+    api.XSelectInput(display,active,PropertyChangeMask|StructureNotifyMask);
+    XWindowAttributes attr;
+    Window ignored;
+    int x,y;
+    return api.XGetWindowAttributes(display,active,&attr) && attr.map_state==IsViewable &&
+           api.XTranslateCoordinates(display,active,root,0,0,&x,&y,&ignored) &&
+           wd_covers((WdRect){x,y,attr.width,attr.height},bounds);
+}
+
+// Compositors may continue reporting the desktop as visible underneath a
+// fullscreen client. Observe just the active client, without a polling timer.
+static void check_focus(void)
+{
+    unsigned long n;
+    unsigned long *id=values(root,active_key,XA_WINDOW,1,&n);
+    Window next=id && n==1 ? id[0] : None;
+    if (id) api.XFree(id);
+    if (next==desktop || next==root) next=None;
+    if (!next && !active) { fullscreen=false; return; }
+    previous_error=api.XSetErrorHandler(focus_error);
+    retired=active;
+    if (active!=next) {
+        if (active) api.XSelectInput(display,active,NoEventMask);
+        active=next;
+    }
+    if (active) api.XSelectInput(display,active,PropertyChangeMask);
+    fullscreen=active && covers_output();
+    if (retired && !active) api.XSync(display,False);
+    api.XSetErrorHandler(previous_error);
+}
+
+int wd_x_open(int screen,bool track_fullscreen)
 {
     if (!load_x() || !api.XInitThreads() || !(display=api.XOpenDisplay(nullptr))) {
         fputs("X11 unavailable. Check DISPLAY, libX11 and libXext.\n",stderr);
@@ -153,16 +221,21 @@ int wd_x_open(int screen)
     property("_MOTIF_WM_HINTS",atom("_MOTIF_WM_HINTS"),motif,5);
     api.XShapeCombineRectangles(display,desktop,ShapeInput,0,0,nullptr,0,ShapeSet,Unsorted);
     api.XSelectInput(display,desktop,VisibilityChangeMask|StructureNotifyMask);
-    api.XSelectInput(display,root,StructureNotifyMask);
+    if (track_fullscreen) {
+        active_key=atom("_NET_ACTIVE_WINDOW");
+        state_key=atom("_NET_WM_STATE");
+        fullscreen_key=atom("_NET_WM_STATE_FULLSCREEN");
+    }
+    api.XSelectInput(display,root,StructureNotifyMask|(track_fullscreen ? PropertyChangeMask : 0));
     api.XLowerWindow(display,desktop);
     api.XMapWindow(display,desktop);
     api.XSync(display,False);
     // A window manager may be starting concurrently with the session. Do not
     // charge a playlist for time spent waiting for the first MapNotify.
     uint64_t end=wd_now_ms()+350;
-    bool resized=false,direct=false;
+    bool resized=false,direct=false,covered=false;
     while (!mapped) {
-        if (!wd_x_events(&obscured,&resized)) return -1;
+        if (!wd_x_events(&covered,&resized)) return -1;
         if (mapped) break;
         uint64_t now=wd_now_ms();
         struct pollfd read={fd,POLLIN,0};
@@ -181,6 +254,7 @@ int wd_x_open(int screen)
             end=wd_now_ms()+2000;
         }
     }
+    if (track_fullscreen) check_focus();
     return fd;
 }
 
@@ -206,19 +280,33 @@ void wd_x_close(void)
     }
     display=nullptr;
     desktop=0;
-    mapped=false;
+    active_key=state_key=fullscreen_key=None;
+    active=retired=None;
+    mapped=obscured=fullscreen=false;
 }
 
 bool wd_x_events(bool *covered,bool *resized)
 {
-    *covered=obscured;
-    while (api.XPending(display)) {
+    bool dirty=false;
+    for (;;) {
+        if (!api.XPending(display)) {
+            if (!dirty) break;
+            dirty=false;
+            check_focus();
+            continue;
+        }
         XEvent event;
         api.XNextEvent(display,&event);
-        if (event.type==MapNotify && event.xmap.window==desktop) { mapped=true; *covered=false; }
-        if (event.type==UnmapNotify && event.xunmap.window==desktop) { mapped=false; *covered=true; }
+        if (active_key && event.type==PropertyNotify &&
+            ((event.xproperty.window==root && event.xproperty.atom==active_key) ||
+             (event.xproperty.window==active && event.xproperty.atom==state_key))) dirty=true;
+        if (active && event.xany.window==active &&
+            (event.type==ConfigureNotify || event.type==MapNotify || event.type==UnmapNotify ||
+             event.type==DestroyNotify)) dirty=true;
+        if (event.type==MapNotify && event.xmap.window==desktop) { mapped=true; obscured=false; }
+        if (event.type==UnmapNotify && event.xunmap.window==desktop) { mapped=false; obscured=true; }
         if (event.type==VisibilityNotify && event.xvisibility.window==desktop)
-            *covered=event.xvisibility.state==VisibilityFullyObscured;
+            obscured=event.xvisibility.state==VisibilityFullyObscured;
         if (event.type==DestroyNotify && event.xdestroywindow.window==desktop) {
             desktop=0;
             return false;
@@ -230,10 +318,11 @@ bool wd_x_events(bool *covered,bool *resized)
                 bounds=area;
                 api.XMoveResizeWindow(display,desktop,area.x,area.y,(unsigned)area.w,(unsigned)area.h);
                 *resized=true;
+                if (active_key) dirty=true;
             }
         }
     }
-    obscured=*covered;
+    *covered=obscured || fullscreen;
     return true;
 }
 

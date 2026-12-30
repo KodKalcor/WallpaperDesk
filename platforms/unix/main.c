@@ -319,7 +319,8 @@ static int play(WdOptions *o)
     if (o->verbose) fprintf(stderr,"WallpaperDesk %s pid=%ld backend=%s hwdec=%s volume=%d\n",
             WD_VERSION,(long)getpid(),wd_backend_name(o->backend),o->hwdec,o->volume);
     int rc=1;
-    if (o->backend!=WD_X11 || (x=wd_x_open(o->screen))>=0)
+    bool track=(o->auto_pause || o->control>=0) && (o->plan.deck.count>1 || o->video[0]);
+    if (o->backend!=WD_X11 || (x=wd_x_open(o->screen,track))>=0)
         rc=display(o,channel[0],x);
     wd_x_close();
     notify=-1;
