@@ -3,7 +3,6 @@ let media = null, mediaUrl = '', ready = false, wakeTimer, openTimer, releaseTim
 let suspended = false, position = 0, attempt = 0, canCapture = true;
 const display = byId('display');
 const screenBox = byId('canvas');
-const wallpaper = globalThis.browser?.wallpaper ?? globalThis.chrome?.wallpaper;
 
 function stopMedia() {
   clearTimeout(wakeTimer);
@@ -67,7 +66,7 @@ function playbackControls() {
   }
   byId('prev').disabled = n < 2 || (state.mode === 2 && state.index <= 0);
   byId('next').disabled = n < 2 || (state.mode === 2 && state.index === n - 1);
-  byId('frame').disabled = byId('desktop').disabled = !ready || !canCapture;
+  byId('frame').disabled = !ready || !canCapture;
   byId('frame').title = canCapture ? 'Сохранить кадр' : 'Браузер ограничил доступ к кадру внешнего видео.';
   byId('counter').hidden = !step;
   byId('counter').textContent = (state.index + 1) + ' / ' + n;
@@ -252,32 +251,15 @@ function snapshot(max) {
   ctx.drawImage(media, 0, 0, target.width, target.height);
   return target;
 }
-async function capture(desktop) {
+async function capture() {
   if (!ready) return;
   const step = selected();
   try {
-    let image = snapshot(4096);
-    if (desktop && step.fit === 1) {
-      // ChromeOS has no contain layout. Render the letterbox bars once.
-      const sheet = document.createElement('canvas');
-      const scale = Math.min(devicePixelRatio || 1, 4096 / Math.max(1, screen.width, screen.height));
-      sheet.width = Math.max(1, Math.round(screen.width * scale));
-      sheet.height = Math.max(1, Math.round(screen.height * scale));
-      const ctx = sheet.getContext('2d', {alpha: false});
-      const factor = Math.min(sheet.width / image.width, sheet.height / image.height);
-      const w = Math.round(image.width * factor), h = Math.round(image.height * factor);
-      ctx.drawImage(image, (sheet.width - w) / 2, (sheet.height - h) / 2, w, h);
-      image = sheet;
-    }
+    const image = snapshot(4096);
     const blob = await new Promise(resolve => image.toBlob(resolve, 'image/png'));
     if (!blob) throw Error('PNG');
-    if (desktop) {
-      const data = await blob.arrayBuffer();
-      const layout = ['CENTER_CROPPED','STRETCH','STRETCH','CENTER'][step.fit];
-      await wallpaper.setWallpaper({data, layout, filename: 'WallpaperDesk.png'});
-      notify('Фон ChromeOS обновлён.');
-    } else download(blob, titleOf(step.file) + ' — WallpaperDesk.png');
-  } catch { notify(desktop ? 'ChromeOS не смогла применить обои.' : 'Не удалось сохранить кадр.'); }
+    download(blob, titleOf(step.file) + ' — WallpaperDesk.png');
+  } catch { notify('Не удалось сохранить кадр.'); }
 }
 
 let quietTimer;
@@ -310,12 +292,7 @@ screenBox.addEventListener('focusin', reveal);
 display.ondblclick = expand;
 document.addEventListener('fullscreenchange', () => large(document.fullscreenElement === screenBox));
 byId('full').onclick = expand;
-byId('frame').onclick = () => capture(false);
-if (wallpaper?.setWallpaper) {
-  byId('desktop').hidden = false;
-  byId('desktop').onclick = () => capture(true);
-  document.querySelector('.platform').textContent = 'Кнопка «На рабочий стол» устанавливает текущий кадр как фон ChromeOS.';
-}
+byId('frame').onclick = capture;
 byId('play').onclick = byId('fullPlay').onclick = toggle;
 byId('prev').onclick = () => move(-1);
 byId('next').onclick = () => move(1);

@@ -1,4 +1,4 @@
-[WallpaperDesk](https://github.com/KodKalcor/WallpaperDesk) · [Linux и BSD](https://github.com/KodKalcor/WallpaperDesk/blob/main/docs/17-unix.md)
+[WallpaperDesk](https://github.com/KodKalcor/WallpaperDesk) · [Linux](https://github.com/KodKalcor/WallpaperDesk/blob/main/docs/17-unix.md)
 
 # Фото и видео на рабочем столе KDE Plasma 6
 

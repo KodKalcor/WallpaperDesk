@@ -145,16 +145,14 @@ static Proxy *bind_global(WdLayer *w,uint32_t id,const Interface *type,uint32_t 
 }
 
 // A sparse mapping can fail with SIGBUS partway through a frame. Reserve
-// the storage before handing it to the compositor, including on OpenBSD
-// and filesystems which do not implement posix_fallocate.
+// the storage before handing it to the compositor, even on filesystems
+// which do not implement posix_fallocate.
 static bool reserve(int fd,size_t bytes)
 {
-#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__)
     int result;
     do result=posix_fallocate(fd,0,(off_t)bytes); while (result==EINTR);
     if (!result) return true;
     if (result!=ENOSYS && result!=EOPNOTSUPP && result!=EINVAL) return false;
-#endif
     static const unsigned char zeros[16384]={};
     size_t written=0;
     while (written<bytes) {

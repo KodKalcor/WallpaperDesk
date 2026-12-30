@@ -31,26 +31,22 @@
 | Система | Загрузка | Как запустить |
 | --- | --- | --- |
 | [Windows](docs/15-windows-builds.md) | [x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-x64.msi) · [x86](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-x86.msi) · [ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-arm64.msi) | Установите MSI или распакуйте ZIP и откройте `WallpaperDesk.exe`. Сборки x64 и x86 проверены на Windows 11 x64 |
-| [Linux](docs/17-unix.md) | [DEB x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-x64.deb) · [DEB ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-arm64.deb) · [glibc](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-x64.tar.gz) · [musl](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-x64-musl.tar.gz) | Запустите `wallpaperdesk --gui`. Для видео подходят X11 и Wayland с wlr-layer-shell. Для GNOME и Plasma установите дополнение ниже |
-| [GNOME Shell 49–51](docs/27-gnome.md) | [Расширение](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-gnome-shell.zip) | Включите расширение в сеансе Wayland и выберите GNOME Shell в проигрывателе |
-| [KDE Plasma 6](docs/26-plasma.md) | [Модуль обоев](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-plasma6.zip) | Выберите тип обоев WallpaperDesk в Plasma и режим Plasma 6 в проигрывателе. Нужен Qt Multimedia |
+| [Linux](docs/17-unix.md) | [DEB x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-x64.deb) · [DEB ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-arm64.deb) · [TAR x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-x64.tar.gz) · [TAR ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-arm64.tar.gz) | Запустите `wallpaperdesk --gui` в X11 или Wayland с wlr-layer-shell. Дополнения для GNOME и KDE приведены ниже |
 | [Android и Android TV](docs/18-android.md) | [APK](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-android.apk) | Добавьте файлы и выберите живые обои в системном окне. На ТВ доступен полноэкранный показ. Тестовая подпись, проверено в эмуляторе |
 | [macOS 11+](docs/19-macos.md) | [Intel и Apple Silicon](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-macos-universal.zip) | Экспериментальная сборка `WallpaperDesk.app`. Подпись ad hoc, без нотариального заверения. Запуск на Mac ещё требует проверки |
 | [iOS и iPadOS 16+](docs/20-ios.md) | [Проект Xcode](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-ios-source.zip) | Соберите и подпишите приложение в Xcode. Плейлист работает в приложении. Сохраните кадр и выберите его в настройках обоев |
-| [BSD](docs/17-unix.md#freebsd) | [FreeBSD](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-freebsd-x64.tar.gz) · [NetBSD](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-netbsd-x64.tar.gz) · [OpenBSD](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-openbsd-x64.tar.gz) · [DragonFly](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-dragonfly-x64.tar.gz) | Распакуйте архив и выполните `./wallpaperdesk --help`. На x64 проверены команды и плейлисты. Для графики нужны библиотеки выбранного рабочего стола |
-| [ChromeOS](docs/21-web.md) | [Расширение](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-chromeos.zip) | Выберите фото или кадр видео для статичного фона. Системный вызов проверен с тестовой заменой API |
-| [Другие системы с браузером](docs/21-web.md) | [Автономный проигрыватель](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-web.zip) | Распакуйте ZIP и откройте `WallpaperDesk.html`. Плейлисты работают без сервера в окне или во весь экран |
 
-[Все архитектуры и пакеты](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.4.0) · [Шесть примеров и два плейлиста](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-examples.zip) · [Результаты проверок и ограничения](docs/25-release.md)
+**Дополнения для Linux** · [GNOME Shell 49–51](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-gnome-shell.zip) ([установка](docs/27-gnome.md)) · [KDE Plasma 6](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-plasma6.zip) ([установка](docs/26-plasma.md))
+
+[Описание выпуска](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.4.0) · [Шесть примеров и два плейлиста](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-examples.zip) · [Результаты проверок и ограничения](docs/25-release.md)
 
 <details>
-<summary>Посмотреть интерфейс Linux, Android и браузера</summary>
+<summary>Посмотреть интерфейс Linux и Android</summary>
 
 <p align="center"><b>Linux · GTK</b><br><br><img src="res/linux-playlists.png" alt="Редактор плейлиста в Linux" width="900"></p>
 <p align="center"><b>GNOME Shell</b><br><br><img src="res/linux-gnome.png" alt="Видео под окнами в GNOME Shell" width="900"></p>
 <p align="center"><b>KDE Plasma</b><br><br><img src="res/linux-plasma.png" alt="Видео на рабочем столе KDE Plasma" width="900"></p>
 <p align="center"><b>Android</b><br><br><img src="res/android-playlists.png" alt="Управление показом на планшете Android" width="900"></p>
-<p align="center"><b>Браузер</b><br><br><img src="res/web-playlists.png" alt="Автономный проигрыватель с плейлистом" width="900"></p>
 
 </details>
 

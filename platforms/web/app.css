@@ -202,7 +202,6 @@ dialog p { color: var(--soft); font-size: 14px; margin: 8px 0 }
   .now, .mediaTools { margin-inline: 18px; gap: 10px }
   .row { min-height: 60px; padding: 7px; gap: 9px }
   .reorder button { padding-inline: 5px }
-  .mediaTools:has(#desktop:not([hidden])) { flex-wrap: wrap }
   .queue .section h2 { white-space: nowrap }
 }
 @media (max-width: 920px) {

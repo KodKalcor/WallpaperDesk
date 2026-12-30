@@ -9,31 +9,22 @@ import tarfile
 from zipfile import ZipFile
 
 from release_zip import examples, root, version
+from release_targets import linux, validate_linux, windows
 
 prefix = f"WallpaperDesk-{version}-"
-systems = {
-    "linux": "x64 x86 arm64 armv7 riscv64 loongarch64 ppc64le s390x",
-    "freebsd": "x64 x86 arm64 armv7 riscv64 ppc64 ppc64le",
-    "netbsd": "x64 x86 arm64 armv7 riscv64 ppc mips mipsel sparc64",
-    "openbsd": "x64 x86 arm64 armv7 riscv64 ppc ppc64 mips64 mips64el sparc64",
-    "dragonfly": "x64",
-    "illumos": "x64",
-}
 required = {
     "android.apk": {"classes.dex", "AndroidManifest.xml"} |
                    {f"lib/{abi}/libwallpaperdesk.so" for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")},
     "ios-source.zip": {"WallpaperDesk.xcodeproj/project.pbxproj", "LICENSE"},
     "macos-universal.zip": {"WallpaperDesk.app/Contents/MacOS/WallpaperDesk",
                             "WallpaperDesk.app/Contents/_CodeSignature/CodeResources"},
-    "chromeos.zip": {"manifest.json", "WallpaperDesk.html", "chromeos.js", "LICENSE"},
-    "web.zip": {"WallpaperDesk.html", "LICENSE"},
     "gnome-shell.zip": {"metadata.json", "extension.js", "README.md", "LICENSE"},
     "plasma6.zip": {"metadata.json", "contents/ui/main.qml", "contents/ui/DesktopView.qml",
                     "contents/ui/VideoLayer.qml", "contents/ui/PhotoLayer.qml", "contents/images/idle.png",
                     "README.md", "LICENSE"},
     "examples.zip": {"LICENSE", "README.md"},
 }
-for target in ("x64", "x86", "arm64"):
+for target in windows:
     required[f"windows-{target}.zip"] = {"WallpaperDesk.exe", "wdctl.exe", "DeskLibrary.exe",
                                         "DeskVideo.exe", "DeskPhoto.exe", "LICENSE", "START.txt"}
 
@@ -75,10 +66,6 @@ def verify_zip(file, names, samples):
                 if name.endswith(".qml"):
                     require(z.read(name) == (root / "platforms" / "plasma" / name).read_bytes(),
                             f"Outdated Plasma component {name}")
-        if file.name.endswith("-chromeos.zip"):
-            manifest = json.loads(z.read("manifest.json"))
-            require(manifest["version"] == version and manifest["permissions"] == ["wallpaper"] and
-                    not manifest.get("host_permissions"), "Check ChromeOS version or permissions")
         if file.name.endswith(("examples.zip", "ios-source.zip", "macos-universal.zip")) or "-windows-" in file.name:
             base = "WallpaperDesk.app/Contents/Resources/" if "-macos-" in file.name else ""
             for name, data in samples.items():
@@ -110,12 +97,8 @@ def deb_binary(data):
 
 
 def verify(folder):
-    expected = set(required) | {f"windows-{cpu}.msi" for cpu in ("x64", "x86", "arm64")}
-    for system, archs in systems.items():
-        for arch in archs.split():
-            expected.add(f"{system}-{arch}.tar.gz")
-            if system == "linux":
-                expected.update({f"linux-{arch}-musl.tar.gz", f"linux-{arch}.deb"})
+    expected = set(required) | {f"windows-{cpu}.msi" for cpu in windows}
+    expected.update(f"linux-{arch}.{ext}" for arch in linux for ext in ("tar.gz", "deb"))
     found = {f.name[len(prefix):] for f in folder.glob(prefix + "*") if f.is_file()}
     require(found == expected, f"Missing: {sorted(expected-found)}. Unexpected: {sorted(found-expected)}.")
     samples, sums, seen = examples(), [], set()
@@ -130,17 +113,8 @@ def verify(folder):
             verify_zip(path, required[label], samples)
         elif label.endswith(".tar.gz"):
             code = binary(raw, "WallpaperDesk/wallpaperdesk")
-            require(code.startswith(b"\x7fELF") and version.encode() in code, f"Wrong executable in {label}")
-            if label == "illumos-x64.tar.gz":
-                require(b"/lib/amd64/ld.so.1\0" in code and b"libsocket.so.1\0" in code and
-                        b"gst_video_overlay_set_window_handle" in code, "Wrong illumos dependencies")
-                with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
-                    base = "WallpaperDesk/examples/"
-                    clip = archive.extractfile(base + "Aurora.ogv").read()
-                    show = archive.extractfile(base + "Show.wdlist").read()
-                    require(clip.startswith(b"OggS") and b"theora" in clip[:128] and
-                            archive.extractfile(base + "Lake.png").read() == samples["examples/Горное озеро.png"] and
-                            b"\tLake.png\n" in show and b"\tAurora.ogv\n" in show, "Wrong illumos samples")
+            validate_linux(label.removeprefix("linux-").removesuffix(".tar.gz"), code)
+            require(version.encode() in code, f"Wrong executable in {label}")
         elif label.endswith(".deb"):
             archive = folder / (prefix + label.removesuffix(".deb") + ".tar.gz")
             require(deb_binary(raw) == binary(archive.read_bytes(), "WallpaperDesk/wallpaperdesk"),

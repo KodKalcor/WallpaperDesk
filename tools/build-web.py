@@ -1,4 +1,4 @@
-"""Build the offline HTML player and a ChromeOS extension. No npm step or CDN."""
+"""Build a local playlist preview for development. Does not publish packages."""
 import argparse
 from base64 import b64encode
 import json
@@ -6,7 +6,7 @@ from pathlib import Path
 import hashlib
 import subprocess as sp
 
-from release_zip import files, package, root, version
+from release_zip import root, version
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--zig", type=Path, default="zig", help="Path to Zig with Clang C23 and wasm32-wasi")
@@ -108,46 +108,8 @@ single = single.replace('<link rel="stylesheet" href="app.css">', f"<style>{styl
 single = single.replace('<script src="payload.js"></script>', f"<script>{payload}</script>")
 single = single.replace('<script src="app.js"></script>', f"<script>{script}</script>")
 (work / "WallpaperDesk.html").write_bytes(single.encode())
-manual = """# WallpaperDesk
-
-Разработчик — [KodKalcor](https://github.com/KodKalcor)
-
-Издатель — [VARNETH INTERACTIVE](https://varneth.ru/)
-
-Распакуйте архив и откройте WallpaperDesk.html в современном браузере.
-Нажмите «Пуск». В комплекте шесть примеров без аудиодорожки. Для звука
-откройте своё видео со звуком и установите уровень громкости.
-Для переноса выберите файл .wdlist вместе с его фото и видео.
-
-Приложение работает локально. Вкладка приостанавливает показ при скрытии.
-Сохраните кадр в PNG и выберите изображение в настройках обоев устройства.
-
-[Документация](https://github.com/KodKalcor/WallpaperDesk/blob/main/docs/21-web.md)
-"""
-local = {"examples/clip%d.mp4" % i: (work / f"clip{i}.mp4").read_bytes() for i in (1, 3, 5)}
-package("web", {"WallpaperDesk.html": single.encode(), "README.md": manual.encode()} | files("LICENSE") | local)
-for key, data in local.items():
-    (work / key).parent.mkdir(exist_ok=True)
-    (work / key).write_bytes(data)
-icons = {}
-extension = {"WallpaperDesk.html": page.encode(), "payload.js": payload.encode(),
-             "app.css": style.encode(), "app.js": script.encode(), "chromeos.js": read("chromeos.js").encode()}
-for size in (16, 32, 48, 128):
-    name = f"mark{size}.png"
-    run("rsvg-convert", "-w", str(size), "-h", str(size), "-o", work / name, root / "res/mark.svg")
-    icons[str(size)] = name
-    extension[name] = (work / name).read_bytes()
-manifest = {
-    "manifest_version": 3, "name": "WallpaperDesk", "version": version, "author": "KodKalcor",
-    "description": "Плейлисты из локальных фото и видео, установка кадра на рабочий стол ChromeOS. Издатель — VARNETH INTERACTIVE.",
-    "homepage_url": "https://github.com/KodKalcor/WallpaperDesk", "icons": icons,
-    "action": {"default_title": "WallpaperDesk"}, "background": {"service_worker": "chromeos.js"},
-    "permissions": ["wallpaper"], "minimum_chrome_version": "102",
-    "content_security_policy": {"extension_pages": "script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; " + common}
-}
-extension["manifest.json"] = json.dumps(manifest, indent=2, ensure_ascii=False).encode()
-manual = manual.replace("Распакуйте архив и откройте WallpaperDesk.html в современном браузере.",
-                        "Распакуйте архив. Откройте chrome://extensions в ChromeOS, включите режим разработчика расширений "
-                        "и выберите «Загрузить распакованное расширение». Укажите папку с manifest.json. "
-                        "Запустите WallpaperDesk с панели расширений. Кнопка «На рабочий стол» меняет системный фон на текущий кадр.")
-package("chromeos", extension | files("LICENSE") | {"README.md": manual.encode()})
+for i in (1, 3, 5):
+    dest = work / "examples" / f"clip{i}.mp4"
+    dest.parent.mkdir(exist_ok=True)
+    dest.write_bytes((work / dest.name).read_bytes())
+print(work / "WallpaperDesk.html")

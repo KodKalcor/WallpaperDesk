@@ -101,8 +101,7 @@ static int start(const WdOptions *o,unsigned long layer,uint64_t start_ms)
     return rc;
 }
 
-// An anonymous socketpair can return a successful getpeername with no
-// address bytes on illumos. Ask the socket itself for its domain there.
+// Only accept a connected local socket inherited from the controller.
 bool wd_local_channel(int kind)
 {
     struct sockaddr_storage peer={};
@@ -110,13 +109,7 @@ bool wd_local_channel(int kind)
     socklen_t len=sizeof(type),size=sizeof(peer);
     if (getsockopt(CONTROL,SOL_SOCKET,SO_TYPE,&type,&len) || type!=kind ||
         getpeername(CONTROL,(struct sockaddr *)&peer,&size)) return false;
-#ifdef SO_DOMAIN
-    int domain;
-    len=sizeof(domain);
-    if (getsockopt(CONTROL,SOL_SOCKET,SO_DOMAIN,&domain,&len) || domain!=AF_UNIX) return false;
-#else
     if (peer.ss_family!=AF_UNIX) return false;
-#endif
     return fcntl(CONTROL,F_SETFD,FD_CLOEXEC)>=0;
 }
 
