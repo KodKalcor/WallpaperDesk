@@ -10,6 +10,7 @@ typedef struct {
     WdPlaylist list;
     WdSequence sequence;
     WdTimer timer;
+    uint64_t duration;
     int daily, direction;
     int64_t marker;
     unsigned tried;
@@ -21,6 +22,10 @@ typedef struct {
     WdAssignment saved, wanted;
     WdKind kind, next_kind;
     WdChild player, stage;
+    WdBlend blend;
+    uint64_t blend_wake, next_media_ms;
+    int64_t blend_at;
+    bool transition, early;
     WdDecision decision;
     uint64_t retry_at;
     // Volatile playback state belongs only to the current assignment.

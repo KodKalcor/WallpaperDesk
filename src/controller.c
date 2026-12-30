@@ -110,9 +110,21 @@ static HRESULT library(void)
     return app.library_start ? S_OK : WD_E_CRASH;
 }
 
+static void reset_blend(Slot *s)
+{
+    if (!s->transition) return;
+    if (s->active && s->early) s->active->timer=s->blend.end;
+    wd_child_envelope(&s->player,0);
+    if (s->blend.started) wd_child_envelope(&s->stage,0);
+    s->blend=(WdBlend){};
+    s->transition=s->early=false;
+    s->blend_wake=0;
+}
+
 void wd_clear_stage(Slot *s)
 {
     wd_child_close(&s->stage,false);
+    reset_blend(s);
     free(s->queued);
     s->queued=nullptr;
     s->pending=false;
@@ -131,6 +143,51 @@ static HRESULT begin_list(int i,WdPlayback playing);
 static HRESULT move_list(int i,int direction);
 static void playlist_tick(int i,uint64_t now);
 static void reject_step(Slot *s,HRESULT hr);
+
+static void plan_blend(Slot *s,uint64_t now,bool early)
+{
+    if (!app.prefs.fade_ms || !s->pending || !s->player.process || !s->active || !s->queued) return;
+    if (!early && (s->wanted.id==s->saved.id || s->player.shared->state!=WD_PLAYING)) return;
+    unsigned request=app.prefs.fade_ms;
+    if (!early && request>WD_FADE_MANUAL) request=WD_FADE_MANUAL;
+    uint64_t left=early ? wd_timer_left(&s->active->timer,now) : 0;
+    wd_blend_plan(&s->blend,request,early ? s->active->duration : WD_DAY,left,now);
+    if (s->queued->list.info.trigger==WD_TIMED && s->queued->list.info.mode!=WD_DAILY) {
+        unsigned seconds=s->queued->list.steps[wd_current(&s->queued->sequence)].seconds;
+        wd_blend_limit(&s->blend,wd_step_ms(seconds,s->next_kind==WD_VIDEO,s->next_media_ms));
+    }
+    if (!s->blend.span) return;
+    wd_timer_due(&s->active->timer,now,false);
+    s->transition=true;
+    s->early=early;
+}
+
+static unsigned preroll(const Show *show)
+{
+    if (show->list.info.trigger!=WD_TIMED || show->ended ||
+        (show->sequence.mode==WD_ONCE && show->sequence.cursor+1==show->sequence.count)) return 0;
+    return wd_fade_lead(app.prefs.fade_ms,show->duration);
+}
+
+static void sync_blend(Slot *s)
+{
+    WdBlend *mix=&s->blend;
+    wd_child_envelope(&s->player,wd_envelope(s->blend_at,mix->span,false,!mix->end.running));
+    wd_child_envelope(&s->stage,wd_envelope(s->blend_at,mix->span,true,!mix->end.running));
+}
+
+static void blend_activity(Slot *s,uint64_t now,bool running)
+{
+    WdBlend *mix=&s->blend;
+    if (mix->end.running==running) return;
+    wd_timer_due(&mix->end,now,running);
+    if (mix->started) {
+        // On pause convert the shared origin to elapsed time. The same
+        // subtraction on resume converts it back without counting the pause.
+        s->blend_at=wd_clock()-s->blend_at;
+        sync_blend(s);
+    }
+}
 
 static void failure(Slot *s,HRESULT hr,bool changing)
 {
@@ -207,12 +264,69 @@ bool wd_failed(WdChild *c,HRESULT *hr)
     return true;
 }
 
+// At most two hosts are alive for a playlist. Only they animate each frame.
+// The controller wakes for preparation, the first visible frame and the end.
+static bool blend_ready(Slot *s,Route route,uint64_t now,int fps)
+{
+    WdChannel *ch=s->stage.shared;
+    WdBlend *mix=&s->blend;
+    if (!mix->started) {
+        if (ch->state!=WD_PREPARED) return false;
+        const Show *show=s->queued;
+        if (show->list.info.trigger==WD_TIMED && show->list.info.mode!=WD_DAILY) {
+            unsigned seconds=show->list.steps[wd_current(&show->sequence)].seconds;
+            wd_blend_limit(mix,wd_step_ms(seconds,s->next_kind==WD_VIDEO,ch->source.duration/WD_MS_100NS));
+            // When two overlaps fill an entire photo there is no spare
+            // decoder during preroll. Hold the still briefly, preserving the
+            // requested dissolve without decoding a third clip. A movie or a
+            // wall-clock schedule must instead keep its original deadline.
+            if (s->early && s->kind==WD_PHOTO && wd_timer_left(&mix->end,now)<mix->span) {
+                wd_timer_set(&mix->end,mix->span);
+                wd_timer_due(&mix->end,now,true);
+            }
+        }
+        if (!wd_blend_start(mix,now)) {
+            s->blend_wake=mix->end.deadline-mix->span;
+            return false;
+        }
+        s->blend_at=wd_clock();
+        sync_blend(s);
+    }
+    if (s->next_kind==WD_VIDEO) wd_child_volume(&s->stage,wd_group_volume(route.run));
+    wd_child_route(&s->stage,route.run,route.retain,fps);
+    if (now<mix->end.deadline) {
+        s->blend_wake=mix->end.deadline;
+        return false;
+    }
+    if (ch->state==WD_PLAYING && ch->opacity==255) return true;
+    // The last presentation can trail the timer by one compositor frame.
+    // Acknowledge it before retiring the bottom layer.
+    s->blend_wake=mix->end.deadline+2000;
+    if (now>=s->blend_wake) failure(s,WD_E_TIMEOUT,true);
+    return false;
+}
+
 static void reconcile(int i,uint64_t now)
 {
     Slot *s=&app.slots[i];
     int fps=wd_limit(app.prefs);
-    Route current=wd_route_for(app.links,i,s->kind,s->saved.id!=0,now,true);
-    Route next_route=s->pending ? wd_route_for(app.links,i,s->next_kind,true,now,false) : current;
+    s->blend_wake=0;
+    Route current=wd_route_for(app.links,i,s->transition ? WD_VIDEO : s->kind,s->saved.id!=0,now,true);
+    if (s->transition && current.choice.action==WD_RELEASE) {
+        // Recreate an automatic transition from the old clip's saved position.
+        // An explicit Next remains queued while the session is unavailable.
+        if (s->early) wd_clear_stage(s);
+        else reset_blend(s);
+        current=wd_route_for(app.links,i,s->kind,s->saved.id!=0,now,true);
+    }
+    if (s->early && s->active->list.info.mode==WD_DAILY && current.run && !s->blend.end.running) {
+        // A daily plan follows civil time after a pause, even across midnight.
+        wd_clear_stage(s);
+        current=wd_route_for(app.links,i,s->kind,true,now,true);
+    }
+    if (s->transition) blend_activity(s,now,current.run!=0);
+    Route next_route=s->pending && !s->transition ?
+        wd_route_for(app.links,i,s->next_kind,true,now,false) : current;
     WdDecision old=current.choice,goal=next_route.choice;
     s->decision=old;
     HRESULT hr;
@@ -225,7 +339,10 @@ static void reconcile(int i,uint64_t now)
             }
             wd_child_close(&s->player,false);
         } else if (wd_failed(&s->player,&hr)) {
-            if (s->pending) wd_child_close(&s->player,false);
+            if (s->pending) {
+                wd_child_close(&s->player,false);
+                reset_blend(s);
+            }
             else failure(s,hr,false);
         } else {
             if (s->kind==WD_VIDEO) wd_child_volume(&s->player,wd_group_volume(current.run));
@@ -234,6 +351,21 @@ static void reconcile(int i,uint64_t now)
         }
     }
 
+    if (s->transition && s->stage.process) {
+        if (wd_failed(&s->stage,&hr)) { failure(s,hr,true); return; }
+        if (s->stage.shared->state==WD_LOADING && now>=s->stage.started+WD_READY_MS) {
+            failure(s,WD_E_TIMEOUT,true);
+            return;
+        }
+    }
+    if (s->transition && !current.run) {
+        s->retry_at=0;
+        if (s->blend.started) {
+            wd_child_volume(&s->stage,0);
+            wd_child_route(&s->stage,0,current.retain,fps);
+        }
+        return;
+    }
     bool needed=s->pending || (s->saved.id && !s->player.process && !s->broken);
     if (!needed || goal.action!=WD_RUN || s->retry_at>now) {
         if (s->pending && goal.action!=WD_RUN) s->retry_at=0;
@@ -243,22 +375,38 @@ static void reconcile(int i,uint64_t now)
     }
     if (!s->stage.process) {
         s->retry_at=0;
+        if (s->early && wd_blend_wait(&s->blend,now)>WD_PREROLL_MS) {
+            // Metadata can reveal a shorter incoming step. Do not retain a
+            // second decoder while there is nothing for it to do.
+            s->blend_wake=s->blend.end.deadline-s->blend.span-WD_PREROLL_MS;
+            return;
+        }
         hr=wd_stage(i,s,app.links,s->pending ? s->wanted : s->saved,next_route.run);
         if (FAILED(hr)) failure(s,hr,s->pending);
-        else s->decision.reason=WD_STARTING;
+        else if (!s->transition) s->decision.reason=WD_STARTING;
         return;
     }
-    if (wd_failed(&s->stage,&hr)) { failure(s,hr,s->pending); return; }
-    if (now-s->stage.started>WD_READY_MS) { failure(s,WD_E_TIMEOUT,s->pending); return; }
-    if (s->stage.shared->state==WD_PREPARED) wd_child_route(&s->stage,next_route.run,next_route.retain,fps);
-    if (s->stage.shared->state!=WD_PLAYING) {
-        s->decision.reason=WD_STARTING;
-        return;
+    unsigned played=0;
+    if (s->transition) {
+        if (!blend_ready(s,next_route,now,fps)) return;
+        played=s->blend.span;
+    } else {
+        if (wd_failed(&s->stage,&hr)) { failure(s,hr,s->pending); return; }
+        if (now>s->stage.started+WD_READY_MS) { failure(s,WD_E_TIMEOUT,s->pending); return; }
+        if (s->stage.shared->state==WD_PREPARED) wd_child_route(&s->stage,next_route.run,next_route.retain,fps);
+        if (s->stage.shared->state!=WD_PLAYING) {
+            s->decision.reason=WD_STARTING;
+            return;
+        }
     }
     if (s->pending) {
         Show *next=s->queued;
         hr=wd_group_write(i,s->wanted,next);
         if (FAILED(hr)) { failure(s,hr,true); return; }
+        if (s->transition) {
+            wd_child_close(&s->player,false);
+            reset_blend(s);
+        }
         free(s->active);
         s->active=next;
         s->queued=nullptr;
@@ -273,6 +421,11 @@ static void reconcile(int i,uint64_t now)
     if (s->kind==WD_VIDEO) wd_child_volume(&s->player,wd_group_volume(next_route.run));
     s->stage=(WdChild){};
     wd_show_start(s);
+    if (played && s->active && s->active->list.info.trigger==WD_TIMED &&
+        s->active->list.info.mode!=WD_DAILY) {
+        uint64_t duration=s->active->duration;
+        wd_timer_set(&s->active->timer,duration>played ? duration-played : 0);
+    }
     s->decision=wd_route_for(app.links,i,s->kind,true,now,true).choice;
     s->broken=false;
     s->error=S_OK;
@@ -291,15 +444,20 @@ void wd_refresh(void)
     app.rescan=false;
     wd_rule_apply();
     uint64_t now=GetTickCount64();
+    bool repeat=false;
     for (int i=0;i<app.count;i++) {
         if (!owner(i)) continue;
         bool switching=app.change && (app.change->mask&(1u<<i));
         if (!switching) playlist_tick(i,now);
         else if (app.slots[i].active) wd_timer_due(&app.slots[i].active->timer,now,false);
         reconcile(i,now);
-        if (!switching && !app.slots[i].pending) playlist_tick(i,now);
+        if (!switching && !app.slots[i].pending) {
+            playlist_tick(i,now);
+            // A short step can already be within preroll after promotion.
+            if (app.slots[i].pending) repeat=true;
+        }
     }
-    app.refresh=false;
+    app.refresh=repeat;
     wd_layout_pump(now);
     if (app.restore_base) app.refresh=true;
     else if (!app.change && app.desired_profile!=app.temporary && !app.profile_failed) wd_rule_apply();
@@ -326,6 +484,7 @@ static HRESULT assign(int i,WdAssignment a)
     if (SUCCEEDED(hr)) {
         wd_clear_stage(s);
         s->next_kind=source->kind;
+        s->next_media_ms=source->duration>0 ? (uint64_t)source->duration/WD_MS_100NS : 0;
         s->wanted=a;
         s->pending=true;
         s->error=S_OK;
@@ -435,6 +594,7 @@ static HRESULT move_list(int i,int direction)
 static void reject_step(Slot *s,HRESULT hr)
 {
     Show *show=s->queued;
+    bool transition=s->transition,early=s->early,held=!s->blend.end.running;
     s->queued=nullptr;
     wd_clear_stage(s);
     s->error=hr;
@@ -443,13 +603,38 @@ static void reject_step(Slot *s,HRESULT hr)
         int i=(int)(s-app.slots);
         HRESULT next=queue_step(i,show);
         if (SUCCEEDED(next)) {
-            s->retry_at=GetTickCount64()+50;
+            uint64_t now=GetTickCount64();
+            if (transition) {
+                plan_blend(s,now,early);
+                // A failed asynchronous load may report after Pause. Do not
+                // consume any playlist time while looking for its successor.
+                if (held && s->transition) blend_activity(s,now,false);
+            }
+            s->retry_at=now+50;
             return;
         }
         s->error=next;
     } else free(show);
-    if (s->active && !wd_timer_left(&s->active->timer,GetTickCount64()))
+    if (s->active && (early || !wd_timer_left(&s->active->timer,GetTickCount64())))
         s->active->ended=true;
+}
+
+static HRESULT next_daily(int i,unsigned boundary)
+{
+    const Show *active=app.slots[i].active;
+    Show *next=malloc(sizeof(*next));
+    if (!next) return E_OUTOFMEMORY;
+    *next=*active;
+    unsigned wait;
+    next->daily=wd_schedule(next->list.steps,next->list.info.count,boundary,&wait);
+    if (next->daily<0 || !wd_sequence(&next->sequence,next->list.info.count,WD_DAILY,0,next->daily)) {
+        free(next);
+        return WD_E_LIST;
+    }
+    next->tried=0;
+    next->timer=(WdTimer){};
+    next->direction=1;
+    return queue_step(i,next);
 }
 
 static void playlist_tick(int i,uint64_t now)
@@ -469,32 +654,37 @@ static void playlist_tick(int i,uint64_t now)
         return;
     }
     HRESULT hr=S_OK;
+    bool early=false;
     if (show->list.info.trigger==WD_ON_SIGNIN) return;
     if (show->list.info.trigger==WD_ON_THEME) {
         if (show->marker==appearance()) return;
         show->marker=app.appearance;
         hr=begin_list(i,(WdPlayback){.id=show->list.info.id});
     } else if (show->list.info.mode==WD_DAILY) {
-        unsigned wait;
-        int target=wd_schedule(show->list.steps,show->list.info.count,local_ms(),&wait);
+        unsigned wait,local=local_ms();
+        int target=wd_schedule(show->list.steps,show->list.info.count,local,&wait);
         if (target<0) { show->ended=true; s->error=WD_E_LIST; return; }
         show->timer=(WdTimer){.running=true,.deadline=now+wait};
         if (show->daily!=target) {
             show->daily=target;
             hr=begin_list(i,(WdPlayback){.id=show->list.info.id});
-        }
-    } else if (wd_timer_due(&show->timer,now,true)) {
+        } else if (wait<=preroll(show)) {
+            hr=next_daily(i,(local+wait)%WD_DAY);
+            early=true;
+        } else return;
+    } else if (wd_timer_due(&show->timer,now,true) || wd_timer_left(&show->timer,now)<=preroll(show)) {
         if (show->sequence.mode==WD_ONCE && show->sequence.cursor+1==show->sequence.count) {
             show->ended=true;
             wd_timer_set(&show->timer,0);
             return;
         }
         hr=move_list(i,1);
-    }
+        early=true;
+    } else return;
     if (FAILED(hr)) {
         s->error=hr;
         show->ended=true;
-    }
+    } else plan_blend(s,now,early);
 }
 
 static void status(WdStatus *r,HRESULT result)
@@ -509,16 +699,30 @@ static void status(WdStatus *r,HRESULT result)
         WdChild *c=&s->player;
         WdScreen *a=&r->screen[i];
         *a=(WdScreen){.bounds=app.displays[i].bounds,.asset=s->saved,
-            .pending=s->pending ? s->wanted.id : 0,.reason=s->decision.reason,.error=s->error,.rule=app.reactions[i],
+            .pending=s->pending && !s->early ? s->wanted.id : 0,.reason=s->decision.reason,
+            .error=s->error,.rule=app.reactions[i],
             .covered=app.covered[i],.primary=app.displays[i].primary,.available=app.displays[i].key[0]!=0};
         if (s->active) {
             a->playlist=s->active->list.info.id;
             a->position=1u+(unsigned)wd_current(&s->active->sequence);
             a->steps=s->active->list.info.count;
-            a->remaining=wd_timer_left(&s->active->timer,GetTickCount64());
+            a->remaining=wd_timer_left(s->early ? &s->blend.end : &s->active->timer,GetTickCount64());
             a->ended=s->active->ended;
         }
-        if (s->queued) a->queued_list=s->queued->list.info.id;
+        if (s->queued && !s->early) a->queued_list=s->queued->list.info.id;
+        if (s->transition && s->stage.shared) {
+            WdChannel *h=s->stage.shared;
+            a->incoming=s->wanted.id;
+            a->incoming_pid=GetProcessId(s->stage.process);
+            a->overlap_ms=s->blend.started ? s->blend.span : 0;
+            a->opacity=(unsigned)h->opacity;
+            a->incoming_frames=InterlockedCompareExchange64(&h->displayed[i],0,0);
+            a->incoming_ms=InterlockedCompareExchange64(&h->position,0,0)/WD_MS_100NS;
+            if ((unsigned)i==app.prefs.speaker && h->sound==WD_SOUND_PLAYING) {
+                a->incoming_audio=InterlockedCompareExchange64(&h->audio_frames,0,0);
+                a->incoming_gain=(unsigned)h->gain;
+            }
+        }
         a->media_ms=s->resume_at/WD_MS_100NS;
         a->members=link->members;
         a->layout=link->mode;
@@ -539,6 +743,7 @@ static void status(WdStatus *r,HRESULT result)
             a->start_ms=c->shared->first_position/WD_MS_100NS;
             if ((unsigned)i==app.prefs.speaker) {
                 a->sound=(WdSound)c->shared->sound;
+                if (a->sound==WD_SOUND_PLAYING) a->gain=(unsigned)c->shared->gain;
                 a->sound_error=(HRESULT)c->shared->sound_error;
                 a->audio_frames=(uint64_t)InterlockedCompareExchange64(&c->shared->audio_frames,0,0);
             }
@@ -600,6 +805,12 @@ static HRESULT execute(const WdCommand *c)
         HRESULT hr=wd_store_settings(app.db,c->prefs);
         if (SUCCEEDED(hr)) {
             bool migrate=c->prefs.gpu!=app.prefs.gpu;
+            for (int j=0;j<app.count;j++) {
+                Slot *s=&app.slots[j];
+                if (s->early && (migrate || (!s->blend.started && c->prefs.fade_ms!=app.prefs.fade_ms)))
+                    wd_clear_stage(s);
+                else if (migrate && s->transition) reset_blend(s);
+            }
             if (c->prefs.unload_seconds!=app.prefs.unload_seconds) {
                 for (int j=0;j<app.count;j++) {
                     app.links[j].decision.deadline=0;
@@ -636,7 +847,11 @@ static HRESULT execute(const WdCommand *c)
     }
     case WD_PREVIOUS:
     case WD_NEXT: {
-        if (app.slots[i].active) return move_list(i,c->op==WD_NEXT ? 1 : -1);
+        if (app.slots[i].active) {
+            HRESULT hr=move_list(i,c->op==WD_NEXT ? 1 : -1);
+            if (SUCCEEDED(hr)) plan_blend(&app.slots[i],GetTickCount64(),false);
+            return hr;
+        }
         if (c->op==WD_PREVIOUS) return WD_E_REJECT;
         WdAssignment a=app.slots[i].saved;
         a.id=wd_store_next(app.db,a.id,false);
@@ -833,6 +1048,10 @@ static LRESULT CALLBACK controller_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp
         app.refresh=app.rescan=true;
         return 0;
     case WM_TIMECHANGE:
+        for (int i=0;i<app.count;i++) {
+            Slot *s=&app.slots[i];
+            if (s->early && s->active->list.info.mode==WD_DAILY) wd_clear_stage(s);
+        }
         app.refresh=true;
         return 0;
     case WM_THEMECHANGED:
@@ -888,10 +1107,15 @@ static void loop(void)
             if (s->stage.process) {
                 events[n++]=s->stage.process;
                 events[n++]=s->stage.status;
-                sooner(&deadline,s->stage.started+WD_READY_MS+1);
+                if (!s->transition || s->stage.shared->state==WD_LOADING)
+                    sooner(&deadline,s->stage.started+WD_READY_MS+1);
             }
-            if (s->active && s->active->timer.running && !s->pending && !s->active->ended)
-                sooner(&deadline,s->active->timer.deadline);
+            sooner(&deadline,s->blend_wake);
+            if (s->active && s->active->timer.running && !s->pending && !s->active->ended) {
+                unsigned lead=preroll(s->active);
+                uint64_t end=s->active->timer.deadline;
+                sooner(&deadline,end>lead ? end-lead : 1);
+            }
             if (s->retry_at && (s->pending || (s->decision.action==WD_RUN && !s->broken)))
                 sooner(&deadline,s->retry_at);
         }

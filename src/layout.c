@@ -90,7 +90,8 @@ HRESULT wd_stage(int i,Slot *slot,Link *links,WdAssignment a,unsigned run)
     if (SUCCEEDED(hr)) {
         WdLaunch o={.mode=app.headless ? WD_MODE_TEST : WD_MODE_DESKTOP,
             .bounds=app.displays[i].bounds,.fit=a.fit,.matte=a.matte,.fps=wd_limit(app.prefs),.gpu=app.prefs.gpu,
-            .group={.mode=links[i].mode,.mask=links[i].members},.active=run};
+            .group={.mode=links[i].mode,.mask=links[i].members},.active=run,
+            .translucent=slot->transition};
         if (source->kind==WD_VIDEO && !slot->pending && slot->resume_at>0 &&
             a.id==slot->saved.id && !memcmp(&source->stamp,&slot->resume_stamp,sizeof(source->stamp)))
             o.resume_at=slot->resume_at;
@@ -109,7 +110,9 @@ void wd_show_start(Slot *s)
     else if (!show->timer.left && !show->timer.running && s->player.shared) {
         const WdStep *step=&show->list.steps[wd_current(&show->sequence)];
         uint64_t media=(uint64_t)s->player.shared->source.duration/WD_MS_100NS;
-        wd_timer_set(&show->timer,wd_step_ms(step->seconds,s->kind==WD_VIDEO,media));
+        show->duration=show->list.info.mode==WD_DAILY ? WD_DAY :
+            wd_step_ms(step->seconds,s->kind==WD_VIDEO,media);
+        wd_timer_set(&show->timer,show->duration);
     }
 }
 

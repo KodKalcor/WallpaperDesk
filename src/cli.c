@@ -95,6 +95,9 @@ static void status(const WdStatus *s)
             "\"vendor\":%u,\"device\":%u,\"codec\":\"%s\",\"playlist\":%lld,\"queued_list\":%lld,"
             "\"position\":%u,\"steps\":%u,\"remaining_ms\":%llu,\"ended\":%d,"
             "\"audio\":\"%s\",\"audio_frames\":%llu,\"audio_error\":\"0x%08lX\","
+            "\"incoming\":%lld,\"incoming_pid\":%lu,\"overlap_ms\":%u,\"opacity\":%u,"
+            "\"gain\":%u,\"incoming_gain\":%u,\"incoming_frames\":%llu,\"incoming_audio\":%llu,"
+            "\"incoming_ms\":%llu,"
             "\"x\":%d,\"y\":%d,\"layout\":\"%s\",\"members\":%u,\"rule\":",
             i+1,a->primary,a->bounds.w,a->bounds.h,a->available,a->asset.id,a->pending,
             reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us,
@@ -102,6 +105,9 @@ static void status(const WdStatus *s)
             codecs[a->codec],a->playlist,a->queued_list,a->position,a->steps,a->remaining,a->ended,
             (unsigned)a->sound<WD_LEN(audio) ? audio[a->sound] : "error",
             (unsigned long long)a->audio_frames,(DWORD)a->sound_error,
+            a->incoming,a->incoming_pid,a->overlap_ms,a->opacity,a->gain,a->incoming_gain,
+            (unsigned long long)a->incoming_frames,(unsigned long long)a->incoming_audio,
+            (unsigned long long)a->incoming_ms,
             a->bounds.x,a->bounds.y,layouts[a->layout],a->members);
         string(reactions[a->rule]);
         putchar('}');

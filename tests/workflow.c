@@ -139,7 +139,12 @@ int wmain(int argc,WCHAR **argv)
     CHECK(mode(WD_PAUSE) && wait_for(1,WD_MANUAL,1000));
     uint64_t remaining=snapshot.screen[0].remaining;
     Sleep(1150);
-    CHECK(request((WdCommand){}) && snapshot.screen[0].remaining==remaining && !snapshot.screen[0].pending);
+    CHECK(request((WdCommand){}));
+    if (snapshot.screen[0].remaining!=remaining || snapshot.screen[0].pending)
+        fprintf(stderr,"paused timer %llu -> %llu pending %lld incoming %lld\n",
+                (unsigned long long)remaining,(unsigned long long)snapshot.screen[0].remaining,
+                snapshot.screen[0].pending,snapshot.screen[0].incoming);
+    CHECK(snapshot.screen[0].remaining==remaining && !snapshot.screen[0].pending);
     CHECK(mode(WD_AUTO) && wait_for(3,WD_OK,5500));
     CHECK(snapshot.screen[0].position==3 && snapshot.screen[0].asset.fit==WD_CENTER);
     Sleep(1200);

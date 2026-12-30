@@ -3,7 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-enum { VERSION=0x5744010a, HEADER=16, FIELDS=34, LABEL_WORDS=32,
+enum { VERSION=0x5744010b, HEADER=16, FIELDS=43, LABEL_WORDS=32,
        ROW=FIELDS+LABEL_WORDS, REPLY=HEADER+ROW*WD_MAX_OUTPUTS, TIMEOUT=2000 };
 typedef uint64_t Word;
 typedef enum { CONNECT, READ_REQUEST, WRITE_REPLY, ACK, RESET } Phase;
@@ -120,6 +120,15 @@ static void encode(Word *w,const WdStatus *s)
         row[31]=a->codec;
         row[32]=a->media_ms;
         row[33]=a->start_ms;
+        row[34]=a->incoming;
+        row[35]=a->incoming_pid;
+        row[36]=a->overlap_ms;
+        row[37]=a->opacity;
+        row[38]=a->gain;
+        row[39]=a->incoming_gain;
+        row[40]=a->incoming_frames;
+        row[41]=a->incoming_audio;
+        row[42]=a->incoming_ms;
         static_assert(sizeof(a->label)==LABEL_WORDS*sizeof(Word));
         memcpy(row+FIELDS,a->label,sizeof(a->label));
     }
@@ -140,7 +149,9 @@ static HRESULT unpack(const Word *w,WdStatus *s)
         WdScreen *a=&s->screen[i];
         const Word *r=w+HEADER+i*ROW;
         if (r[2]>INT_MAX || r[3]>INT_MAX || r[5]>=WD_FIT_COUNT || r[8]>WD_APPLICATION ||
-            r[28]>WD_SPAN || r[29]>=(1u<<WD_MAX_OUTPUTS) || r[30]>=WD_RULE_COUNT || r[31]>=WD_CODEC_COUNT)
+            r[28]>WD_SPAN || r[29]>=(1u<<WD_MAX_OUTPUTS) || r[30]>=WD_RULE_COUNT || r[31]>=WD_CODEC_COUNT ||
+            r[34]>INT64_MAX || r[35]>UINT_MAX || r[36]>WD_FADE_MAX || r[37]>255 ||
+            r[38]>WD_UNITY || r[39]>WD_UNITY)
             return WD_E_REJECT;
         *a=(WdScreen){.bounds={(int)r[0],(int)r[1],(int)r[2],(int)r[3]},
             .asset={(int64_t)r[4],(WdFit)r[5],(COLORREF)r[6]},.pending=(int64_t)r[7],
@@ -150,7 +161,9 @@ static HRESULT unpack(const Word *w,WdStatus *s)
             .position=(unsigned)r[21],.steps=(unsigned)r[22],.remaining=r[23],.ended=r[24]!=0,
             .sound=(WdSound)r[25],.sound_error=(HRESULT)r[26],.audio_frames=r[27],
             .layout=(WdLayout)r[28],.members=(unsigned)r[29],.rule=(WdReaction)r[30],.codec=(WdCodec)r[31],
-            .media_ms=r[32],.start_ms=r[33]};
+            .media_ms=r[32],.start_ms=r[33],.incoming=r[34],.incoming_pid=(DWORD)r[35],
+            .overlap_ms=(unsigned)r[36],.opacity=(unsigned)r[37],.gain=(unsigned)r[38],
+            .incoming_gain=(unsigned)r[39],.incoming_frames=r[40],.incoming_audio=r[41],.incoming_ms=r[42]};
         memcpy(a->label,r+FIELDS,sizeof(a->label));
         a->label[WD_LEN(a->label)-1]=0;
     }
