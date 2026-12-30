@@ -237,11 +237,22 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
         uint64_t previous=GetTickCount64(),limit=previous+12000,gap=0,ready=0;
         unsigned span=0;
         do {
-            CHECK(WaitForSingleObject(controller,span ? 40 : 80)==WAIT_TIMEOUT && request((WdCommand){}));
+            CHECK(WaitForSingleObject(controller,span ? 40 : 80)==WAIT_TIMEOUT);
+            uint64_t sent=GetTickCount64();
+            CHECK(request((WdCommand){}));
             uint64_t now=GetTickCount64();
             if (now-previous>gap) gap=now-previous;
             previous=now;
             const WdScreen *s=state.screen,*other=s+1;
+            if (sent+250<now || (s->asset.id!=from && s->asset.id!=to)) {
+                fprintf(stderr,"Step %d expected %lld -> %lld at %.3f s, largest gap %llu ms, "
+                        "reply %llu ms, %u samples, ready %llu ms, current %lld remaining %llu ms, "
+                        "cursor %u, failures %08lx, incoming %lld elapsed %llu ms, opacity %u\n",
+                        step+1,(long long)from,(long long)to,(now-epoch)/1000.,
+                        (unsigned long long)gap,(unsigned long long)(now-sent),samples,(unsigned long long)ready,
+                        (long long)s->asset.id,(unsigned long long)s->remaining,s->position,(DWORD)s->error,
+                        (long long)s->incoming,(unsigned long long)s->incoming_ms,s->opacity);
+            }
             CHECK(state.count==2 && !state.switching && s->pid && s->pid==other->pid &&
                   s->incoming_pid==other->incoming_pid && s->layout==WD_SPAN && other->layout==WD_SPAN &&
                   !other->audio_frames && !other->incoming_audio && SUCCEEDED(s->error) &&
