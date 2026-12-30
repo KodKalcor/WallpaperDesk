@@ -22,6 +22,7 @@ typedef struct {
 static WdStatus state;
 static HANDLE controller,job;
 static HRESULT last_reply;
+static unsigned shutdown_overruns;
 
 static bool request(WdCommand c)
 {
@@ -97,11 +98,18 @@ static bool unload(Times *times,Usage *sample,int iteration,uint64_t epoch)
     if (state.screen[0].pid) return trace_failure("player retained",iteration,start,player);
     int64_t reply=wd_clock();
     while (!quiet()) {
-        if (wd_clock()-start>2*WD_SECOND) return trace_failure("job exit",iteration,start,player);
+        if (wd_clock()-start>15*WD_SECOND) return trace_failure("job exit",iteration,start,player);
         Sleep(5);
     }
     double latency=(wd_clock()-start)/10000.;
     times->values[times->count++]=latency;
+    // Keep measuring through individual slow exits. The 2-second bound
+    // is still enforced on every checkpoint, including the final one.
+    if (latency>2000.) {
+        shutdown_overruns++;
+        fprintf(stderr,"Slow process exit at %d: %.1f ms, reply %.1f ms, retired pid %lu\n",
+                iteration,latency,(reply-start)/10000.,player);
+    }
     // Allow the controller's process-wait worker to release its final handle.
     Sleep(180);
     if (!usage(sample)) return trace_failure("process counters",iteration,start,player);
@@ -230,12 +238,14 @@ int wmain(int argc,WCHAR **argv)
     report(L"photo",&pictures);
     report(L"video",&video);
     report(L"unload",&stopped);
+    printf("Process exits above 2 s: %u\n",shutdown_overruns);
     printf("Growth %.3f MiB handles %+ld GDI %+ld USER %+ld\n",
            ((double)current.memory-first.memory)/1048576.,(LONG)current.handles-(LONG)first.handles,
            (LONG)current.gdi-(LONG)first.gdi,(LONG)current.user-(LONG)first.user);
     CHECK(current.memory<=first.memory+8u*1024*1024 && current.handles<=first.handles+10 &&
           current.gdi<=first.gdi+5 && current.user<=first.user+5);
     CHECK(request((WdCommand){.op=WD_QUIT}) && WaitForSingleObject(controller,4000)==WAIT_OBJECT_0);
+    CHECK(!shutdown_overruns);
     result=0;
 cleanup:
     if (job) CloseHandle(job);

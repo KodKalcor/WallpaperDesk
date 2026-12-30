@@ -25,3 +25,4 @@ HRESULT wd_video_draw(WdVideo *v);
 HRESULT wd_video_snapshot(WdVideo *v, WdImage *image);
 HRESULT wd_video_thumbnail(HANDLE file, WdSource *source, WdImage *image);
 void wd_video_close(WdVideo *v);
+void wd_video_close_timed(WdVideo *v,int64_t *marks);

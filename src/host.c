@@ -370,7 +370,12 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
         }
         unsigned route=(unsigned)ch->control;
         WdControl command=(WdControl)(route&255);
-        if (command==WD_STOP) return S_OK;
+        if (command==WD_STOP) {
+#ifdef WD_VIDEO_HOST
+            if (p->timings) p->timings->shutdown[0]=wd_clock();
+#endif
+            return S_OK;
+        }
         if (command!=WD_SHOW && command!=WD_FREEZE) continue;
         if (ch->translucent && (delay!=INFINITE || result==WAIT_OBJECT_0 || !p->shown)) {
             hr=opacity(p,&delay);
@@ -492,14 +497,20 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
     report(&p,FAILED(hr) ? WD_FAILED : WD_FINISHED,hr);
 #ifdef WD_VIDEO_HOST
     if (p.timer) CloseHandle(p.timer);
+    int64_t *shutdown=p.timings ? p.timings->shutdown : nullptr;
+    if (shutdown) shutdown[1]=wd_clock();
 #endif
     for (unsigned i=0;i<WD_MAX_OUTPUTS;i++) close_panel(&p,i);
 #ifdef WD_VIDEO_HOST
-    wd_video_close(p.video);
+    if (shutdown) shutdown[2]=wd_clock();
+    wd_video_close_timed(p.video,shutdown ? shutdown+3 : nullptr);
 #endif
-    UnmapViewOfFile(p.ch);
     CloseHandle(p.control);
     CloseHandle(p.status);
     if (init) CoUninitialize();
+#ifdef WD_VIDEO_HOST
+    if (shutdown) shutdown[7]=wd_clock();
+#endif
+    UnmapViewOfFile(p.ch);
     return FAILED(hr);
 }

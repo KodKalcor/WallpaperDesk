@@ -79,6 +79,9 @@ typedef struct {
     int64_t previous, epoch, longest, longest_loop;
     WdFrameTrace slowest[8];
     uint32_t reader_late, dispatch_late, timer_late, submit_slow, blit_slow, swap_slow, rebased;
+    // Test path only. Timestamp each shutdown boundary so a slow driver
+    // teardown can be distinguished from delayed event delivery.
+    int64_t shutdown[8];
 } WdTimings;
 static_assert(sizeof(WdChannel)%alignof(WdTimings)==0);
 

@@ -10,7 +10,7 @@
 
 typedef struct {
     IMFSourceReaderCallback iface;
-    LONG refs;
+    LONG refs,flushed;
     HANDLE event;
     HRESULT result;
     DWORD flags;
@@ -94,7 +94,10 @@ static HRESULT STDMETHODCALLTYPE on_sample(IMFSourceReaderCallback *self, HRESUL
 }
 static HRESULT STDMETHODCALLTYPE on_flush(IMFSourceReaderCallback *self,DWORD stream)
 {
-    (void)self; (void)stream;
+    (void)stream;
+    Callback *cb=(Callback *)self;
+    InterlockedExchange(&cb->flushed,1);
+    SetEvent(cb->event);
     return S_OK;
 }
 static HRESULT STDMETHODCALLTYPE on_event(IMFSourceReaderCallback *self,DWORD stream,IMFMediaEvent *event)
@@ -106,18 +109,45 @@ static IMFSourceReaderCallbackVtbl callbacks = {query,retain,release,on_sample,o
 
 void wd_video_close(WdVideo *v)
 {
+    wd_video_close_timed(v,nullptr);
+}
+
+void wd_video_close_timed(WdVideo *v,int64_t *marks)
+{
     if (!v) return;
-    if (v->reader && v->pending) IMFSourceReader_Flush(v->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM);
     WD_RELEASE_COM(v->sample);
+    if (v->reader && v->callback) {
+        // A sample completion can race an asynchronous Flush. The callback
+        // holds its own reference until the reader lets it go.
+        Callback *cb=v->callback;
+        InterlockedExchange(&cb->flushed,0);
+        if (SUCCEEDED(IMFSourceReader_Flush(v->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM))) {
+            uint64_t until=GetTickCount64()+200;
+            while (!InterlockedCompareExchange(&cb->flushed,0,0)) {
+                uint64_t now=GetTickCount64();
+                if (now>=until || WaitForSingleObject(cb->event,(DWORD)(until-now))!=WAIT_OBJECT_0) break;
+            }
+        }
+    }
+    if (marks) marks[0]=wd_clock();
     WD_RELEASE_COM(v->reader);
+    if (marks) marks[1]=wd_clock();
     if (v->callback) release(&v->callback->iface);
     WD_RELEASE_COM(v->manager);
     for (unsigned i=0;i<WD_MAX_OUTPUTS;i++) wd_video_detach(v,i);
+    // Let D3D destroy deferred surfaces before the last device reference is
+    // released. This is only done when closing the decoder.
+    if (v->context) {
+        ID3D11DeviceContext_ClearState(v->context);
+        ID3D11DeviceContext_Flush(v->context);
+    }
     WD_RELEASE_COM(v->pipeline);
     WD_RELEASE_COM(v->video);
     WD_RELEASE_COM(v->context);
     WD_RELEASE_COM(v->device);
+    if (marks) marks[2]=wd_clock();
     if (v->startup) MFShutdown();
+    if (marks) marks[3]=wd_clock();
     free(v);
 }
 
