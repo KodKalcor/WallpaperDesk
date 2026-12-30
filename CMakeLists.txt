@@ -339,6 +339,11 @@ if(BUILD_TESTING)
     target_link_libraries(wd_update_flow_test PRIVATE wd_child wd_update_win)
     add_dependencies(wd_update_flow_test DeskLibrary)
     add_test(NAME update_flow COMMAND wd_update_flow_test)
+    # Explicitly run as the invoking user. Unmanifested 32-bit programs
+    # named "update" can otherwise trigger Windows installer detection.
+    foreach(tool wd_update_test wd_win_update_test wd_update_flow_test)
+        target_sources(${tool} PRIVATE res/app.rc)
+    endforeach()
     set_tests_properties(control PROPERTIES RUN_SERIAL TRUE TIMEOUT 45)
     add_executable(wd_soak_test tests/soak.c)
     target_link_libraries(wd_soak_test PRIVATE wd_child wd_ipc wd_store psapi)
