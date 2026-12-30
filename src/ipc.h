@@ -1,5 +1,6 @@
 #pragma once
 #include "store.h"
+#include "win_update.h"
 
 #define WD_NOTIFY (WM_APP+10)
 #define WD_LIBRARY L"WallpaperDesk.Library"
@@ -8,7 +9,8 @@
 typedef enum {
     WD_STATUS, WD_OPEN, WD_SET, WD_CLEAR, WD_GLOBAL, WD_PREFS, WD_NEXT,
     WD_REFRESH, WD_QUIT, WD_SAFE, WD_CANCEL, WD_PLAY_LIST, WD_STOP_LIST, WD_PREVIOUS,
-    WD_LIST_CHANGED, WD_CLEAR_ALL, WD_GROUP, WD_PROFILE, WD_BINDINGS
+    WD_LIST_CHANGED, WD_CLEAR_ALL, WD_GROUP, WD_PROFILE, WD_BINDINGS,
+    WD_CHECK_UPDATES, WD_DOWNLOAD_UPDATE, WD_INSTALL_UPDATE, WD_LATER_UPDATE
 } WdOperation;
 
 typedef struct {
@@ -63,6 +65,7 @@ typedef struct {
     unsigned switching;
     int64_t temporary, rule_id;
     unsigned key_conflicts;
+    WdUpgradeView update;
     bool deferred;
     WdScreen screen[WD_MAX_OUTPUTS];
 } WdStatus;

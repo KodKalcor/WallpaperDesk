@@ -780,6 +780,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
                 GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_UI",nullptr,0);
     int argc;
     WCHAR **args=CommandLineToArgvW(GetCommandLineW(),&argc);
+    if (args && argc==3 && !wcscmp(args[1],L"--updater")) {
+        int rc=wd_upgrade_worker(args[2]);
+        LocalFree(args);
+        OleUninitialize();
+        return rc;
+    }
     if (args && argc>=3 && !wcscmp(args[1],L"--capture") &&
         GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0)) {
         ui->screenshot=true;

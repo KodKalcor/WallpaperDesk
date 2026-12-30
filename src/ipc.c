@@ -3,7 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-enum { VERSION=0x5744010b, HEADER=16, FIELDS=43, LABEL_WORDS=32,
+enum { VERSION=0x5744010c, HEADER=23, FIELDS=43, LABEL_WORDS=32,
        ROW=FIELDS+LABEL_WORDS, REPLY=HEADER+ROW*WD_MAX_OUTPUTS, TIMEOUT=2000 };
 typedef uint64_t Word;
 typedef enum { CONNECT, READ_REQUEST, WRITE_REPLY, ACK, RESET } Phase;
@@ -20,7 +20,7 @@ struct WdServer {
 
 bool wd_command_valid(const WdCommand *c)
 {
-    if ((unsigned)c->op>WD_BINDINGS || c->index<0 || c->index>=WD_MAX_OUTPUTS ||
+    if ((unsigned)c->op>WD_LATER_UPDATE || c->index<0 || c->index>=WD_MAX_OUTPUTS ||
         (unsigned)c->manual>WD_UNLOAD || (unsigned)c->asset.fit>=WD_FIT_COUNT ||
         c->asset.matte>0xffffff || (unsigned)c->prefs.preset>WD_CUSTOM ||
         (unsigned)c->prefs.gpu>WD_GPU_SPEED || c->prefs.volume>100 || c->prefs.speaker>=WD_MAX_OUTPUTS ||
@@ -53,7 +53,7 @@ static WdSettings settings(Word value)
 
 static bool decode(const Word *w,WdCommand *c)
 {
-    if (w[0]!=VERSION || w[1]>WD_BINDINGS || w[2]>=WD_MAX_OUTPUTS || w[3]>UINT_MAX ||
+    if (w[0]!=VERSION || w[1]>WD_LATER_UPDATE || w[2]>=WD_MAX_OUTPUTS || w[3]>UINT_MAX ||
         w[4]>INT64_MAX || w[5]>=WD_FIT_COUNT || w[6]>0xffffff || w[8]>WD_UNLOAD)
         return false;
     if (w[9]>WD_SPAN || w[10]>=(1u<<WD_MAX_OUTPUTS) || w[11]>1) return false;
@@ -83,6 +83,12 @@ static void encode(Word *w,const WdStatus *s)
     w[13]=s->rule_id;
     w[14]=s->key_conflicts;
     w[15]=s->deferred;
+    w[16]=s->update.state;
+    w[17]=s->update.portable;
+    w[18]=s->update.size;
+    w[19]=s->update.checked;
+    static_assert(sizeof(s->update.version)==3*sizeof(Word));
+    memcpy(w+20,s->update.version,sizeof(s->update.version));
     for (int i=0;i<s->count && i<WD_MAX_OUTPUTS;i++) {
         const WdScreen *a=&s->screen[i];
         Word *row=w+HEADER+i*ROW;
@@ -138,13 +144,18 @@ static HRESULT unpack(const Word *w,WdStatus *s)
 {
     if (w[0]!=VERSION || w[6]>WD_MAX_OUTPUTS || w[2]>WD_UNLOAD || w[7]>INT_MAX ||
         !wd_command_valid(&(WdCommand){.prefs=settings(w[3])}) ||
-        w[12]>INT64_MAX || w[13]>INT64_MAX || w[14]>UINT_MAX || w[15]>1)
+        w[12]>INT64_MAX || w[13]>INT64_MAX || w[14]>UINT_MAX || w[15]>1 ||
+        w[16]>=WD_UP_COUNT || w[17]>1 || w[18]>WD_PACKAGE_MAX)
         return WD_E_OFFLINE;
     if (!s) return (HRESULT)w[1];
     *s=(WdStatus){.result=(HRESULT)w[1],.manual=(WdManual)w[2],.prefs=settings(w[3]),
         .pid=(DWORD)w[4],.topology=(unsigned)w[5],.count=(int)w[6],.total=(int)w[7],
         .safe=w[8]!=0,.battery=w[9]!=0,.locked=w[10]!=0,.switching=(unsigned)w[11],.temporary=w[12],
         .rule_id=w[13],.key_conflicts=(unsigned)w[14],.deferred=w[15]!=0};
+    s->update=(WdUpgradeView){.state=(WdUpgradeState)w[16],.portable=w[17]!=0,.size=(unsigned)w[18],
+                             .checked=w[19]};
+    memcpy(s->update.version,w+20,sizeof(s->update.version));
+    s->update.version[WD_VERSION_TEXT-1]=0;
     for (int i=0;i<s->count;i++) {
         WdScreen *a=&s->screen[i];
         const Word *r=w+HEADER+i*ROW;

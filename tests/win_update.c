@@ -24,6 +24,18 @@ int wmain(int argc,WCHAR **argv)
     CHECK(!wd_trusted_url(L"https://github.com/KodKalcor/WallpaperDesk/releases/\n"));
     unsigned char fake[WD_SIGNATURE_BYTES]={};
     CHECK(!wd_verify_catalog((const unsigned char *)"test",4,fake));
+    if (argc==3 && !wcscmp(argv[1],L"--portable")) {
+        WCHAR dir[WD_PATH];
+        uint32_t version;
+        CHECK(GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0)>1 && wd_data(dir,L"portable"));
+        CHECK(wd_version_number(WD_VERSION,&version));
+        if (!wd_portable_update(dir,argv[2],GetTickCount64(),version)) {
+            fprintf(stderr,"ZIP update did not complete (%lu)\n",GetLastError());
+            return 2;
+        }
+        puts("Portable update applied to the test folder");
+        return 0;
+    }
     if (argc==2 && !wcscmp(argv[1],L"--network")) {
         DWORD n=WD_MANIFEST_LIMIT;
         const WCHAR *url=WD_WIDEN(WD_RELEASES_URL) L"latest/download/SHA256SUMS.txt";

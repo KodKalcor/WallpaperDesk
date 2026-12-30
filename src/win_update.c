@@ -147,23 +147,6 @@ WdUpgradeState wd_fetch_update(const WCHAR *url,unsigned char *data,DWORD *lengt
     return result;
 }
 
-bool wd_portable(const WCHAR *program)
-{
-    WCHAR dir[WD_PATH],path[WD_PATH];
-    DWORD size=sizeof(dir);
-    return RegGetValueW(HKEY_CURRENT_USER,L"Software\\KodKalcor\\WallpaperDesk",L"InstallDir",
-                        RRF_RT_REG_SZ,nullptr,dir,&size)!=ERROR_SUCCESS ||
-           !wd_join(path,WD_PATH,dir,WD_ID L".exe") || _wcsicmp(program,path)!=0;
-}
-
-bool wd_upgrade_path(WCHAR *path,uint64_t token,const WCHAR *leaf)
-{
-    WCHAR dir[64];
-    if (!token || swprintf(dir,WD_LEN(dir),L"update-%016llx",(unsigned long long)token)<0 ||
-        !wd_data(path,dir)) return false;
-    return !leaf || wd_join(path,WD_PATH,path,leaf);
-}
-
 static WdUpdateResult catalog(WdUpgrade *job,WdPackage *package)
 {
     const char *suffix=job->view.portable ? "windows-" WD_ARCH ".zip" : "windows-" WD_ARCH ".msi";

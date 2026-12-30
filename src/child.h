@@ -111,6 +111,7 @@ typedef struct {
 HANDLE wd_job(void);
 bool wd_spawn(const WCHAR *name, const WCHAR *args, HANDLE job, HANDLE *handles, DWORD count,
               HANDLE *process);
+bool wd_spawn_path(const WCHAR *path,const WCHAR *args,HANDLE job,HANDLE *handles,DWORD count,HANDLE *process);
 HRESULT wd_child_open(WdChild *child, HANDLE job, const WdSource *source, WdLaunch options);
 void wd_child_volume(WdChild *child,unsigned volume);
 void wd_child_envelope(WdChild *child,uint64_t envelope);

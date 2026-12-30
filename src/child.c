@@ -17,13 +17,22 @@ HANDLE wd_job(void)
 
 bool wd_spawn(const WCHAR *name,const WCHAR *args,HANDLE job,HANDLE *handles,DWORD count,HANDLE *process)
 {
+    WCHAR *path=malloc(WD_PATH*sizeof(WCHAR));
     *process=nullptr;
-    WCHAR *path=malloc(WD_PATH*sizeof(WCHAR)), *cmd=malloc(WD_PATH*sizeof(WCHAR));
+    bool ok=path && wd_sibling(path,name) && wd_spawn_path(path,args,job,handles,count,process);
+    free(path);
+    return ok;
+}
+
+bool wd_spawn_path(const WCHAR *path,const WCHAR *args,HANDLE job,HANDLE *handles,DWORD count,HANDLE *process)
+{
+    *process=nullptr;
+    WCHAR *cmd=malloc(WD_PATH*sizeof(WCHAR));
     SIZE_T size=0;
     STARTUPINFOEXW si={.StartupInfo={.cb=sizeof(si)}};
     PROCESS_INFORMATION pi={};
     bool success=false, initialized=false;
-    if (!path || !cmd || !wd_sibling(path,name)) goto done;
+    if (!path || !cmd) goto done;
     if (wcslen(path)+wcslen(args)+4>=WD_PATH) goto done;
     swprintf(cmd,WD_PATH,L"\"%ls\" %ls",path,args);
     DWORD attributes=(job ? 1u : 0u)+(count ? 1u : 0u);
@@ -47,7 +56,6 @@ done:
     if (initialized) DeleteProcThreadAttributeList(si.lpAttributeList);
     free(si.lpAttributeList);
     free(cmd);
-    free(path);
     return success;
 }
 

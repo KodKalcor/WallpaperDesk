@@ -61,6 +61,10 @@ typedef struct {
 typedef struct {
     HWND window;
     HANDLE job, library, library_start, library_result;
+    HANDLE updater;
+    WdUpgrade upgrade,transfer;
+    uint64_t check_at;
+    bool user_check;
     WdServer *server;
     WdStore *db;
     WdSettings prefs;
@@ -115,3 +119,8 @@ void wd_controls_close(void);
 void wd_hotkey(WPARAM id,LPARAM chord);
 void wd_dispatch(const WdCommand *command,WdStatus *reply);
 void wd_refresh(void);
+HRESULT wd_upgrade_command(WdOperation op,bool user);
+void wd_upgrade_schedule(void);
+void wd_upgrade_tick(void);
+void wd_upgrade_result(void);
+void wd_upgrade_end(void);

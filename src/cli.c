@@ -36,6 +36,7 @@ static int usage(int error)
           "  wdctl config covered|battery|autostart|sound on|off\n"
           "  wdctl config unload_after 1..3600|never\n"
           "  wdctl config fade_ms 0..10000 | config updates ask|auto|manual\n"
+          "  wdctl check-updates\n"
           "  wdctl config volume 0..100 | config speaker SCREEN | mute on|off\n"
           "Screen numbers begin at 1. Add and list also work while the app is closed.\n",f);
     return error;
@@ -71,11 +72,15 @@ static void status(const WdStatus *s)
     const char *audio[]={"off","opening","playing","no_track","error"};
     const char *modes[]={"auto","pause","unload"};
     const char *updates[]={"ask","auto","manual"};
+    const char *upgrade[]={"idle","checking","current","available","downloading","ready",
+        "installing","network","untrusted","storage","not_available","failed","done"};
+    static_assert(WD_LEN(upgrade)==WD_UP_COUNT);
     const char *presets[]={"balanced","eco","game","custom"};
     printf("{\"version\":\"%s\",\"pid\":%lu,\"mode\":\"%s\",\"safe\":%d,\"locked\":%d,"
            "\"battery\":%d,\"preset\":\"%s\",\"fps\":%d,\"limit\":%d,\"pause_covered\":%d,"
            "\"pause_battery\":%d,\"unload_seconds\":%u,\"autostart\":%d,\"gpu\":\"%s\",\"detected\":%d,"
            "\"fade_ms\":%u,\"updates\":\"%s\","
+           "\"update_state\":\"%s\",\"update_version\":\"%s\",\"update_bytes\":%u,"
            "\"sound\":%d,\"volume\":%u,\"speaker\":%u,\"switching\":%u,\"temporary_profile\":%lld,"
            "\"rule_id\":%lld,\"key_conflicts\":%u,\"deferred\":%d,\"screens\":[",
         WD_VERSION,s->pid,modes[s->manual],s->safe,s->locked,s->battery,
@@ -83,6 +88,7 @@ static void status(const WdStatus *s)
         s->prefs.fps,wd_limit(s->prefs),s->prefs.pause_covered,s->prefs.pause_battery,s->prefs.unload_seconds,
         s->prefs.autostart,(unsigned)s->prefs.gpu<WD_LEN(policies) ? policies[s->prefs.gpu] : "unknown",s->total,
         s->prefs.fade_ms,updates[s->prefs.updates],
+        upgrade[s->update.state],s->update.version,s->update.size,
         s->prefs.sound,s->prefs.volume,s->prefs.speaker+1,s->switching,s->temporary,
         s->rule_id,s->key_conflicts,s->deferred);
     for (int i=0;i<s->count;i++) {
@@ -595,6 +601,7 @@ static int run(int argc,WCHAR **args)
     }
     if (argc==2) {
         if (!wcscmp(op,L"status")) c.op=WD_STATUS;
+        else if (!wcscmp(op,L"check-updates")) c.op=WD_CHECK_UPDATES;
         else if (!wcscmp(op,L"quit")) c.op=WD_QUIT;
         else if (!wcscmp(op,L"pause")) { c.op=WD_GLOBAL; c.manual=WD_PAUSE; }
         else if (!wcscmp(op,L"unload")) { c.op=WD_GLOBAL; c.manual=WD_UNLOAD; }

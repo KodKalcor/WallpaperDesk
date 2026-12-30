@@ -6,10 +6,12 @@
 #include <stdlib.h>
 
 enum { TRAY_MESSAGE=WM_APP+1, REFRESH=WM_APP+2, TIMER_WINDOWS=2,
-       TIMER_CLOSE=3, TIMER_DISPLAY=4, TIMER_EXPLORER=5, SHELL_ICON=101,
+       TIMER_CLOSE=3, TIMER_DISPLAY=4, TIMER_EXPLORER=5, TIMER_CLEAN=6, SHELL_ICON=101,
        MENU_OPEN=1, MENU_NEXT, MENU_HOLD, MENU_AUTO, MENU_UNLOAD, MENU_EXIT, MENU_SOUND };
 
 Controller app;
+static uint64_t completed_token;
+static bool completed_ok;
 
 static const GUID savings={0xe00958c0,0xc213,0x4ace,{0xac,0x77,0xfe,0xcc,0xed,0x2e,0xee,0xa5}};
 
@@ -692,7 +694,8 @@ static void status(WdStatus *r,HRESULT result)
     *r=(WdStatus){.result=result,.manual=app.manual,.prefs=app.prefs,.pid=GetCurrentProcessId(),
         .topology=app.topology,.count=app.count,.total=app.total,.safe=app.safe,
         .battery=app.battery,.locked=inactive(),.switching=app.change ? app.change->mask : 0,
-        .temporary=app.temporary,.rule_id=app.rule_id,.key_conflicts=app.key_conflicts};
+        .temporary=app.temporary,.rule_id=app.rule_id,.key_conflicts=app.key_conflicts,
+        .update=app.upgrade.view};
     for (int i=0;i<app.count;i++) {
         Link *link=&app.links[i];
         Slot *s=&app.slots[link->owner];
@@ -774,6 +777,10 @@ static HRESULT execute(const WdCommand *c)
     }
     switch (c->op) {
     case WD_STATUS: return S_OK;
+    case WD_CHECK_UPDATES:
+    case WD_DOWNLOAD_UPDATE:
+    case WD_INSTALL_UPDATE:
+    case WD_LATER_UPDATE: return wd_upgrade_command(c->op,true);
     case WD_BINDINGS: return wd_controls_load();
     case WD_GROUP: case WD_PROFILE: return wd_layout_request(c,false);
     case WD_OPEN: return library();
@@ -820,7 +827,9 @@ static HRESULT execute(const WdCommand *c)
             if (app.prefs.sound && (!c->prefs.sound || app.prefs.speaker!=c->prefs.speaker) &&
                 app.prefs.speaker<(unsigned)app.count)
                 wd_child_volume(&app.slots[app.links[app.prefs.speaker].owner].player,0);
+            bool schedule=c->prefs.updates!=app.prefs.updates;
             app.prefs=c->prefs;
+            if (schedule) wd_upgrade_schedule();
             if (migrate) for (int j=0;j<app.count;j++) {
                 if (!owner(j)) continue;
                 Slot *slot=&app.slots[j];
@@ -1015,6 +1024,10 @@ static LRESULT CALLBACK controller_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp
         return 0;
     case WM_TIMER:
         KillTimer(window,wp);
+        if (wp==TIMER_CLEAN && completed_token) {
+            wd_upgrade_clean(completed_token);
+            completed_token=0;
+        }
         if (wp==TIMER_CLOSE) app.ending=true;
         if (wp==TIMER_WINDOWS) {
             app.hook_pending=false;
@@ -1083,12 +1096,16 @@ static void loop(void)
     while (!app.ending) {
         if (app.refresh) wd_refresh();
         if (app.refresh) continue;
-        HANDLE events[2+6*WD_MAX_OUTPUTS]={wd_server_event(app.server)};
+        wd_upgrade_tick();
+        HANDLE events[3+6*WD_MAX_OUTPUTS]={wd_server_event(app.server)};
         DWORD n=1;
         // A start operation and a running library are mutually exclusive.
         HANDLE library_event=app.library_start ? app.library_start : app.library;
         if (library_event) events[n++]=library_event;
+        DWORD upgrade_index=n;
+        if (app.updater) events[n++]=app.updater;
         uint64_t deadline=wd_server_timeout(app.server);
+        if (!app.updater) sooner(&deadline,app.check_at);
         for (int i=0;i<app.count;i++) {
             if (app.change) {
                 WdChild *stage=&app.change->slots[i].stage;
@@ -1134,6 +1151,9 @@ static void loop(void)
             if (wd_server_timeout(app.server) && GetTickCount64()>=wd_server_timeout(app.server))
                 wd_server_pump(app.server);
             app.refresh=true;
+        } else if (app.updater && result==WAIT_OBJECT_0+upgrade_index) {
+            wd_upgrade_result();
+            notify();
         } else if (library_event && result==WAIT_OBJECT_0+1) {
             if (app.library_start) collect_library(false);
             else {
@@ -1165,16 +1185,29 @@ static int start(HINSTANCE instance,bool silent,bool safe)
         return 4;
     }
     app.prefs=wd_store_prefs(app.db);
+    wd_upgrade_schedule();
     if (!app.headless) power();
     topology(true);
     wd_controls_load();
     listen();
     tray(NIM_ADD);
+    if (completed_token && !app.headless) {
+        app.upgrade.view.state=completed_ok ? WD_UP_DONE : WD_UP_FAILED;
+        app.check_at=app.prefs.updates==WD_UPDATE_MANUAL ? 0 : GetTickCount64()+1000ULL*WD_CHECK_INTERVAL;
+        SetTimer(app.window,TIMER_CLEAN,2500,nullptr);
+        NOTIFYICONDATAW notice={.cbSize=sizeof(notice),.hWnd=app.window,.uID=ID_TRAY,
+            .uFlags=NIF_INFO,.dwInfoFlags=completed_ok ? NIIF_INFO : NIIF_WARNING};
+        wd_copy(notice.szInfoTitle,WD_LEN(notice.szInfoTitle),WD_PRODUCT);
+        wd_copy(notice.szInfo,WD_LEN(notice.szInfo),completed_ok ? L"Обновление установлено." :
+                L"Не удалось установить обновление. Проверьте настройки обновлений.");
+        Shell_NotifyIconW(NIM_MODIFY,&notice);
+    }
     wd_refresh();
     if (!silent && FAILED(library()) && !app.headless)
         MessageBoxW(nullptr,L"Не найдено окно библиотеки. Распакуйте все файлы приложения вместе.",
                     WD_ID,MB_ICONERROR);
     loop();
+    wd_upgrade_end();
     unlisten();
     wd_controls_close();
     tray(NIM_DELETE);
@@ -1202,6 +1235,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
     WCHAR **args=CommandLineToArgvW(GetCommandLineW(),&argc);
     bool silent=args && argc==2 && !wcscmp(args[1],L"--tray");
     bool safe=args && argc==2 && !wcscmp(args[1],L"--safe");
+    if (args && (argc==3 || (argc==4 && !wcscmp(args[3],L"--tray"))) &&
+        (!wcscmp(args[1],L"--updated") || !wcscmp(args[1],L"--update-failed")) &&
+        wcslen(args[2])==16 && wcsspn(args[2],L"0123456789abcdef")==16) {
+        completed_token=wcstoull(args[2],nullptr,16);
+        completed_ok=!wcscmp(args[1],L"--updated");
+        silent=argc==4;
+    }
     if (args) LocalFree(args);
     WCHAR name[180];
     if (!wd_instance(name,WD_LEN(name),L"Local\\",L"instance")) return 1;
