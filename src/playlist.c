@@ -189,3 +189,113 @@ unsigned wd_blend_weight(const WdBlend *mix,uint64_t now)
     uint64_t left=wd_timer_left(&mix->end,now);
     return wd_weight(left>mix->span ? 0 : mix->span-left,mix->span);
 }
+
+void wd_hidden_clock(WdHidden *clock,uint64_t now,bool hidden)
+{
+    if (clock->running && now>clock->since) {
+        uint64_t delta=now-clock->since;
+        clock->elapsed=UINT64_MAX-clock->elapsed<delta ? UINT64_MAX : clock->elapsed+delta;
+    }
+    clock->since=now;
+    clock->running=hidden;
+}
+
+uint64_t wd_media_after(uint64_t position_ms,uint64_t elapsed_ms,uint64_t media_ms)
+{
+    if (!media_ms) return 0;
+    uint64_t a=position_ms%media_ms,b=elapsed_ms%media_ms;
+    return a>=media_ms-b ? a-(media_ms-b) : a+b;
+}
+
+static uint64_t clip_length(const WdStep *steps,const uint64_t *media,int index)
+{
+    return wd_step_ms(steps[index].seconds,media[index]!=0,media[index]);
+}
+
+static uint64_t loop_length(const WdStep *steps,const uint64_t *media,const WdSequence *s,unsigned fade)
+{
+    uint64_t period=0;
+    for (unsigned i=0;i<s->count;i++) {
+        uint64_t a=clip_length(steps,media,s->order[i]);
+        uint64_t b=clip_length(steps,media,s->order[(i+1)%s->count]);
+        period+=a-wd_fade_span(fade,a,b);
+    }
+    return period;
+}
+
+bool wd_follow(WdMoment *result,const WdStep *steps,const uint64_t *media,const WdSequence *cursor,
+               uint64_t position_ms,uint64_t left_ms,uint64_t elapsed_ms,
+               unsigned fade_ms,unsigned local_ms)
+{
+    if (!result || !steps || !media || wd_current(cursor)<0 ||
+        (unsigned)cursor->mode>=WD_ORDER_COUNT || local_ms>=WD_DAY) return false;
+    for (unsigned i=0;i<cursor->count;i++)
+        if (cursor->order[i]>=cursor->count || steps[i].seconds>86400) return false;
+    WdMoment m={.at=*cursor,.incoming=-1,.left=left_ms};
+    int i=wd_current(cursor);
+    uint64_t position=position_ms,elapsed=elapsed_ms;
+    m.duration=clip_length(steps,media,i);
+    if (cursor->count==1) {
+        m.ended=true;
+        m.left=0;
+    } else if (cursor->mode==WD_DAILY) {
+        unsigned until;
+        i=wd_schedule(steps,cursor->count,local_ms,&until);
+        if (i<0 || !wd_sequence(&m.at,cursor->count,WD_DAILY,0,i)) return false;
+        m.duration=WD_DAY;
+        m.left=until;
+        m.span=wd_fade_span(fade_ms,WD_DAY,WD_DAY);
+        if (i!=wd_current(cursor) || elapsed_ms>=left_ms) {
+            // The new item started before its civil-time boundary.
+            position=m.span;
+            elapsed=(local_ms+WD_DAY-steps[i].minute*60000u)%WD_DAY;
+        }
+        if (until<m.span) {
+            unsigned ignored;
+            m.incoming=wd_schedule(steps,cursor->count,(local_ms+until)%WD_DAY,&ignored);
+            if (m.incoming<0) return false;
+            m.intro_ms=m.span-until;
+        }
+    } else {
+        bool reduced=false;
+        unsigned advances=0;
+        while (elapsed>=m.left) {
+            if (!wd_advance(&m.at,1)) { // Once holds its final scene.
+                m.ended=true;
+                m.left=0;
+                break;
+            }
+            elapsed-=m.left;
+            i=wd_current(&m.at);
+            uint64_t next=clip_length(steps,media,i);
+            position=wd_fade_span(fade_ms,m.duration,next);
+            m.duration=next;
+            m.left=next-position;
+            if (!reduced && m.at.mode==WD_LOOP && elapsed>=m.left) {
+                // A long absence costs at most one pass over a fixed loop.
+                uint64_t period=loop_length(steps,media,&m.at,fade_ms);
+                if (!period) return false;
+                elapsed%=period;
+                reduced=true;
+            }
+            // Shuffle permutations are stateful. Reject implausibly large
+            // discontinuities from a broken clock instead of spinning.
+            if (++advances>4194304u) return false;
+        }
+        if (!m.ended) {
+            m.left-=elapsed;
+            WdSequence next=m.at;
+            if (wd_advance(&next,1)) {
+                int j=wd_current(&next);
+                m.span=wd_fade_span(fade_ms,m.duration,clip_length(steps,media,j));
+                if (m.left<m.span) {
+                    m.incoming=j;
+                    m.intro_ms=m.span-(unsigned)m.left;
+                }
+            }
+        }
+    }
+    m.position_ms=wd_media_after(position,elapsed,media[i]);
+    *result=m;
+    return true;
+}

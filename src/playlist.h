@@ -52,3 +52,26 @@ void wd_blend_limit(WdBlend *mix,uint64_t incoming_ms);
 int wd_blend_wait(const WdBlend *mix,uint64_t now);
 bool wd_blend_start(WdBlend *mix,uint64_t now);
 unsigned wd_blend_weight(const WdBlend *mix,uint64_t now);
+
+// Elapsed time while rendering was suspended. An explicit pause stops
+// accumulation but retains the elapsed portion until the next visible frame.
+typedef struct {
+    uint64_t since, elapsed;
+    bool running;
+} WdHidden;
+
+typedef struct {
+    WdSequence at;
+    uint64_t position_ms, duration, left;
+    int incoming;
+    unsigned span, intro_ms;
+    bool ended;
+} WdMoment;
+
+void wd_hidden_clock(WdHidden *clock,uint64_t now,bool hidden);
+uint64_t wd_media_after(uint64_t position_ms,uint64_t elapsed_ms,uint64_t media_ms);
+// Unplayed natural durations come from catalog metadata. Media duration zero
+// means a still. The cursor is copied, never advanced speculatively in place.
+bool wd_follow(WdMoment *result,const WdStep *steps,const uint64_t *media,const WdSequence *cursor,
+               uint64_t position_ms,uint64_t left_ms,uint64_t elapsed_ms,
+               unsigned fade_ms,unsigned local_ms);
