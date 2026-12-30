@@ -57,3 +57,11 @@ int wd_transition_weight(WdTransition *t,uint64_t now);
 void wd_transition_commit(WdTransition *t,WdDeck *d,uint64_t now,unsigned local_ms);
 void wd_transition_cancel(WdTransition *t,WdDeck *d);
 int wd_transition_skip(WdTransition *t,WdDeck *d,uint64_t now);
+
+// Call after a tick with active=false. On success both clocks remain frozen
+// until the platform restores the returned playheads and ticks active=true.
+// The front is already accepted. If incoming>=0, call wd_transition_ready
+// for the second layer as usual. Durations are indexed by playlist entry.
+bool wd_transition_follow(WdTransition *t,WdDeck *d,const uint64_t *media,
+                          uint64_t position_ms,uint64_t elapsed_ms,unsigned fade_ms,
+                          unsigned local_ms,WdMoment *result);

@@ -243,7 +243,7 @@ void wd_transition_ready(WdTransition *t,const WdDeck *d,uint64_t now,bool video
     wd_blend_limit(mix,wd_deck_duration(d,video,media_ms));
     // Back-to-back half-duration dissolves leave no preroll. A still can
     // wait for its successor without shortening the requested overlap.
-    if (t->early && outgoing_photo && d->sequence.mode!=WD_DAILY &&
+    if (t->early && !mix->started && outgoing_photo && d->sequence.mode!=WD_DAILY &&
         wd_timer_left(&mix->end,now)<mix->span) {
         bool running=mix->end.running;
         wd_timer_set(&mix->end,mix->span);
@@ -296,4 +296,70 @@ int wd_transition_skip(WdTransition *t,WdDeck *d,uint64_t now)
     wd_transition_cancel(t,d);
     d->finished=true;
     return WD_STAY;
+}
+
+bool wd_transition_follow(WdTransition *t,WdDeck *d,const uint64_t *media,
+                          uint64_t position_ms,uint64_t elapsed_ms,unsigned fade_ms,
+                          unsigned local_ms,WdMoment *result)
+{
+    if (!d || !t || !media || !result || !d->count || d->count>WD_STEPS ||
+        (!d->prepared && !t->active) || !elapsed_ms || local_ms>=WD_DAY) return false;
+    const WdSequence *cursor=t->active ? &t->origin : &d->sequence;
+    const WdTimer *clock=t->active ? &t->blend.end : &d->timer;
+    if (clock->running || cursor->count!=d->count) return false;
+    int current=wd_current(cursor);
+    if (current<0 || (unsigned)current>=d->count) return false;
+    WdMoment m={.at=*cursor,.duration=d->duration,.incoming=WD_STAY};
+    uint64_t left=clock->left;
+    if (t->active && !t->early) {
+        // A navigation request takes precedence over the old countdown.
+        // Before the new scene is ready the existing request remains pending.
+        if (!t->primed || !t->blend.started) return false;
+        cursor=&d->sequence;
+        current=wd_current(cursor);
+        if (current<0 || (unsigned)current>=d->count) return false;
+        m.at=*cursor;
+        m.duration=wd_deck_duration(d,t->video,t->media_ms);
+        position_ms=t->blend.span>left ? t->blend.span-left : 0;
+        left=position_ms<m.duration ? m.duration-position_ms : 0;
+    }
+    if (d->themed || (!t->active && d->finished)) {
+        m.ended=d->finished;
+        int target=d->dark && d->count>1 ? 1 : 0;
+        if (d->themed && target!=d->scheduled) {
+            if (!wd_sequence(&m.at,d->count,WD_LOOP,0,target)) return false;
+            current=target;
+            position_ms=elapsed_ms=0;
+        }
+        m.position_ms=wd_media_after(position_ms,elapsed_ms,media[current]);
+    } else if (!wd_follow(&m,d->steps,media,cursor,position_ms,left,elapsed_ms,fade_ms,local_ms)) {
+        return false;
+    }
+    WdSequence next=m.at;
+    if (m.incoming>=0) {
+        if (next.mode==WD_DAILY) {
+            if (!wd_sequence(&next,d->count,WD_DAILY,0,m.incoming)) return false;
+        } else if (!wd_advance(&next,1) || wd_current(&next)!=m.incoming) return false;
+    }
+    *t=(WdTransition){};
+    d->sequence=m.at;
+    d->direction=1;
+    d->attempts=0;
+    d->prepared=true;
+    d->finished=m.ended;
+    d->duration=m.duration;
+    if (d->themed) d->scheduled=d->dark && d->count>1 ? 1 : 0;
+    if (m.at.mode==WD_DAILY) d->scheduled=wd_current(&m.at);
+    wd_timer_set(&d->timer,m.left);
+    if (m.incoming>=0) {
+        remember(t,d);
+        t->active=t->early=t->blend.started=true;
+        t->blend.span=m.span;
+        wd_timer_set(&t->blend.end,m.left);
+        d->sequence=next;
+        if (next.mode==WD_DAILY) d->scheduled=m.incoming;
+        prepare(d);
+    }
+    *result=m;
+    return true;
 }
