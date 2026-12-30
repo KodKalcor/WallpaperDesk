@@ -6,6 +6,8 @@ int wd_x_open(int screen);
 void wd_x_close(void);
 bool wd_x_events(bool *covered,bool *resized);
 unsigned long wd_x_layer(void);
+unsigned long wd_x_video_window(unsigned long layer);
+bool wd_x_video_fit(unsigned long child,int width,int height,WdFit mode);
 void wd_x_raise(unsigned long layer);
 void wd_x_drop(unsigned long layer);
 bool wd_x_photo(unsigned long layer,const char *path,WdFit mode);

@@ -12,6 +12,7 @@ static inline bool wd_photo_backend(WdBackend b)
 typedef struct {
     WdPlan plan;
     WdBackend backend;
+    enum { WD_PLAYER_AUTO, WD_PLAYER_MPV, WD_PLAYER_GST } player;
     const char *hwdec,*output;
     int screen,volume,control;
     bool check,verbose,auto_pause,software;

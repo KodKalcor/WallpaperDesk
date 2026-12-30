@@ -229,7 +229,7 @@
                     <child>
                       <object class="GtkComboBoxText" id="decoder">
                         <property name="active">0</property>
-                        <items><item>Авто</item><item>VA-API</item><item>NVDEC</item><item>VDPAU</item><item>Vulkan</item><item>Программное</item></items>
+                        <items><item>Авто</item><item>VA-API</item><item>NVDEC</item><item>VDPAU</item><item>Vulkan</item><item>Программное</item><item>GStreamer</item></items>
                       </object>
                     </child>
                   </object>

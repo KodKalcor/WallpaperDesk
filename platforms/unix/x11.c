@@ -14,7 +14,7 @@
 
 // Keep the Wayland and headless paths independent of installed X11 libraries.
 // Types come from the system headers, including the native XID width.
-#define X_API(F) F(XOpenDisplay) F(XCloseDisplay) F(XPending) F(XNextEvent) F(XFree) \
+#define X_API(F) F(XInitThreads) F(XOpenDisplay) F(XCloseDisplay) F(XPending) F(XNextEvent) F(XFree) \
     F(XInternAtom) F(XChangeProperty) F(XStoreName) F(XSetWMHints) F(XSelectInput) \
     F(XLowerWindow) F(XMapWindow) F(XRaiseWindow) F(XCreateSimpleWindow) F(XDestroyWindow) \
     F(XChangeWindowAttributes) F(XMoveResizeWindow) F(XSync) F(XCreatePixmap) F(XFreePixmap) F(XSetWindowBackgroundPixmap) \
@@ -118,7 +118,7 @@ static void property(const char *name,Atom type,const unsigned long *values,int 
 
 int wd_x_open(int screen)
 {
-    if (!load_x() || !(display=api.XOpenDisplay(nullptr))) {
+    if (!load_x() || !api.XInitThreads() || !(display=api.XOpenDisplay(nullptr))) {
         fputs("X11 unavailable. Check DISPLAY, libX11 and libXext.\n",stderr);
         return -1;
     }
@@ -232,6 +232,32 @@ unsigned long wd_x_layer(void)
         api.XSync(display,False);
     }
     return id;
+}
+
+// The parent clips the video when zoomed and supplies the black margins
+// when contained. The sink owns neither window and cannot steal focus.
+unsigned long wd_x_video_window(unsigned long layer)
+{
+    Window id=api.XCreateSimpleWindow(display,layer,0,0,(unsigned)bounds.w,(unsigned)bounds.h,0,0,0);
+    if (id) {
+        api.XMapWindow(display,id);
+        api.XSync(display,False);
+    }
+    return id;
+}
+
+bool wd_x_video_fit(unsigned long child,int width,int height,WdFit mode)
+{
+    if (!child || !wd_valid_bitmap((unsigned)width,(unsigned)height)) return false;
+    WdBlit fit=wd_fit(width,height,bounds.w,bounds.h,mode);
+    WdRect s=fit.source,t=fit.target;
+    if (s.w<=0 || s.h<=0) return false;
+    int64_t w=((int64_t)t.w*width+s.w/2)/s.w;
+    int64_t h=((int64_t)t.h*height+s.h/2)/s.h;
+    if (w>32767 || h>32767 || !wd_valid_bitmap((unsigned)w,(unsigned)h)) return false;
+    api.XMoveResizeWindow(display,child,(bounds.w-(int)w)/2,(bounds.h-(int)h)/2,(unsigned)w,(unsigned)h);
+    api.XSync(display,False);
+    return true;
 }
 
 void wd_x_raise(unsigned long layer)

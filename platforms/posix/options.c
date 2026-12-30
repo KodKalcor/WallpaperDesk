@@ -13,6 +13,7 @@ static const char *const backends[]={"auto","x11","wayland","gnome","kde","previ
 static_assert(sizeof(backends)/sizeof(*backends)==WD_MAC+1);
 #ifndef __APPLE__
 static const char *const accelerators[]={"auto","auto-safe","no","vaapi","nvdec","vdpau","vulkan","drm"};
+static const char *const players[]={"auto","mpv","gstreamer"};
 #endif
 
 const char *wd_backend_name(WdBackend backend)
@@ -37,6 +38,7 @@ static int usage(int rc)
 #endif
         "  --backend auto|x11|wayland|gnome|kde|mate|plasma|shell|preview   --output NAME (Wayland)\n"
         "  gnome, kde and mate set persistent system photos.\n"
+        "  --player auto|mpv|gstreamer    (X11 video)\n"
         "  --hwdec auto|auto-safe|no|vaapi|nvdec|vdpau|vulkan|drm    --software\n"
 #endif
         "  --check    --verbose    --no-auto-pause    --help    --version\n"
@@ -112,6 +114,8 @@ static int kind(const char *path)
     if (!ext) return -1;
 #ifdef __APPLE__
     if (!strcasecmp(ext,".heic") || !strcasecmp(ext,".heif")) return WD_PHOTO;
+#else
+    if (!strcasecmp(ext,".ogv")) return WD_VIDEO;
 #endif
     if (!strcasecmp(ext,".jpg") || !strcasecmp(ext,".jpeg") || !strcasecmp(ext,".png") ||
         !strcasecmp(ext,".webp") || !strcasecmp(ext,".bmp")) return WD_PHOTO;
@@ -242,6 +246,10 @@ int wd_options_parse(WdOptions *o,int argc,char **argv)
         } else if (!strcmp(a,"--hwdec")) {
             if (lookup(arg,accelerators,sizeof(accelerators)/sizeof(*accelerators))<0) return usage(2);
             o->hwdec=arg;
+        } else if (!strcmp(a,"--player")) {
+            int choice=lookup(arg,players,sizeof(players)/sizeof(*players));
+            if (choice<0) return usage(2);
+            o->player=choice;
 #endif
         } else return usage(2);
     }

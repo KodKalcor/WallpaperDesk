@@ -29,7 +29,7 @@ static const unsigned char theme[]={
 #define GTK_API(F) F(gtk_init_check) F(gtk_main) F(gtk_main_quit) F(gtk_builder_new_from_string) \
     F(gtk_builder_get_object) F(gtk_widget_show_all) F(gtk_widget_destroy) F(gtk_widget_set_sensitive) \
     F(gtk_widget_set_tooltip_text) F(gtk_button_set_label) F(gtk_entry_set_text) F(gtk_entry_get_text) \
-    F(gtk_combo_box_set_active) F(gtk_combo_box_get_active) F(gtk_spin_button_set_value) \
+    F(gtk_combo_box_set_active) F(gtk_combo_box_get_active) F(gtk_combo_box_text_remove) F(gtk_spin_button_set_value) \
     F(gtk_spin_button_get_value_as_int) F(gtk_range_set_value) F(gtk_range_get_value) \
     F(gtk_label_new) F(gtk_label_set_text) F(gtk_label_set_xalign) F(gtk_label_set_ellipsize) \
     F(gtk_label_set_max_width_chars) F(gtk_list_box_insert) F(gtk_list_box_get_row_at_index) \
@@ -379,6 +379,7 @@ static void file_dialog(Panel *p,bool media,bool writing)
 }
 
 static const char *const decoders[]={"auto-safe","vaapi","nvdec","vdpau","vulkan","no"};
+enum { GST_INDEX=sizeof(decoders)/sizeof(*decoders) };
 
 static gboolean notice(int fd,GIOCondition condition,gpointer data)
 {
@@ -452,6 +453,11 @@ static void start(Panel *p)
     const char *screen=ui.gtk_entry_get_text(ENTRY("screen"));
     bool wayland=backend==WD_WAYLAND || backend==WD_PLASMA || backend==WD_SHELL || (backend==WD_DESKTOP && getenv("WAYLAND_DISPLAY"));
     bool x=backend==WD_X11 || (backend==WD_DESKTOP && !wayland);
+    int decoder=ui.gtk_combo_box_get_active(COMBO("decoder"));
+    if (decoder<0 || decoder>GST_INDEX || (decoder==GST_INDEX && !x)) {
+        status(p,"Для GStreamer выберите X11. В других режимах укажите «Авто».");
+        return;
+    }
     if (x && *screen && wd_decimal(screen,64)<1) {
         status(p,"Укажите номер экрана X11 или оставьте поле пустым");
         return;
@@ -487,8 +493,17 @@ static void start(Panel *p)
     args[n++]=wd_backend_name(backend);
     args[n++]="--volume";
     args[n++]=volume;
-    args[n++]="--hwdec";
-    args[n++]=decoders[ui.gtk_combo_box_get_active(COMBO("decoder"))];
+    if (decoder==GST_INDEX) {
+        args[n++]="--player";
+        args[n++]="gstreamer";
+    } else {
+        args[n++]="--hwdec";
+        args[n++]=decoders[decoder];
+        if (x && p->o->player==WD_PLAYER_MPV) {
+            args[n++]="--player";
+            args[n++]="mpv";
+        }
+    }
     if (p->o->software) args[n++]="--software";
     if (p->o->verbose) args[n++]="--verbose";
     if (!p->o->auto_pause) args[n++]="--no-auto-pause";
@@ -576,6 +591,11 @@ int wd_gui(const char *executable,WdOptions *initial)
     ui.gtk_combo_box_set_active(COMBO("backend"),mate ? WD_MATE : initial->backend);
     for (size_t i=0;i<sizeof(decoders)/sizeof(*decoders);i++)
         if (!strcmp(decoders[i],initial->hwdec)) ui.gtk_combo_box_set_active(COMBO("decoder"),(int)i);
+#ifdef WD_GSTREAMER
+    if (initial->player==WD_PLAYER_GST) ui.gtk_combo_box_set_active(COMBO("decoder"),GST_INDEX);
+#else
+    ui.gtk_combo_box_text_remove((GtkComboBoxText *)COMBO("decoder"),GST_INDEX);
+#endif
     ui.gtk_range_set_value(VOLUME,initial->volume);
     if (initial->screen) {
         char number[16];

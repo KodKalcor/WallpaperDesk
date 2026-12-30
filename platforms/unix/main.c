@@ -57,12 +57,26 @@ static bool choose(WdOptions *o)
         }
         o->backend=wayland && desktop && strstr(desktop,"GNOME") ? WD_SHELL : wayland ? WD_WAYLAND : WD_X11;
     }
+#ifdef WD_NO_WAYLAND
+    if (o->backend==WD_WAYLAND || o->backend==WD_SHELL) {
+        fputs("This build does not include native Wayland playback.\n",stderr);
+        return false;
+    }
+#endif
     if (o->backend!=WD_WAYLAND && o->backend!=WD_PLASMA && o->backend!=WD_SHELL && strcmp(o->output,"*")) {
         fputs("--output requires Wayland, GNOME Shell or Plasma.\n",stderr);
         return false;
     }
     if (o->backend!=WD_X11 && o->screen) {
         fputs("--screen requires X11. Use --output for Wayland.\n",stderr);
+        return false;
+    }
+    if (o->player!=WD_PLAYER_AUTO && o->backend!=WD_X11) {
+        fputs("--player is available for X11 video only.\n",stderr);
+        return false;
+    }
+    if (o->player==WD_PLAYER_GST && strncmp(o->hwdec,"auto",4) && strcmp(o->hwdec,"no")) {
+        fputs("Use --hwdec auto or no with GStreamer.\n",stderr);
         return false;
     }
     if (wd_photo_backend(o->backend)) {
@@ -195,6 +209,7 @@ static int display(WdOptions *o,int channel,int x)
             if (wd_photo_backend(o->backend) && deck->count==1) break;
         }
         wd_player_pause(&current,paused);
+        if (current.failed) continue;
         bool held=paused || current.stopped;
         if (held!=previous && o->verbose) fprintf(stderr,"%s\n",held ? "paused" : "resumed");
         if (held!=previous) {
@@ -216,7 +231,7 @@ static int display(WdOptions *o,int channel,int x)
             continue;
         }
         struct pollfd work[]={{channel,POLLIN,0},{x,POLLIN,0},
-                              {current.socket,POLLIN,0},{next.socket,POLLIN,0},
+                              {wd_player_fd(&current),POLLIN,0},{wd_player_fd(&next),POLLIN,0},
                               {wd_layer_fd(current.wayland),POLLIN,0},{o->control,POLLIN,0},
                               {wd_layer_movie_fd(current.wayland),POLLIN,0},
                               {wd_layer_fd(next.wayland),POLLIN,0},{wd_layer_movie_fd(next.wayland),POLLIN,0},

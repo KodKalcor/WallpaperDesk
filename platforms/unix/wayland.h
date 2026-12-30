@@ -2,6 +2,29 @@
 #include "options.h"
 
 typedef struct WdLayer WdLayer;
+#ifdef WD_NO_WAYLAND
+static inline WdLayer *wd_layer_photo(const char *output,const char *path,WdFit fit)
+{
+    (void)output; (void)path; (void)fit;
+    return nullptr;
+}
+static inline WdLayer *wd_layer_video(const WdOptions *o,int index)
+{
+    (void)o; (void)index;
+    return nullptr;
+}
+static inline int wd_layer_fd(WdLayer *w) { (void)w; return -1; }
+static inline int wd_layer_movie_fd(const WdLayer *w) { (void)w; return -1; }
+static inline bool wd_layer_update(WdLayer *w,bool *ready,uint64_t *duration)
+{
+    (void)w; (void)ready; (void)duration;
+    return false;
+}
+static inline bool wd_layer_hidden(const WdLayer *w,uint64_t now) { (void)w; (void)now; return false; }
+static inline void wd_layer_pause(WdLayer *w,bool paused) { (void)w; (void)paused; }
+static inline void wd_layer_volume(WdLayer *w,int level) { (void)w; (void)level; }
+static inline void wd_layer_close(WdLayer *w) { (void)w; }
+#else
 WdLayer *wd_layer_photo(const char *output,const char *path,WdFit fit);
 int wd_layer_fd(WdLayer *layer);
 bool wd_layer_process(WdLayer *layer);
@@ -13,3 +36,4 @@ bool wd_layer_update(WdLayer *layer,bool *ready,uint64_t *duration);
 bool wd_layer_hidden(const WdLayer *layer,uint64_t now);
 void wd_layer_pause(WdLayer *layer,bool paused);
 void wd_layer_volume(WdLayer *layer,int level);
+#endif
