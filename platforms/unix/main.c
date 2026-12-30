@@ -4,6 +4,7 @@
 #include "times.h"
 #include "appearance.h"
 #include "gui.h"
+#include "settings.h"
 #include <sys/socket.h>
 #include "player.h"
 #include "render.h"
@@ -518,7 +519,7 @@ int main(int argc,char **argv)
     if (argc==1 || !strcmp(argv[1],"--gui")) {
         wd_options_init(&options);
         rc=argc>2 ? wd_options_parse(&options,argc-1,argv+1) : 0;
-        if (!rc && !options.check) rc=wd_gui(argv[0],&options);
+        if (!rc && !options.check) rc=wd_gui(argc,argv,&options);
         wd_plan_release(&options.plan);
         return rc;
     }

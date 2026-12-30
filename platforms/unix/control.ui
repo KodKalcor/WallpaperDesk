@@ -134,6 +134,147 @@
       </object>
     </child>
   </object>
+  <object class="GtkPopover" id="about_popup">
+    <child>
+      <object class="GtkBox" id="about_body">
+        <property name="orientation">vertical</property><property name="margin">18</property>
+        <property name="spacing">9</property><property name="width-request">342</property>
+        <child>
+          <object class="GtkLabel">
+            <property name="label">WallpaperDesk</property><property name="xalign">0</property>
+            <style><class name="brand"/></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="about_version">
+            <property name="xalign">0</property><style><class name="hint"/></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel">
+            <property name="label">Фото, видео и плейлисты для рабочего стола.</property>
+            <property name="xalign">0</property><property name="wrap">1</property>
+          </object>
+        </child>
+        <child><object class="GtkSeparator"/></child>
+        <child>
+          <object class="GtkLinkButton">
+            <property name="uri">https://github.com/KodKalcor</property>
+            <property name="label">Разработчик · KodKalcor</property>
+            <property name="halign">start</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLinkButton">
+            <property name="uri">https://varneth.ru/</property>
+            <property name="label">Издатель · VARNETH INTERACTIVE</property>
+            <property name="halign">start</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLinkButton">
+            <property name="uri">https://github.com/KodKalcor/WallpaperDesk</property>
+            <property name="label">Исходный код и лицензия MIT</property>
+            <property name="halign">start</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel">
+            <property name="label">© 2026 KodKalcor</property><property name="xalign">0</property>
+            <style><class name="credit"/></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkButton" id="about_updates">
+            <property name="label">Перейти к обновлениям</property>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+  <object class="GtkPopover" id="release_popup">
+    <child>
+      <object class="GtkBox" id="release_body">
+        <property name="orientation">vertical</property><property name="margin">18</property>
+        <property name="spacing">12</property><property name="width-request">406</property>
+        <child>
+          <object class="GtkLabel">
+            <property name="label">Обновления</property><property name="xalign">0</property>
+            <style><class name="title"/></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="installed">
+            <property name="xalign">0</property><style><class name="hint"/></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkComboBoxText" id="update_mode">
+            <items>
+              <item>Спрашивать перед скачиванием и установкой</item>
+              <item>Скачивать автоматически</item>
+              <item>Только вручную</item>
+            </items>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="mode_note">
+            <property name="xalign">0</property><property name="max-width-chars">48</property>
+            <property name="wrap">1</property><style><class name="hint"/></style>
+          </object>
+        </child>
+        <child><object class="GtkSeparator"/></child>
+        <child>
+          <object class="GtkLabel" id="release_result">
+            <property name="xalign">0</property><property name="wrap">1</property>
+            <property name="max-width-chars">48</property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkProgressBar" id="release_progress"/>
+        </child>
+        <child>
+          <object class="GtkBox" id="release_decision">
+            <property name="spacing">8</property>
+            <property name="homogeneous">1</property>
+            <child>
+              <object class="GtkButton" id="release_yes">
+                <property name="label">Подтвердить</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="release_no">
+                <property name="label">Отмена</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkBox">
+            <property name="spacing">8</property>
+            <child>
+              <object class="GtkButton" id="release_later">
+                <property name="label">Позже</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="release_action">
+                <property name="hexpand">1</property><property name="label">Проверить сейчас</property>
+                <style><class name="suggested-action"/></style>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLinkButton">
+            <property name="label">История версий на GitHub</property>
+            <property name="uri">https://github.com/KodKalcor/WallpaperDesk/releases</property>
+            <property name="halign">start</property>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
   <object class="GtkWindow" id="window">
     <property name="title">WallpaperDesk</property><property name="default-width">930</property><property name="default-height">660</property><property name="window-position">center</property><property name="icon-name">wallpaperdesk</property>
     <child>
@@ -429,9 +570,27 @@
               </object>
             </child>
             <child>
-              <object class="GtkLabel">
-                <property name="label">Разработчик — KodKalcor   ·   Издатель — VARNETH INTERACTIVE</property><property name="xalign">0.5</property>
-                <style><class name="credit"/></style>
+              <object class="GtkBox">
+                <property name="spacing">12</property>
+                <child>
+                  <object class="GtkMenuButton" id="about">
+                    <property name="label">О программе</property><property name="popover">about_popup</property>
+                    <style><class name="flat"/><class name="footer"/></style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkLabel">
+                    <property name="label">Разработчик — KodKalcor   ·   Издатель — VARNETH INTERACTIVE</property>
+                    <property name="hexpand">1</property><property name="ellipsize">end</property>
+                    <style><class name="credit"/></style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkMenuButton" id="updates">
+                    <property name="label">Обновления</property><property name="popover">release_popup</property>
+                    <style><class name="flat"/><class name="footer"/></style>
+                  </object>
+                </child>
               </object>
             </child>
           </object>

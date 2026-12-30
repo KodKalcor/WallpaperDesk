@@ -1,5 +1,7 @@
 #include "gui.h"
 #include "export.h"
+#include "release.h"
+#include "settings.h"
 #include "x11.h"
 #include <gtk/gtk.h>
 #include <glib-unix.h>
@@ -15,6 +17,7 @@
 #include <strings.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -33,6 +36,8 @@ static const unsigned char theme[]={
     F(gtk_combo_box_set_active) F(gtk_combo_box_get_active) F(gtk_combo_box_text_remove) F(gtk_spin_button_set_value) \
     F(gtk_spin_button_get_value_as_int) F(gtk_spin_button_get_value) F(gtk_range_set_value) F(gtk_range_get_value) \
     F(gtk_progress_bar_set_fraction) F(gtk_popover_popdown) F(g_thread_try_new) F(g_thread_join) F(g_timeout_add) \
+    F(gtk_show_uri_on_window) F(g_filename_to_uri) F(gtk_widget_set_visible) F(g_timeout_add_seconds) \
+    F(gtk_widget_grab_focus) \
     F(gtk_toggle_button_set_active) F(gtk_toggle_button_get_active) \
     F(gtk_label_new) F(gtk_label_set_text) F(gtk_label_set_xalign) F(gtk_label_set_ellipsize) \
     F(gtk_label_set_max_width_chars) F(gtk_list_box_insert) F(gtk_list_box_get_row_at_index) \
@@ -74,6 +79,16 @@ typedef struct {
 } Export;
 
 typedef struct {
+    WdRelease job;
+    WdReleaseAction action;
+    GThread *thread;
+    atomic_bool done;
+    guint clock,timer;
+    unsigned expected;
+    bool confirming;
+} Releases;
+
+typedef struct {
     GtkBuilder *builder;
     WdOptions *o;
     const char *executable;
@@ -83,6 +98,9 @@ typedef struct {
     bool updating,paused,stopping,quitting,restart,ready;
     char *session;
     Export *render;
+    WdUserPrefs prefs;
+    guint save_prefs;
+    Releases updates;
 } Panel;
 
 #define GET(id) ui.gtk_builder_get_object(p->builder,id)
@@ -109,6 +127,20 @@ static void status(Panel *p,const char *text)
 {
     ui.gtk_label_set_text((GtkLabel *)GET("status"),text);
     ui.gtk_widget_set_tooltip_text(WIDGET("status"),text);
+}
+
+static gboolean flush_prefs(gpointer data)
+{
+    Panel *p=data;
+    p->save_prefs=0;
+    if (!wd_user_write(&p->prefs)) status(p,"Не удалось сохранить настройки");
+    return G_SOURCE_REMOVE;
+}
+
+static void save_prefs(Panel *p)
+{
+    if (p->save_prefs) ui.g_source_remove(p->save_prefs);
+    p->save_prefs=ui.g_timeout_add(450,flush_prefs,p);
 }
 
 static bool selected(Panel *p)
@@ -491,7 +523,7 @@ static void finished(GPid pid,int result,gpointer data)
     p->paused=p->stopping=p->ready=false;
     release_session(p);
     if (p->quitting) {
-        if (!p->render || !p->render->thread) ui.gtk_main_quit();
+        if ((!p->render || !p->render->thread) && !p->updates.thread) ui.gtk_main_quit();
         return;
     }
     controls(p);
@@ -604,6 +636,8 @@ error:
 static void volume(GtkRange *range,Panel *p)
 {
     unsigned char n=(unsigned char)ui.gtk_range_get_value(range);
+    p->o->volume=p->prefs.volume=n;
+    save_prefs(p);
     if (p->control>=0) {
         ssize_t ignored=send(p->control,&n,1,MSG_DONTWAIT);
         (void)ignored;
@@ -612,12 +646,16 @@ static void volume(GtkRange *range,Panel *p)
 
 static void pause_settings(GtkWidget *widget,Panel *p)
 {
-    (void)widget;
     if (p->updating) return;
     p->o->auto_pause=ui.gtk_toggle_button_get_active(AUTO_PAUSE)!=0;
     p->o->unload_seconds=ui.gtk_spin_button_get_value_as_int(UNLOAD);
     p->o->sync_hidden=ui.gtk_toggle_button_get_active(SYNC)!=0;
     p->o->fade_ms=(int)(ui.gtk_spin_button_get_value(FADE)*1000+.5);
+    if (widget==WIDGET("auto_pause")) p->prefs.auto_pause=p->o->auto_pause;
+    if (widget==WIDGET("unload_after")) p->prefs.unload_seconds=p->o->unload_seconds;
+    if (widget==WIDGET("sync_hidden")) p->prefs.sync_hidden=p->o->sync_hidden;
+    if (widget==WIDGET("fade")) p->prefs.fade_ms=p->o->fade_ms;
+    save_prefs(p);
     if (p->control>=0) {
         WdPauseSettings update={(uint16_t)p->o->auto_pause,(uint16_t)p->o->unload_seconds,
                                 (uint16_t)p->o->sync_hidden,(uint16_t)p->o->fade_ms};
@@ -675,7 +713,7 @@ static gboolean render_progress(gpointer data)
     ui.gtk_button_set_label(BUTTON("upscale"),"Апскейл");
     status(p,wd_export_message(e->result));
     render_controls(p);
-    if (p->quitting && !p->pid) ui.gtk_main_quit();
+    if (p->quitting && !p->pid && !p->updates.thread) ui.gtk_main_quit();
     return G_SOURCE_REMOVE;
 }
 
@@ -722,6 +760,205 @@ static void render_change(GtkWidget *widget,Panel *p)
     render_controls(p);
 }
 
+static void release_start(Panel *p,WdReleaseAction action);
+static void release_schedule(Panel *p);
+
+static void release_note(Panel *p,const char *text)
+{
+    ui.gtk_label_set_text((GtkLabel *)GET("release_result"),text);
+}
+
+static bool deb_package(const WdPackage *package)
+{
+    return strstr(package->name,".deb")!=nullptr;
+}
+
+static void release_controls(Panel *p)
+{
+    Releases *r=&p->updates;
+    WdRelease *job=&r->job;
+    bool busy=r->thread!=nullptr;
+    bool offer=!busy && job->state==WD_RELEASE_OFFER;
+    bool ready=!busy && job->state==WD_RELEASE_READY;
+    if (!offer && !ready) r->confirming=false;
+    ui.gtk_widget_set_sensitive(WIDGET("update_mode"),!busy && !r->confirming);
+    ui.gtk_widget_set_sensitive(WIDGET("release_action"),!r->confirming);
+    ui.gtk_widget_set_sensitive(WIDGET("release_later"),!r->confirming);
+    ui.gtk_widget_set_visible(WIDGET("release_decision"),r->confirming);
+    ui.gtk_widget_set_visible(WIDGET("release_later"),offer || ready);
+    ui.gtk_widget_set_visible(WIDGET("release_progress"),busy && r->action==WD_RELEASE_GET);
+    ui.gtk_button_set_label(BUTTON("updates"),offer || ready ? "Есть обновление" : "Обновления");
+    ui.gtk_button_set_label(BUTTON("release_action"),busy ? "Отменить" : offer ? "Скачать…" :
+        ready ? deb_package(&job->package) ? "Установить…" : "Открыть архив…" : "Проверить сейчас");
+    if (busy) {
+        release_note(p,r->action==WD_RELEASE_CHECK ? "Проверяем подписанный каталог…" :
+            r->action==WD_RELEASE_VERIFY ? "Проверяем файл перед открытием…" : "Загружаем обновление…");
+        ui.gtk_progress_bar_set_fraction((GtkProgressBar *)GET("release_progress"),0);
+    } else if (offer || ready) {
+        char text[768];
+        const char *description=wd_release_message(job->state);
+        if (r->confirming) {
+            bool deb=deb_package(&job->package);
+            description=offer ?
+                "Скачать этот файл с GitHub? После проверки файла потребуется отдельное подтверждение." :
+                deb ? "Открыть файл в менеджере пакетов Linux для установки обновления?" :
+                "Открыть проверенный архив? Для обновления закройте WallpaperDesk и замените файлы программы.";
+            ui.gtk_button_set_label(BUTTON("release_yes"),offer ? "Да, скачать" :
+                deb ? "К установке" : "Да, открыть");
+            ui.gtk_widget_grab_focus(WIDGET("release_no"));
+        }
+        snprintf(text,sizeof(text),"WallpaperDesk %s   ·   %.2f МБ\n%s\n%s",
+                job->package.version,job->package.size/1000000.,job->package.name,description);
+        release_note(p,text);
+    } else release_note(p,wd_release_message(job->state));
+}
+
+static void release_closed(GtkWidget *widget,Panel *p)
+{
+    (void)widget;
+    if (p->updates.confirming && !p->quitting) {
+        p->updates.confirming=false;
+        release_controls(p);
+    }
+}
+
+static gpointer release_worker(gpointer user)
+{
+    Releases *r=user;
+    wd_release_run(&r->job,r->action);
+    atomic_store(&r->done,true);
+    return nullptr;
+}
+
+static gboolean release_progress(gpointer user)
+{
+    Panel *p=user;
+    Releases *r=&p->updates;
+    if (!atomic_load(&r->done)) {
+        if (r->action==WD_RELEASE_GET && r->expected) {
+            double ratio=(double)atomic_load(&r->job.received)/r->expected;
+            ui.gtk_progress_bar_set_fraction((GtkProgressBar *)GET("release_progress"),ratio);
+        }
+        return G_SOURCE_CONTINUE;
+    }
+    ui.g_thread_join(r->thread);
+    r->thread=nullptr;
+    r->timer=0;
+    if (p->quitting) {
+        if (!p->pid && (!p->render || !p->render->thread)) ui.gtk_main_quit();
+        return G_SOURCE_REMOVE;
+    }
+    if (r->action==WD_RELEASE_CHECK) {
+        p->prefs.checked=time(nullptr);
+        save_prefs(p);
+        if (p->prefs.mode==WD_UPDATE_AUTO && r->job.state==WD_RELEASE_OFFER) {
+            release_start(p,WD_RELEASE_GET);
+            return G_SOURCE_REMOVE;
+        }
+    }
+    release_controls(p);
+    if (r->job.state==WD_RELEASE_VERIFIED) {
+        char *uri=ui.g_filename_to_uri(r->job.path,nullptr,nullptr);
+        bool opened=uri && ui.gtk_show_uri_on_window((GtkWindow *)WIDGET("window"),uri,GDK_CURRENT_TIME,nullptr);
+        ui.g_free(uri);
+        if (!opened) {
+            r->job.state=WD_RELEASE_READY;
+            release_controls(p);
+            release_note(p,"Откройте проверенный пакет вручную. Путь указан во всплывающей подсказке.");
+            ui.gtk_widget_set_tooltip_text(WIDGET("release_result"),r->job.path);
+            status(p,r->job.path);
+        } else {
+            const char *text=deb_package(&r->job.package) ?
+                "Завершите установку в менеджере пакетов Linux." : "Обновите файлы программы из открытого архива.";
+            release_note(p,text);
+            status(p,text);
+        }
+    }
+    release_schedule(p);
+    return G_SOURCE_REMOVE;
+}
+
+static void release_start(Panel *p,WdReleaseAction action)
+{
+    Releases *r=&p->updates;
+    if (p->quitting || r->thread) return;
+    if (r->clock) { ui.g_source_remove(r->clock); r->clock=0; }
+    r->action=action;
+    r->expected=r->job.package.size;
+    atomic_store(&r->job.cancel,false);
+    atomic_store(&r->done,false);
+    ui.gtk_widget_set_tooltip_text(WIDGET("release_result"),nullptr);
+    r->thread=ui.g_thread_try_new("updates",release_worker,r,nullptr);
+    if (r->thread) r->timer=ui.g_timeout_add(120,release_progress,p);
+    else r->job.state=WD_RELEASE_UNAVAILABLE;
+    release_controls(p);
+}
+
+static gboolean scheduled_check(gpointer user)
+{
+    Panel *p=user;
+    p->updates.clock=0;
+    if (wd_release_due(p->prefs.mode,p->prefs.checked,time(nullptr))) release_start(p,WD_RELEASE_CHECK);
+    else release_schedule(p);
+    return G_SOURCE_REMOVE;
+}
+
+static void release_schedule(Panel *p)
+{
+    Releases *r=&p->updates;
+    if (r->clock) { ui.g_source_remove(r->clock); r->clock=0; }
+    if (p->quitting || p->prefs.mode==WD_UPDATE_MANUAL || r->thread ||
+        r->job.state==WD_RELEASE_READY || r->job.state==WD_RELEASE_OFFER) return;
+    int64_t now=time(nullptr);
+    if (now<=0) return;
+    guint delay=wd_release_due(p->prefs.mode,p->prefs.checked,now) ? 20 :
+        (guint)(WD_CHECK_INTERVAL-(now-p->prefs.checked));
+    r->clock=ui.g_timeout_add_seconds(delay,scheduled_check,p);
+}
+
+static void release_mode(GtkWidget *widget,Panel *p)
+{
+    if (widget) {
+        int selected=ui.gtk_combo_box_get_active(COMBO("update_mode"));
+        if (selected<0 || selected>=WD_UPDATE_COUNT) return;
+        p->prefs.mode=(WdUpdateMode)selected;
+        save_prefs(p);
+    }
+    const char *text=p->prefs.mode==WD_UPDATE_MANUAL ?
+        "Запрос к GitHub выполняется только по кнопке «Проверить сейчас»." :
+        p->prefs.mode==WD_UPDATE_AUTO ?
+        "Проверка раз в 6 часов. Новая версия с GitHub загрузится автоматически. Установку подтвердите отдельно." :
+        "Проверка раз в 6 часов, пока открыт редактор. Скачивание с GitHub и установка потребуют двух подтверждений.";
+    ui.gtk_label_set_text((GtkLabel *)GET("mode_note"),text);
+    release_controls(p);
+    release_schedule(p);
+}
+
+static void release_clicked(GtkWidget *widget,Panel *p)
+{
+    Releases *r=&p->updates;
+    if (widget==WIDGET("about_updates")) {
+        ui.gtk_popover_popdown((GtkPopover *)GET("about_popup"));
+        ui.gtk_toggle_button_set_active((GtkToggleButton *)GET("updates"),TRUE);
+    } else if (r->thread) {
+        atomic_store(&r->job.cancel,true);
+        release_note(p,"Отменяем операцию…");
+    } else if (r->confirming) {
+        if (widget==WIDGET("release_yes")) {
+            r->confirming=false;
+            release_start(p,r->job.state==WD_RELEASE_OFFER ? WD_RELEASE_GET : WD_RELEASE_VERIFY);
+        } else release_closed(widget,p);
+    } else if (widget==WIDGET("release_later")) {
+        wd_release_clear(&r->job,false);
+        release_controls(p);
+        release_schedule(p);
+        ui.gtk_popover_popdown((GtkPopover *)GET("release_popup"));
+    } else if (r->job.state==WD_RELEASE_OFFER || r->job.state==WD_RELEASE_READY) {
+        r->confirming=true;
+        release_controls(p);
+    } else release_start(p,WD_RELEASE_CHECK);
+}
+
 static void clicked(GtkWidget *widget,Panel *p)
 {
     if (widget==WIDGET("add")) file_dialog(p,true,false);
@@ -745,19 +982,21 @@ static gboolean closing(GtkWidget *widget,GdkEvent *event,Panel *p)
     p->quitting=true;
     bool busy=p->render && p->render->thread;
     if (busy) atomic_store(&p->render->work.cancel,true);
+    if (p->updates.thread) { atomic_store(&p->updates.job.cancel,true); busy=true; }
     if (p->pid>0) stop(p);
     else if (!busy) ui.gtk_main_quit();
     return TRUE;
 }
 
-int wd_gui(const char *executable,WdOptions *initial)
+int wd_gui(int argc,char **argv,WdOptions *initial)
 {
     if (!load() || !ui.gtk_init_check(nullptr,nullptr)) {
         fputs("The editor needs GTK 3.24 and a graphical session. For CLI options use --help.\n",stderr);
         return 1;
     }
     setlocale(LC_NUMERIC,"C");
-    Panel panel={.o=initial,.executable=executable,.control=-1,.selected=-1},*p=&panel;
+    Panel panel={.o=initial,.executable=argv[0],.control=-1,.selected=-1,.prefs=wd_user_read()},*p=&panel;
+    wd_user_apply(&p->prefs,initial,argc,argv);
     p->builder=ui.gtk_builder_new_from_string((const char *)interface,sizeof(interface));
     if (!p->builder) return 1;
     GtkCssProvider *css=ui.gtk_css_provider_new();
@@ -785,6 +1024,18 @@ int wd_gui(const char *executable,WdOptions *initial)
     ui.gtk_spin_button_set_value(FADE,initial->fade_ms/1000.);
     ui.gtk_widget_show_all(WIDGET("scale_body"));
     ui.gtk_widget_show_all(WIDGET("pause_body"));
+    ui.gtk_widget_show_all(WIDGET("about_body"));
+    ui.gtk_widget_show_all(WIDGET("release_body"));
+    ui.gtk_label_set_text((GtkLabel *)GET("about_version"),"Версия " WD_VERSION "   ·   Linux   ·   C23");
+    ui.gtk_label_set_text((GtkLabel *)GET("installed"),"Установлена версия " WD_VERSION);
+    ui.gtk_combo_box_set_active(COMBO("update_mode"),p->prefs.mode);
+    CONNECT("update_mode","changed",release_mode);
+    CONNECT("release_action","clicked",release_clicked);
+    CONNECT("release_later","clicked",release_clicked);
+    CONNECT("release_yes","clicked",release_clicked);
+    CONNECT("release_no","clicked",release_clicked);
+    CONNECT("release_popup","closed",release_closed);
+    CONNECT("about_updates","clicked",release_clicked);
     pause_available(nullptr,p);
     if (initial->screen) {
         char number[16];
@@ -812,8 +1063,20 @@ int wd_gui(const char *executable,WdOptions *initial)
     redraw(p,0);
     if (mate) status(p,"MATE сохранит последнее фото на рабочем столе после выхода.");
     ui.gtk_widget_show_all(WIDGET("window"));
+    release_mode(nullptr,p);
     ui.gtk_main();
     p->updating=true;
+    if (p->save_prefs) {
+        ui.g_source_remove(p->save_prefs);
+        flush_prefs(p);
+    }
+    if (p->updates.clock) ui.g_source_remove(p->updates.clock);
+    if (p->updates.timer) ui.g_source_remove(p->updates.timer);
+    if (p->updates.thread) {
+        atomic_store(&p->updates.job.cancel,true);
+        ui.g_thread_join(p->updates.thread);
+    }
+    wd_release_clear(&p->updates.job,false);
     release_export(p->render);
     p->render=nullptr;
     ui.gtk_widget_destroy(WIDGET("window"));

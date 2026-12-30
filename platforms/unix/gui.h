@@ -2,7 +2,7 @@
 #include "options.h"
 
 #ifdef WD_GTK
-int wd_gui(const char *executable,WdOptions *initial);
+int wd_gui(int argc,char **argv,WdOptions *initial);
 #endif
 
 enum { WD_EXIT_SHELL=3 };

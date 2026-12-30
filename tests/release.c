@@ -1,6 +1,7 @@
 // Offline state-machine test. The transport and signature provider are test
 // doubles. The separate package test uses the real platform verification API.
 #include "release.h"
+#include "settings.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,6 +68,29 @@ int main(void)
     CHECK(wd_release_redirect("https://release-assets.githubusercontent.com/github-production-release-asset/1516835790/a0-5d?signature=abcd",false));
     char temp[]="/tmp/wallpaperdesk-release-XXXXXX";
     CHECK(mkdtemp(temp) && !setenv("XDG_DATA_HOME",temp,1));
+    WdUserPrefs prefs=wd_user_read();
+    CHECK(prefs.mode==WD_UPDATE_ASK && !prefs.checked && prefs.fade_ms==5000 &&
+          prefs.sync_hidden && prefs.auto_pause && prefs.volume==0);
+    prefs=(WdUserPrefs){.mode=WD_UPDATE_MANUAL,.checked=2900000000,.volume=53,.unload_seconds=1,
+                        .fade_ms=1200,.sync_hidden=false,.auto_pause=true};
+    CHECK(wd_user_write(&prefs));
+    prefs=wd_user_read();
+    CHECK(prefs.mode==WD_UPDATE_MANUAL && prefs.checked==2900000000 && prefs.volume==53 &&
+          prefs.unload_seconds==1 && prefs.fade_ms==1200 && !prefs.sync_hidden && prefs.auto_pause);
+    char *args[]={"wallpaperdesk","--gui","--verbose","--volume","0","--sync-hidden","on",
+                  "--no-auto-pause","--","--fade-ms","0"};
+    WdOptions options={.sync_hidden=true};
+    wd_user_apply(&prefs,&options,sizeof(args)/sizeof(*args),args);
+    CHECK(options.sync_hidden && !options.auto_pause && options.volume==0 && options.fade_ms==1200 &&
+          options.unload_seconds==1 && wd_user_read().volume==53);
+    char *directory=wd_folder("Settings"),*path=wd_child_path(directory,"preferences");
+    CHECK(directory && path);
+    int config=open(path,O_WRONLY|O_TRUNC);
+    CHECK(config>=0 && write(config,"WallpaperDesk/1 1",17)==17 && !close(config));
+    CHECK(wd_user_read().mode==WD_UPDATE_ASK && wd_user_read().fade_ms==5000);
+    CHECK(!unlink(path) && !rmdir(directory));
+    free(directory);
+    free(path);
     WdRelease job={};
     redirect=false;
     wd_release_run(&job,WD_RELEASE_CHECK);

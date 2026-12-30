@@ -78,8 +78,8 @@ Installed-Size: {installed}
 Maintainer: KodKalcor <47865536+KodKalcor@users.noreply.github.com>
 Homepage: https://github.com/KodKalcor/WallpaperDesk
 Depends: libc6 (>= {minimum}), libgtk-3-0t64 | libgtk-3-0 (>= 3.24), libimlib2t64 | libimlib2
-Recommends: libdbus-1-3, libx11-6, libxext6, libxinerama1, mpv, libwayland-client0, libwayland-egl1, libegl1, libmpv2 | libmpv1
-Suggests: qml6-module-qtmultimedia, plasma-workspace, xdg-desktop-portal, gstreamer1.0-x, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav
+Recommends: libdbus-1-3, libx11-6, libxext6, libxinerama1, libxcomposite1, libxrender1, ca-certificates, libcurl4t64 | libcurl4, libssl3t64 | libssl3 | libssl1.1, mpv, libwayland-client0, libwayland-egl1, libegl1, libmpv2 | libmpv1
+Suggests: ffmpeg, qml6-module-qtmultimedia, plasma-workspace, xdg-desktop-portal, gstreamer1.0-x, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav
 Description: Local photo and video wallpapers with scheduled playlists
  Set images or play a local media collection on X11 and supported Wayland
  desktops. Includes a GTK editor, command-line controls and per-step timing.

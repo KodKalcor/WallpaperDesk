@@ -8,6 +8,8 @@
 .library row { padding: 11px 9px; }
 .library row:selected { background: #235cd9; color: white; }
 button { padding: 7px 12px; border-radius: 7px; }
+button.footer { padding: 2px 6px; min-height: 22px; color: @theme_selected_bg_color; font-weight: 600; }
+button.link { padding: 2px 0; min-height: 24px; }
 button.suggested-action { background: #2563eb; color: white; border-color: #2563eb; }
 button.suggested-action:hover { background: #174fce; }
 button.suggested-action:disabled { background: alpha(#2563eb, 0.32); border-color: transparent; }
