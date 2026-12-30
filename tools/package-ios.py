@@ -13,14 +13,14 @@ privacy = "platforms/ios/PrivacyInfo.xcprivacy"
 assets = "platforms/ios/Assets.xcassets"
 icon = assets + "/AppIcon.appiconset"
 sources = {
-    "src": "core playlist deck plan",
-    "platforms/posix": "options",
-    "platforms/apple": "album native stage",
+    "src": "core playlist deck plan update",
+    "platforms/posix": "options local release",
+    "platforms/apple": "album native stage net",
     "platforms/ios": "main editor files share",
 }
 code = [f"{folder}/{name}.c" for folder, names in sources.items() for name in names.split()]
 headers = [p[:-1] + "h" for p in code if (root / (p[:-1] + "h")).exists()]
-headers += ["platforms/ios/mobile.h", "platforms/ios/Build.h"]
+headers += ["src/update_public.h", "platforms/ios/mobile.h", "platforms/ios/Build.h"]
 data = examples() | files(*code, *headers[:-1], privacy, "LICENSE", assets + "/Contents.json",
                           icon + "/Contents.json", icon + "/AppIcon.png")
 data[info] = (root / (info + ".in")).read_bytes().replace(b"@PROJECT_VERSION@", version.encode())
@@ -75,7 +75,7 @@ resources = [reference("examples", "folder"), reference(assets, "folder.assetcat
              reference(privacy, "text.xml"), reference("LICENSE", "text")]
 frameworks = [reference(f"System/Library/Frameworks/{x}.framework", "wrapper.framework", "SDKROOT")
               for x in ["Foundation", "UIKit", "UniformTypeIdentifiers", "CoreGraphics",
-                        "ImageIO", "AVFoundation", "QuartzCore"]]
+                        "ImageIO", "AVFoundation", "QuartzCore", "Security"]]
 product = add("PBXFileReference", explicitFileType="wrapper.application", includeInIndex=0,
               path="WallpaperDesk.app", sourceTree="BUILT_PRODUCTS_DIR")
 tree = group("WallpaperDesk", [group("Sources", units + includes),

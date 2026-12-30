@@ -32,7 +32,8 @@ endif()
 if(NOT WIN32)
     if(APPLE)
         add_library(wd_apple STATIC platforms/posix/options.c platforms/apple/album.c
-            platforms/apple/native.c platforms/apple/stage.c)
+            platforms/apple/native.c platforms/apple/stage.c platforms/apple/net.c
+            platforms/posix/local.c platforms/posix/release.c)
         target_include_directories(wd_apple PUBLIC platforms/posix platforms/apple)
         target_link_libraries(wd_apple PUBLIC wd_core)
         target_compile_options(wd_apple PRIVATE -Wall -Wextra -Wpedantic)
@@ -46,7 +47,7 @@ if(NOT WIN32)
             set_target_properties(wallpaperdesk PROPERTIES OUTPUT_NAME WallpaperDesk
                 MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/macos-Info.plist"
                 XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "io.github.kodkalcor.wallpaperdesk")
-            target_sources(wallpaperdesk PRIVATE platforms/posix/local.c platforms/posix/export.c)
+            target_sources(wallpaperdesk PRIVATE platforms/posix/export.c)
             target_link_libraries(wallpaperdesk PRIVATE wd_apple wd_scale)
             target_compile_options(wallpaperdesk PRIVATE -Wall -Wextra -Wpedantic)
             install(TARGETS wallpaperdesk BUNDLE DESTINATION .)
@@ -68,7 +69,7 @@ if(NOT WIN32)
                 XCODE_ATTRIBUTE_SUPPORTS_MACCATALYST NO)
             target_link_libraries(wallpaperdesk PRIVATE wd_apple "-framework UIKit"
                 "-framework UniformTypeIdentifiers" "-framework Foundation" "-framework AVFoundation"
-                "-framework QuartzCore" "-framework ImageIO" "-framework CoreGraphics")
+                "-framework QuartzCore" "-framework ImageIO" "-framework CoreGraphics" "-framework Security")
             target_compile_options(wallpaperdesk PRIVATE -Wall -Wextra -Wpedantic)
         endif()
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")

@@ -1,4 +1,5 @@
 #include "desk.h"
+#include "release.h"
 #include "export.h"
 #include <signal.h>
 #include <stddef.h>
@@ -479,6 +480,13 @@ static bool callback_class(void)
 int main(int argc,char **argv)
 {
     if (argc>1 && !strcmp(argv[1],"--upscale")) return wd_export_cli(argc,argv);
+    if (argc==2 && !strcmp(argv[1],"--check-updates")) {
+        if (!wd_apple_init()) return 1;
+        Obj pool=NEW("NSAutoreleasePool");
+        int result=wd_release_cli();
+        wd_drop(pool);
+        return result;
+    }
     wd_options_init(&mac.draft);
     wd_options_init(&mac.launch);
     mac.interactive=argc==1 || !strncmp(argv[1],"-psn_",5) || !strcmp(argv[1],"--gui");

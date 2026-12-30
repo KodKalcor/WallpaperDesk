@@ -2,15 +2,16 @@
 #include "options.h"
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
-#include <signal.h>
-#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
+#ifndef WD_IOS
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #ifdef __APPLE__
 #include <crt_externs.h>
 #define ENVIRONMENT (*_NSGetEnviron())
@@ -111,6 +112,8 @@ finish:
     if (result==WD_TOOL_OK && (!WIFEXITED(status) || WEXITSTATUS(status))) result=WD_TOOL_FAILED;
     return result;
 }
+
+#endif
 
 char *wd_child_path(const char *directory,const char *name)
 {
