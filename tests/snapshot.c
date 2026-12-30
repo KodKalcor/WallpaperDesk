@@ -35,14 +35,15 @@ int wmain(void)
     CHECK(wd_join(first,WD_PATH,folder,L"library-1.db") && wd_join(second,WD_PATH,folder,L"library-2.db"));
     HRESULT error=S_OK;
     WdStore *db=wd_store_open_result(&error);
-    CHECK(db && error==S_OK && wd_store_check(db,7));
+    CHECK(db && error==S_OK && wd_store_check(db,8));
     CHECK(GetFileAttributesW(folder)==INVALID_FILE_ATTRIBUTES);
     // Refuse unknown versions, including an unversioned nonempty database.
     RUN("PRAGMA user_version=999");
     CHECK(!wd_store_open_result(&error) && error==WD_E_NEWER_DB && wd_store_check(db,999));
     RUN("PRAGMA user_version=0");
     CHECK(!wd_store_open_result(&error) && error==WD_E_MIGRATION && wd_store_check(db,0));
-    RUN("PRAGMA wal_autocheckpoint=0; ALTER TABLE settings DROP COLUMN unload_seconds;"
+#define PREVIOUS_SETTINGS "ALTER TABLE settings DROP COLUMN fade_ms; ALTER TABLE settings DROP COLUMN update_mode;"
+    RUN("PRAGMA wal_autocheckpoint=0;" PREVIOUS_SETTINGS "ALTER TABLE settings DROP COLUMN unload_seconds;"
         "PRAGMA user_version=6; UPDATE settings SET volume=61");
     // A regular file occupies the backup directory. No write can be published.
     HANDLE marker=CreateFileW(folder,GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -55,7 +56,8 @@ int wmain(void)
     CHECK(GetFileAttributesW(first)==INVALID_FILE_ATTRIBUTES);
     RUN("DELETE FROM assignment; PRAGMA foreign_keys=ON");
     WdStore *upgraded=wd_store_open_result(&error);
-    CHECK(upgraded && error==S_OK && wd_store_check(upgraded,7));
+    CHECK(upgraded && error==S_OK && wd_store_check(upgraded,8));
+    CHECK(wd_store_prefs(upgraded).updates==WD_UPDATE_ASK && wd_store_prefs(upgraded).fade_ms==5000);
     CHECK(wd_store_prefs(upgraded).volume==61 && wd_store_prefs(upgraded).unload_seconds==30);
     wd_store_close(upgraded);
     CHECK(verify(first,6,61) && GetFileAttributesW(second)==INVALID_FILE_ATTRIBUTES);
@@ -65,22 +67,22 @@ int wmain(void)
     wd_store_close(upgraded);
     // Refresh the schema cache on the connection that predates the upgrade
     // before preparing another DDL statement on that connection.
-    CHECK(wd_store_check(db,7));
-    RUN("ALTER TABLE settings DROP COLUMN unload_seconds; PRAGMA user_version=6; UPDATE settings SET volume=62");
+    CHECK(wd_store_check(db,8));
+    RUN(PREVIOUS_SETTINGS "PRAGMA user_version=7; UPDATE settings SET volume=62");
     upgraded=wd_store_open();
-    CHECK(upgraded && wd_store_check(upgraded,7));
+    CHECK(upgraded && wd_store_check(upgraded,8));
     wd_store_close(upgraded);
-    CHECK(verify(first,6,61) && verify(second,6,62));
+    CHECK(verify(first,6,61) && verify(second,7,62));
     // Set a deterministic older timestamp even on coarse filesystems.
     HANDLE h=CreateFileW(first,FILE_WRITE_ATTRIBUTES,0,nullptr,OPEN_EXISTING,0,nullptr);
     FILETIME earlier={.dwHighDateTime=0x01d00000};
     CHECK(h!=INVALID_HANDLE_VALUE && SetFileTime(h,nullptr,nullptr,&earlier) && CloseHandle(h));
-    CHECK(wd_store_check(db,7));
-    RUN("ALTER TABLE settings DROP COLUMN unload_seconds; PRAGMA user_version=6; UPDATE settings SET volume=63");
+    CHECK(wd_store_check(db,8));
+    RUN(PREVIOUS_SETTINGS "PRAGMA user_version=7; UPDATE settings SET volume=63");
     upgraded=wd_store_open();
-    CHECK(upgraded && wd_store_check(upgraded,7));
+    CHECK(upgraded && wd_store_check(upgraded,8));
     wd_store_close(upgraded);
-    CHECK(verify(first,6,63) && verify(second,6,62));
+    CHECK(verify(first,7,63) && verify(second,7,62));
     // Force ALTER TABLE to fail after the copy was written. Roll back changes.
     RUN("PRAGMA user_version=6; UPDATE settings SET volume=64");
     CHECK(!wd_store_open_result(&error) && error==WD_E_MIGRATION && wd_store_check(db,6));

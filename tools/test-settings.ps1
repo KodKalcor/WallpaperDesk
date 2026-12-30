@@ -56,6 +56,21 @@ try {
     $s=Wait-SettingsGroup
     if ($s.fps -ne 24 -or $s.volume -ne 37 -or $s.speaker -ne 2 -or $s.pause_battery -or
         $s.unload_seconds -ne 30 -or $s.screens[1].layout -ne 'span') {throw 'Initial settings lost'}
+    if ($s.fade_ms -ne 5000 -or $s.updates -ne 'ask') {throw 'Unexpected transition or update defaults'}
+    foreach ($value in 0,500,10000,5000,3500) {
+        $s=Invoke-SettingsCommand config fade_ms $value
+        if ($s.fade_ms -ne $value) {throw 'Invalid transition reply'}
+    }
+    foreach ($mode in 'auto','ask','manual') {
+        $s=Invoke-SettingsCommand config updates $mode
+        if ($s.updates -ne $mode) {throw 'Invalid update mode'}
+    }
+    foreach ($invalid in '-1','10001','3s','bad','9999999999999999999999999999999') {
+        & $ctl config fade_ms $invalid *> $null
+        if (!$LASTEXITCODE) {throw "Accepted invalid transition $invalid"}
+    }
+    & $ctl config updates invalid *> $null
+    if (!$LASTEXITCODE) {throw 'Accepted invalid update mode'}
     Invoke-SettingsCommand profile apply $profile | Out-Null
     $null=Wait-SettingsGroup
     foreach ($value in 1,77,3600,'never') {
@@ -74,8 +89,9 @@ try {
     Invoke-SettingsCommand start | Out-Null
     $s=Wait-SettingsGroup
     if ($s.unload_seconds -ne 0 -or $s.volume -ne 37 -or $s.pause_battery) {throw 'Restart lost preferences'}
+    if ($s.fade_ms -ne 3500 -or $s.updates -ne 'manual') {throw 'Restart lost transition or update mode'}
     Stop-SettingsController
-    if ($PreviousBuild -and $from -eq '0.4.0') {
+    if ($PreviousBuild -and $from -in '0.4.0','0.5.0') {
         $copies=@(Get-ChildItem -LiteralPath "$dir/backup" -File)
         if ($copies.Count -ne 1 -or $copies[0].Name -ne 'library-1.db') {throw 'Unexpected backup'}
         $env:WALLPAPERDESK_TEST_DIR=(New-Item -ItemType Directory -Path "$dir/restore").FullName

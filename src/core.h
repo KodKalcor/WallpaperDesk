@@ -11,6 +11,7 @@ enum { WD_MAX_OUTPUTS = 8, WD_PATH = 32768, WD_DISPLAY = 256,
 enum { WD_FADE_DEFAULT = 5000, WD_FADE_MAX = 10000, WD_FADE_MANUAL = 300,
        WD_PREROLL_MS = 750, WD_UNITY = 65536 };
 typedef enum { WD_PHOTO, WD_VIDEO } WdKind;
+typedef enum { WD_UPDATE_ASK, WD_UPDATE_AUTO, WD_UPDATE_MANUAL, WD_UPDATE_COUNT } WdUpdateMode;
 typedef enum { WD_SOUND_OFF, WD_SOUND_OPENING, WD_SOUND_PLAYING, WD_SOUND_MISSING, WD_SOUND_ERROR } WdSound;
 typedef enum { WD_GPU_DISPLAY, WD_GPU_POWER, WD_GPU_SPEED } WdGpuMode;
 typedef enum { WD_COVER, WD_CONTAIN, WD_STRETCH, WD_CENTER, WD_FIT_COUNT } WdFit;
@@ -35,6 +36,8 @@ typedef struct {
     bool sound;
     unsigned volume, speaker;
     unsigned unload_seconds; // Zero disables timed release during automatic pauses.
+    unsigned fade_ms;
+    WdUpdateMode updates;
 } WdSettings;
 typedef struct {
     WdKind kind;

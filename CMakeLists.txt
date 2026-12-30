@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(WallpaperDesk VERSION 0.5.0 LANGUAGES C)
+project(WallpaperDesk VERSION 0.6.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)

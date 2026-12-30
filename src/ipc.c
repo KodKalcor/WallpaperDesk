@@ -3,7 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-enum { VERSION=0x57440109, HEADER=16, FIELDS=34, LABEL_WORDS=32,
+enum { VERSION=0x5744010a, HEADER=16, FIELDS=34, LABEL_WORDS=32,
        ROW=FIELDS+LABEL_WORDS, REPLY=HEADER+ROW*WD_MAX_OUTPUTS, TIMEOUT=2000 };
 typedef uint64_t Word;
 typedef enum { CONNECT, READ_REQUEST, WRITE_REPLY, ACK, RESET } Phase;
@@ -24,7 +24,8 @@ bool wd_command_valid(const WdCommand *c)
         (unsigned)c->manual>WD_UNLOAD || (unsigned)c->asset.fit>=WD_FIT_COUNT ||
         c->asset.matte>0xffffff || (unsigned)c->prefs.preset>WD_CUSTOM ||
         (unsigned)c->prefs.gpu>WD_GPU_SPEED || c->prefs.volume>100 || c->prefs.speaker>=WD_MAX_OUTPUTS ||
-        c->prefs.unload_seconds>WD_UNLOAD_MAX) return false;
+        c->prefs.unload_seconds>WD_UNLOAD_MAX || c->prefs.fade_ms>WD_FADE_MAX ||
+        (unsigned)c->prefs.updates>=WD_UPDATE_COUNT) return false;
     if ((c->op==WD_SET || c->op==WD_PLAY_LIST || c->op==WD_PROFILE) && c->asset.id<=0) return false;
     if (c->op==WD_GROUP) {
         if ((unsigned)c->layout>WD_SPAN || !c->members || c->members>=(1u<<WD_MAX_OUTPUTS) ||
@@ -39,13 +40,15 @@ static Word options(WdSettings s)
 {
     return (unsigned)s.preset | ((Word)(unsigned)s.fps<<8) | ((Word)s.pause_covered<<16) |
         ((Word)s.pause_battery<<17) | ((Word)s.autostart<<18) | ((Word)s.gpu<<19) | ((Word)s.sound<<21) |
-        ((Word)s.volume<<22) | ((Word)s.speaker<<29) | ((Word)s.unload_seconds<<32);
+        ((Word)s.volume<<22) | ((Word)s.speaker<<29) | ((Word)s.unload_seconds<<32) |
+        ((Word)s.fade_ms<<44) | ((Word)s.updates<<58);
 }
 static WdSettings settings(Word value)
 {
     return (WdSettings){(WdPreset)(value&255),(int)((value>>8)&255),
         (value&0x10000)!=0,(value&0x20000)!=0,(value&0x40000)!=0,(WdGpuMode)((value>>19)&3),
-        (value&0x200000)!=0,(unsigned)((value>>22)&127),(unsigned)((value>>29)&7),(unsigned)(value>>32)};
+        (value&0x200000)!=0,(unsigned)((value>>22)&127),(unsigned)((value>>29)&7),
+        (unsigned)((value>>32)&4095),(unsigned)((value>>44)&16383),(WdUpdateMode)(value>>58)};
 }
 
 static bool decode(const Word *w,WdCommand *c)
@@ -124,7 +127,8 @@ static void encode(Word *w,const WdStatus *s)
 
 static HRESULT unpack(const Word *w,WdStatus *s)
 {
-    if (w[0]!=VERSION || w[6]>WD_MAX_OUTPUTS || w[2]>WD_UNLOAD || w[7]>INT_MAX || (w[3]>>32)>WD_UNLOAD_MAX ||
+    if (w[0]!=VERSION || w[6]>WD_MAX_OUTPUTS || w[2]>WD_UNLOAD || w[7]>INT_MAX ||
+        !wd_command_valid(&(WdCommand){.prefs=settings(w[3])}) ||
         w[12]>INT64_MAX || w[13]>INT64_MAX || w[14]>UINT_MAX || w[15]>1)
         return WD_E_OFFLINE;
     if (!s) return (HRESULT)w[1];

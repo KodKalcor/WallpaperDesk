@@ -1,4 +1,4 @@
-"""Race Windows command-line clients against an isolated schema 6 upgrade."""
+"""Race Windows command-line clients against an isolated schema 7 upgrade."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -41,9 +41,10 @@ def run(ctl, repeats):
     command(ctl, root, "playlist", "create", "Смена дня", "loop")
     template = root / "library.db"
     with closing(sqlite3.connect(template)) as db:
-        db.executescript("PRAGMA journal_mode=DELETE; ALTER TABLE settings DROP COLUMN unload_seconds;"
-                         "UPDATE settings SET volume=61; PRAGMA user_version=6;")
-    verify(template, 6)
+        db.executescript("PRAGMA journal_mode=DELETE; ALTER TABLE settings DROP COLUMN fade_ms;"
+                         "ALTER TABLE settings DROP COLUMN update_mode;"
+                         "UPDATE settings SET volume=61; PRAGMA user_version=7;")
+    verify(template, 7)
     with ThreadPoolExecutor(max_workers=8) as pool:
         for index in range(repeats):
             folder = root / str(index)
@@ -61,8 +62,8 @@ def run(ctl, repeats):
             copies = list((folder / "backup").iterdir())
             if len(copies) != 1:
                 raise RuntimeError(f"Expected one snapshot, got {copies}")
-            verify(copies[0], 6)
-            verify(folder / "library.db", 7)
+            verify(copies[0], 7)
+            verify(folder / "library.db", 8)
     print(f"{repeats * 8} clients, {repeats} simultaneous upgrades, one valid snapshot each")
 
 

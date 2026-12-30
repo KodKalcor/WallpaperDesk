@@ -35,6 +35,7 @@ static int usage(int error)
           "  wdctl config preset balanced|eco|game|custom\n"
           "  wdctl config covered|battery|autostart|sound on|off\n"
           "  wdctl config unload_after 1..3600|never\n"
+          "  wdctl config fade_ms 0..10000 | config updates ask|auto|manual\n"
           "  wdctl config volume 0..100 | config speaker SCREEN | mute on|off\n"
           "Screen numbers begin at 1. Add and list also work while the app is closed.\n",f);
     return error;
@@ -69,16 +70,19 @@ static void status(const WdStatus *s)
     const char *layouts[]={"single","duplicate","span"};
     const char *audio[]={"off","opening","playing","no_track","error"};
     const char *modes[]={"auto","pause","unload"};
+    const char *updates[]={"ask","auto","manual"};
     const char *presets[]={"balanced","eco","game","custom"};
     printf("{\"version\":\"%s\",\"pid\":%lu,\"mode\":\"%s\",\"safe\":%d,\"locked\":%d,"
            "\"battery\":%d,\"preset\":\"%s\",\"fps\":%d,\"limit\":%d,\"pause_covered\":%d,"
            "\"pause_battery\":%d,\"unload_seconds\":%u,\"autostart\":%d,\"gpu\":\"%s\",\"detected\":%d,"
+           "\"fade_ms\":%u,\"updates\":\"%s\","
            "\"sound\":%d,\"volume\":%u,\"speaker\":%u,\"switching\":%u,\"temporary_profile\":%lld,"
            "\"rule_id\":%lld,\"key_conflicts\":%u,\"deferred\":%d,\"screens\":[",
         WD_VERSION,s->pid,modes[s->manual],s->safe,s->locked,s->battery,
         (unsigned)s->prefs.preset<WD_LEN(presets) ? presets[s->prefs.preset] : "unknown",
         s->prefs.fps,wd_limit(s->prefs),s->prefs.pause_covered,s->prefs.pause_battery,s->prefs.unload_seconds,
         s->prefs.autostart,(unsigned)s->prefs.gpu<WD_LEN(policies) ? policies[s->prefs.gpu] : "unknown",s->total,
+        s->prefs.fade_ms,updates[s->prefs.updates],
         s->prefs.sound,s->prefs.volume,s->prefs.speaker+1,s->switching,s->temporary,
         s->rule_id,s->key_conflicts,s->deferred);
     for (int i=0;i<s->count;i++) {
@@ -615,6 +619,15 @@ static int run(int argc,WCHAR **args)
             int64_t n=!wcscmp(args[3],L"never") ? 0 : number(args[3]);
             if (n<0 || n>WD_UNLOAD_MAX) return usage(2);
             c.prefs.unload_seconds=(unsigned)n;
+        } else if (!wcscmp(args[2],L"fade_ms")) {
+            int64_t n=!wcscmp(args[3],L"0") ? 0 : number(args[3]);
+            if (n<0 || n>WD_FADE_MAX) return usage(2);
+            c.prefs.fade_ms=(unsigned)n;
+        } else if (!wcscmp(args[2],L"updates")) {
+            const WCHAR *modes[]={L"ask",L"auto",L"manual"};
+            int mode=index_of(args[3],modes,WD_LEN(modes));
+            if (mode<0) return usage(2);
+            c.prefs.updates=(WdUpdateMode)mode;
         } else if (!wcscmp(args[2],L"fps")) {
             int64_t n=number(args[3]);
             if (n>60 || !wd_fps_valid((int)n)) return usage(2);

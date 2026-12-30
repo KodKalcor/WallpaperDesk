@@ -119,7 +119,8 @@ bool wd_covers(WdRect w, WdRect a)
 WdSettings wd_defaults(void)
 {
     return (WdSettings){.preset=WD_BALANCE,.fps=30,.pause_covered=true,.pause_battery=true,
-                        .volume=25,.unload_seconds=WD_UNLOAD_DEFAULT};
+                        .volume=25,.unload_seconds=WD_UNLOAD_DEFAULT,
+                        .fade_ms=WD_FADE_DEFAULT,.updates=WD_UPDATE_ASK};
 }
 
 bool wd_fps_valid(int fps)
