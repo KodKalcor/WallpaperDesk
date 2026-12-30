@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 enum { WD_MAX_OUTPUTS = 8, WD_PATH = 32768, WD_DISPLAY = 256,
-       WD_TITLE = 520, WD_HOLD_MS = 30000, WD_RETRY_MS = 5000 };
+       WD_TITLE = 520, WD_UNLOAD_DEFAULT = 30, WD_UNLOAD_MAX = 3600, WD_RETRY_MS = 5000 };
 typedef enum { WD_PHOTO, WD_VIDEO } WdKind;
 typedef enum { WD_SOUND_OFF, WD_SOUND_OPENING, WD_SOUND_PLAYING, WD_SOUND_MISSING, WD_SOUND_ERROR } WdSound;
 typedef enum { WD_GPU_DISPLAY, WD_GPU_POWER, WD_GPU_SPEED } WdGpuMode;
@@ -32,6 +32,7 @@ typedef struct {
     WdGpuMode gpu;
     bool sound;
     unsigned volume, speaker;
+    unsigned unload_seconds; // Zero disables timed release during automatic pauses.
 } WdSettings;
 typedef struct {
     WdKind kind;

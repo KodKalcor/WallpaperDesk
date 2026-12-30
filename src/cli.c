@@ -34,6 +34,7 @@ static int usage(int error)
           "  wdctl config fps 15|24|30|60\n"
           "  wdctl config preset balanced|eco|game|custom\n"
           "  wdctl config covered|battery|autostart|sound on|off\n"
+          "  wdctl config unload_after 1..3600|never\n"
           "  wdctl config volume 0..100 | config speaker SCREEN | mute on|off\n"
           "Screen numbers begin at 1. Add and list also work while the app is closed.\n",f);
     return error;
@@ -71,12 +72,12 @@ static void status(const WdStatus *s)
     const char *presets[]={"balanced","eco","game","custom"};
     printf("{\"version\":\"%s\",\"pid\":%lu,\"mode\":\"%s\",\"safe\":%d,\"locked\":%d,"
            "\"battery\":%d,\"preset\":\"%s\",\"fps\":%d,\"limit\":%d,\"pause_covered\":%d,"
-           "\"pause_battery\":%d,\"autostart\":%d,\"gpu\":\"%s\",\"detected\":%d,"
+           "\"pause_battery\":%d,\"unload_seconds\":%u,\"autostart\":%d,\"gpu\":\"%s\",\"detected\":%d,"
            "\"sound\":%d,\"volume\":%u,\"speaker\":%u,\"switching\":%u,\"temporary_profile\":%lld,"
            "\"rule_id\":%lld,\"key_conflicts\":%u,\"deferred\":%d,\"screens\":[",
         WD_VERSION,s->pid,modes[s->manual],s->safe,s->locked,s->battery,
         (unsigned)s->prefs.preset<WD_LEN(presets) ? presets[s->prefs.preset] : "unknown",
-        s->prefs.fps,wd_limit(s->prefs),s->prefs.pause_covered,s->prefs.pause_battery,
+        s->prefs.fps,wd_limit(s->prefs),s->prefs.pause_covered,s->prefs.pause_battery,s->prefs.unload_seconds,
         s->prefs.autostart,(unsigned)s->prefs.gpu<WD_LEN(policies) ? policies[s->prefs.gpu] : "unknown",s->total,
         s->prefs.sound,s->prefs.volume,s->prefs.speaker+1,s->switching,s->temporary,
         s->rule_id,s->key_conflicts,s->deferred);
@@ -606,6 +607,10 @@ static int run(int argc,WCHAR **args)
             int64_t n=number(args[3]);
             if (n<1 || n>s.count) return usage(2);
             c.prefs.speaker=(unsigned)n-1;
+        } else if (!wcscmp(args[2],L"unload_after")) {
+            int64_t n=!wcscmp(args[3],L"never") ? 0 : number(args[3]);
+            if (n<0 || n>WD_UNLOAD_MAX) return usage(2);
+            c.prefs.unload_seconds=(unsigned)n;
         } else if (!wcscmp(args[2],L"fps")) {
             int64_t n=number(args[3]);
             if (n>60 || !wd_fps_valid((int)n)) return usage(2);

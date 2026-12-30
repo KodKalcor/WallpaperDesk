@@ -99,12 +99,19 @@ int wmain(void)
     CHECK(wd_store_assignment(db,L"DISPLAY-a").id==1 && wd_store_assignment(db,L"b").id==0);
     WdSettings options=wd_defaults();
     CHECK(wd_store_prefs(db).gpu==WD_GPU_DISPLAY);
+    CHECK(wd_store_prefs(db).unload_seconds==WD_UNLOAD_DEFAULT);
     options.gpu=WD_GPU_SPEED;
     options.sound=true;
     options.volume=73;
     options.speaker=2;
     options.fps=24;
+    options.unload_seconds=0;
+    CHECK(wd_store_settings(db,options)==S_OK && !wd_store_prefs(other).unload_seconds);
+    options.unload_seconds=3600;
     CHECK(wd_store_settings(db,options)==S_OK);
+    options.unload_seconds=3601;
+    CHECK(FAILED(wd_store_settings(other,options)));
+    options.unload_seconds=30;
     options.volume=101;
     CHECK(FAILED(wd_store_settings(other,options)));
     options.volume=0;
@@ -117,6 +124,7 @@ int wmain(void)
     wd_store_close(db);
     db=wd_store_open();
     CHECK(db && wd_store_prefs(db).fps==24 && wd_store_prefs(db).gpu==WD_GPU_SPEED);
+    CHECK(wd_store_prefs(db).unload_seconds==3600);
     CHECK(wd_store_prefs(db).volume==73 && wd_store_prefs(db).sound && wd_store_prefs(db).speaker==2);
     CHECK(wd_store_assignment(db,L"display-a").matte==0x765432);
     WdCatalog list;

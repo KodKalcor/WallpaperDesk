@@ -118,7 +118,8 @@ bool wd_covers(WdRect w, WdRect a)
 
 WdSettings wd_defaults(void)
 {
-    return (WdSettings){.preset=WD_BALANCE,.fps=30,.pause_covered=true,.pause_battery=true,.volume=25};
+    return (WdSettings){.preset=WD_BALANCE,.fps=30,.pause_covered=true,.pause_battery=true,
+                        .volume=25,.unload_seconds=WD_UNLOAD_DEFAULT};
 }
 
 bool wd_fps_valid(int fps)
@@ -146,14 +147,15 @@ WdDecision wd_decide(const WdFacts *f, uint64_t now, uint64_t deadline)
     bool power = f->saver || (f->battery && f->prefs.pause_battery);
     bool hidden = f->covered && f->prefs.pause_covered && f->rule != WD_RULE_CONTINUE;
     bool paused = f->rule == WD_RULE_PAUSE;
-    if (f->kind == WD_VIDEO && (power || hidden || paused)) {
-        if (!deadline) deadline = now + WD_HOLD_MS;
-        WdReason r = power ? WD_POWER : paused ? WD_APPLICATION : WD_COVERED;
-        if ((eco && hidden) || now >= deadline)
-            return (WdDecision){WD_RELEASE, r, deadline};
-        return (WdDecision){WD_HOLD, f->manual == WD_PAUSE ? WD_MANUAL : r, deadline};
-    }
+    if (f->kind == WD_VIDEO && eco && hidden)
+        return (WdDecision){WD_RELEASE, power ? WD_POWER : paused ? WD_APPLICATION : WD_COVERED, 0};
     if (f->manual == WD_PAUSE) return (WdDecision){WD_HOLD, WD_MANUAL, 0};
+    if (f->kind == WD_VIDEO && (power || hidden || paused)) {
+        WdReason r = power ? WD_POWER : paused ? WD_APPLICATION : WD_COVERED;
+        if (!f->prefs.unload_seconds) return (WdDecision){WD_HOLD, r, 0};
+        if (!deadline) deadline = now + 1000ULL * f->prefs.unload_seconds;
+        return (WdDecision){now >= deadline ? WD_RELEASE : WD_HOLD, r, deadline};
+    }
     if (paused) return (WdDecision){WD_HOLD, WD_APPLICATION, 0};
     return (WdDecision){WD_RUN, WD_OK, 0};
 }

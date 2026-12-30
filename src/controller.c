@@ -600,6 +600,12 @@ static HRESULT execute(const WdCommand *c)
         HRESULT hr=wd_store_settings(app.db,c->prefs);
         if (SUCCEEDED(hr)) {
             bool migrate=c->prefs.gpu!=app.prefs.gpu;
+            if (c->prefs.unload_seconds!=app.prefs.unload_seconds) {
+                for (int j=0;j<app.count;j++) {
+                    app.links[j].decision.deadline=0;
+                    if (app.change) app.change->links[j].decision.deadline=0;
+                }
+            }
             if (app.prefs.sound && (!c->prefs.sound || app.prefs.speaker!=c->prefs.speaker) &&
                 app.prefs.speaker<(unsigned)app.count)
                 wd_child_volume(&app.slots[app.links[app.prefs.speaker].owner].player,0);

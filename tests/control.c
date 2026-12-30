@@ -45,7 +45,20 @@ static bool photo(WCHAR *dir,const WCHAR *leaf,COLORREF color)
     return ok;
 }
 
-int wmain(void)
+static int64_t movie(const WCHAR *path)
+{
+    WdSource *s=calloc(1,sizeof(*s));
+    WdPoster *p=calloc(1,sizeof(*p));
+    bool ok=s && p && GetFullPathNameW(path,WD_PATH,s->path,nullptr) &&
+        wd_probe_source(app.job,s,p,nullptr)==S_OK && s->kind==WD_VIDEO &&
+        wd_store_add(app.db,s,p,0)==S_OK;
+    int64_t id=ok ? s->id : 0;
+    free(p);
+    free(s);
+    return id;
+}
+
+int wmain(int argc,WCHAR **argv)
 {
     wd_initialize();
     if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 1;
@@ -203,6 +216,52 @@ int wmain(void)
     for (int i=0;i<5;i++) { wd_refresh(); CHECK(!app.change && app.profile_failed); }
     wd_rule_select(nullptr,0);
     CHECK(!app.profile_failed);
+    if (argc==2) {
+        int64_t video=movie(argv[1]);
+        CHECK(video>0);
+        WdCommand prefs={.op=WD_PREFS,.prefs=app.prefs};
+        prefs.prefs.unload_seconds=1;
+        prefs.prefs.sound=false;
+        CHECK(dispatch(prefs,nullptr));
+        CHECK(dispatch((WdCommand){.op=WD_GROUP,.members=7,.layout=WD_SPAN,.asset={.id=video}},nullptr));
+        CHECK(wait_for(0,video,7));
+        Slot *s=&app.slots[0];
+        HANDLE process=s->player.process;
+        wd_rule_select(L"C:\\Programs\\Example.exe",3);
+        wd_refresh();
+        CHECK(s->decision.action==WD_RUN && s->decision.deadline);
+        Sleep(1050);
+        wd_refresh();
+        for (int i=0;i<100 && s->player.shared && s->player.shared->attached!=4;i++) Sleep(10);
+        CHECK(s->player.process==process && s->player.shared->attached==4 && !s->decision.deadline);
+        // The last visible output becomes covered. Timed release is
+        // disabled while the reader is still resident, then re-enabled.
+        app.covered[2]=true;
+        wd_refresh();
+        CHECK(s->decision.action==WD_HOLD && s->decision.deadline);
+        prefs.prefs.unload_seconds=0;
+        CHECK(dispatch(prefs,nullptr) && !s->decision.deadline);
+        Sleep(1050);
+        wd_refresh();
+        CHECK(s->player.process==process && s->player.shared->state==WD_FROZEN);
+        prefs.prefs.unload_seconds=1;
+        CHECK(dispatch(prefs,nullptr) && s->decision.deadline);
+        CHECK(dispatch((WdCommand){.op=WD_GLOBAL,.manual=WD_PAUSE},nullptr) && !s->decision.deadline);
+        Sleep(1050);
+        wd_refresh();
+        CHECK(s->player.process==process && s->decision.reason==WD_MANUAL);
+        CHECK(dispatch((WdCommand){.op=WD_GLOBAL,.manual=WD_AUTO},nullptr) && s->decision.deadline);
+        int64_t saved=s->player.shared->position;
+        CHECK(saved>0);
+        Sleep(1050);
+        wd_refresh();
+        CHECK(!s->player.process && !s->decision.deadline && s->resume_at==saved);
+        app.covered[2]=false;
+        wd_rule_select(nullptr,0);
+        CHECK(wait_for(0,video,7));
+        CHECK(llabs(s->player.shared->first_position-saved)<=WD_MS_100NS && !s->resume_at);
+        puts("Video delay, manual pause, hidden panel release and group restore OK");
+    }
     result=0;
 cleanup:
     wd_controls_close();

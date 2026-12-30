@@ -1,0 +1,85 @@
+#Requires -Version 7.4
+[CmdletBinding()]
+param([string]$Build='out\x64',[string]$PreviousBuild)
+
+$ErrorActionPreference='Stop'
+$root=(Resolve-Path "$PSScriptRoot/..").Path
+$target=(Resolve-Path "$Build/wdctl.exe").Path
+$ctl=if ($PreviousBuild) {(Resolve-Path "$PreviousBuild/wdctl.exe").Path} else {$target}
+$dir=(New-Item -ItemType Directory -Path "$root/out/settings-$([guid]::NewGuid())").FullName
+$previous=$env:WALLPAPERDESK_TEST_DIR
+$count=$env:WALLPAPERDESK_TEST_OUTPUTS
+$env:WALLPAPERDESK_TEST_DIR=$dir
+$env:WALLPAPERDESK_TEST_OUTPUTS='2'
+$finished=$false
+
+function Invoke-SettingsCommand {
+    $reply=& $ctl @args
+    if ($LASTEXITCODE) {throw "wdctl command failed $args"}
+    $reply | ConvertFrom-Json
+}
+function Wait-SettingsGroup {
+    $limit=[DateTime]::UtcNow.AddSeconds(12)
+    do {
+        $state=Invoke-SettingsCommand status
+        $s=$state.screens[0]
+        if (!$state.switching -and !$s.pending -and $s.pid -and $s.pid -eq $state.screens[1].pid -and
+            $s.playlist -eq $album -and $s.asset -eq $photo -and $s.position -eq 1) {return $state}
+        Start-Sleep -Milliseconds 50
+    } while ([DateTime]::UtcNow -lt $limit)
+    throw 'Group and playlist settings were not restored'
+}
+function Stop-SettingsController {
+    $process=Get-Process -Id (Invoke-SettingsCommand status).pid
+    Invoke-SettingsCommand quit | Out-Null
+    if (!$process.WaitForExit(5000)) {throw 'Controller did not stop'}
+}
+
+try {
+    $photo=(Invoke-SettingsCommand add "$root/examples/Горное озеро.png").id
+    $coast=(Invoke-SettingsCommand add "$root/examples/Морской ветер.png").id
+    $album=(Invoke-SettingsCommand playlist create 'Озеро и море' loop).id
+    Invoke-SettingsCommand playlist add $album $photo 180 cover | Out-Null
+    Invoke-SettingsCommand playlist add $album $coast 180 contain | Out-Null
+    $from=(Invoke-SettingsCommand start).version
+    Invoke-SettingsCommand config fps 24 | Out-Null
+    Invoke-SettingsCommand config volume 37 | Out-Null
+    Invoke-SettingsCommand config speaker 2 | Out-Null
+    Invoke-SettingsCommand config battery off | Out-Null
+    Invoke-SettingsCommand group span all playlist $album | Out-Null
+    $null=Wait-SettingsGroup
+    $profile=(Invoke-SettingsCommand profile save 'Вместе').id
+    Stop-SettingsController
+    $ctl=$target
+    $to=(Invoke-SettingsCommand start).version
+    $s=Wait-SettingsGroup
+    if ($s.fps -ne 24 -or $s.volume -ne 37 -or $s.speaker -ne 2 -or $s.pause_battery -or
+        $s.unload_seconds -ne 30 -or $s.screens[1].layout -ne 'span') {throw 'Initial settings lost'}
+    Invoke-SettingsCommand profile apply $profile | Out-Null
+    $null=Wait-SettingsGroup
+    foreach ($value in 1,77,3600,'never') {
+        $expected=if ($value -eq 'never') {0} else {$value}
+        Invoke-SettingsCommand config unload_after $value | Out-Null
+        $s=Invoke-SettingsCommand status
+        if ($s.unload_seconds -ne $expected -or $s.speaker -ne 2 -or $s.volume -ne 37) {
+            throw "Could not set $value"
+        }
+    }
+    foreach ($invalid in '0','-1','3601','1s','on','9999999999999999999999999999999') {
+        & $ctl config unload_after $invalid *> $null
+        if (!$LASTEXITCODE) {throw "Accepted invalid delay $invalid"}
+    }
+    Stop-SettingsController
+    Invoke-SettingsCommand start | Out-Null
+    $s=Wait-SettingsGroup
+    if ($s.unload_seconds -ne 0 -or $s.volume -ne 37 -or $s.pause_battery) {throw 'Restart lost preferences'}
+    Stop-SettingsController
+    $finished=$true
+    Write-Output "Settings $from -> $to, group, profile, playlist and release delay OK"
+    Write-Output "Test data $dir"
+} finally {
+    try { if (!$finished) {& $ctl quit *> $null} } finally {
+        $env:WALLPAPERDESK_TEST_DIR=$previous
+        $env:WALLPAPERDESK_TEST_OUTPUTS=$count
+    }
+}

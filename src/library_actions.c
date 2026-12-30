@@ -400,12 +400,37 @@ static void selected_option(HMENU menu,int id,const WCHAR *label,bool checked)
     AppendMenuW(menu,MF_STRING|(checked ? MF_CHECKED : 0),id,label);
 }
 
+static const unsigned delays[]={1,5,15,30,60,120,300,600,1800,3600,0};
+static_assert(UI_UNLOAD_DELAY+WD_LEN(delays)<=UI_PLAYLISTS);
+
+void ui_delay_text(WCHAR *text,size_t cap,unsigned seconds)
+{
+    if (!seconds) wd_copy(text,cap,L"Не выгружать");
+    else if (!(seconds%60)) swprintf(text,cap,L"Через %u мин",seconds/60);
+    else swprintf(text,cap,L"Через %u с",seconds);
+}
+
 void ui_menu(Library *ui,int id)
 {
     HMENU menu=CreatePopupMenu();
     if (!menu) return;
     WdItem *v=wd_selected(ui);
     switch (id) {
+    case UI_UNLOAD_AFTER: {
+        WCHAR text[32];
+        bool listed=false;
+        for (int i=0;i<(int)WD_LEN(delays);i++) {
+            bool selected=delays[i]==ui->status.prefs.unload_seconds;
+            listed|=selected;
+            ui_delay_text(text,WD_LEN(text),delays[i]);
+            selected_option(menu,UI_UNLOAD_DELAY+i,text,selected);
+        }
+        if (!listed) {
+            ui_delay_text(text,WD_LEN(text),ui->status.prefs.unload_seconds);
+            AppendMenuW(menu,MF_STRING|MF_CHECKED|MF_DISABLED,0,text);
+        }
+        break;
+    }
     case UI_VOLUME:
         for (int i=0;i<=10;i++) {
             WCHAR text[18];
@@ -507,6 +532,8 @@ void ui_set_volume(Library *ui,int volume)
 static void set_prefs(Library *ui,int id)
 {
     WdSettings options=ui->status.prefs;
+    if (id>=UI_UNLOAD_DELAY && id<UI_UNLOAD_DELAY+(int)WD_LEN(delays))
+        options.unload_seconds=delays[id-UI_UNLOAD_DELAY];
     if (id==UI_SOUND) options.sound=!options.sound;
     if (id>=UI_SPEAKER_ID && id<UI_SPEAKER_ID+ui->status.count)
         options.speaker=(unsigned)(id-UI_SPEAKER_ID);
@@ -615,6 +642,7 @@ void ui_activate(Library *ui,int id)
     else if (id>=UI_AVAILABLE && id<UI_AVAILABLE+3) { ui->access=id-UI_AVAILABLE; filter=true; }
     else if (id>=UI_VOLUME_LEVEL && id<=UI_VOLUME_LEVEL+10) ui_set_volume(ui,(id-UI_VOLUME_LEVEL)*10);
     else if (id>=UI_SPEAKER_ID && id<UI_SPEAKER_ID+ui->status.count) set_prefs(ui,id);
+    else if (id>=UI_UNLOAD_DELAY && id<UI_UNLOAD_DELAY+(int)WD_LEN(delays)) set_prefs(ui,id);
     else if ((id>=UI_PRESET && id<UI_PRESET+4) || (id>=UI_FPS && id<UI_FPS+4) ||
              (id>=UI_GPU && id<UI_GPU+3)) set_prefs(ui,id);
     else switch (id) {
@@ -647,6 +675,7 @@ void ui_activate(Library *ui,int id)
     case UI_PHOTOS:
     case UI_VIDEOS: ui->kind=id-UI_ALL; filter=true; break;
     case UI_FAV_ONLY: ui->favorites=!ui->favorites; filter=true; break;
+    case UI_UNLOAD_AFTER:
     case UI_VOLUME:
     case UI_SPEAKER:
     case UI_MODE:

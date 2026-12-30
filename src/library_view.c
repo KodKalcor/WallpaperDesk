@@ -465,7 +465,7 @@ static void settings_view(Library *ui,int bottom)
     int width=ui->width>950 ? 880 : ui->width-48;
     int x=(ui->width-width)/2;
     int area=bottom-60;
-    int height=small ? 1027 : 913;
+    int height=small ? 1086 : 972;
     int max=height-area;
     if (max<0) max=0;
     ui->settings_max=max;
@@ -502,7 +502,7 @@ static void settings_view(Library *ui,int bottom)
         action(ui,UI_PRESET+i,r,modes[i]);
     }
     y+=small ? 221 : 108;
-    WdRect block=BOX(x,y,width,236);
+    WdRect block=BOX(x,y,width,295);
     wd_fill(c,block,12,p.panel);
     wd_border(c,block,12,p.line,1);
     wd_glyph(c,BOX(x+16,y,26,60),MONITOR,17,p.muted);
@@ -540,7 +540,15 @@ static void settings_view(Library *ui,int bottom)
         wd_text(c,r,devices[i],13,WD_BOLD,WD_MIDDLE,chosen ? p.on_blue : p.ink);
         action(ui,UI_GPU+i,r,devices[i]);
     }
-    y+=252;
+    wd_fill(c,BOX(x+17,y+235,width-34,1),0,p.line);
+    wd_glyph(c,BOX(x+16,y+236,26,58),0xe823,17,p.muted);
+    wd_text(c,BOX(x+54,y+236,width-257,58),
+            small ? L"Выгрузка при автопаузе" : L"Выгружать видео из памяти при автоматической паузе",
+            15,WD_NORMAL,WD_LEFT,p.ink);
+    WCHAR delay[32];
+    ui_delay_text(delay,WD_LEN(delay),options.unload_seconds);
+    dropdown(ui,UI_UNLOAD_AFTER,BOX(x+width-199,y+247,178,36),0,delay);
+    y+=311;
     wd_text(c,BOX(x,y,120,26),L"Звук",16,WD_BOLD,WD_LEFT,p.ink);
     const WCHAR *audio=L"Выключен";
     if (options.sound && options.speaker<(unsigned)ui->status.count) {

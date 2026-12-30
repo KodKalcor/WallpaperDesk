@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { CAPTURE=WM_APP+21, ACTIVATE=WM_APP+22, PROXY=5000, CAPTURE_TIMER=31 };
+enum { CAPTURE=WM_APP+21, PROXY=5000, CAPTURE_TIMER=31 };
 static Library state;
 static const WCHAR *capture_path;
 static int capture_width=1160,capture_height=756;
@@ -597,7 +597,7 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp)
         if (LOWORD(wp)>=PROXY && HIWORD(wp)==BN_CLICKED) {
             int i=LOWORD(wp)-PROXY;
             if (i<UI_ACTIONS && ui->binding[i] && ui->buttons[i]==(HWND)lp) {
-                if (ui->changing) PostMessageW(window,ACTIVATE,ui->binding[i],0);
+                if (ui->changing) PostMessageW(window,UI_ACTIVATE,ui->binding[i],0);
                 else ui_activate(ui,ui->binding[i]);
             }
             return 0;
@@ -683,7 +683,7 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp)
     case UI_TASK: received(ui,(Task *)lp); return 0;
     case UI_PROGRESS: ui_redraw(ui); return 0;
     case UI_IMPORTED: imported(ui); return 0;
-    case ACTIVATE: ui_activate(ui,(int)wp); return 0;
+    case UI_ACTIVATE: ui_activate(ui,(int)wp); return 0;
     case CAPTURE: if (ui->screenshot) capture(ui); return 0;
     case WD_NOTIFY:
         if (wp==1 && !ui->testing) {
