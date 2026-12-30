@@ -1,6 +1,7 @@
 #include "library.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <shlwapi.h>
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr,"Line %d: %s\n",__LINE__,#test); return 1; } } while (0)
 static int compare(const void *p,const void *q)
@@ -34,6 +35,12 @@ int wmain(void)
     wcscpy(ui.query,L"мОрЕ");
     wd_sort(&ui);
     CHECK(ui.count==count/2 && ui.selected==count-77 && ui.visible[0]->id==count-1);
+    WdItem **index=ui.alphabetical;
+    CHECK(index && ui.library.items[0].id==count);
+    wcscpy(ui.query,L"ДолИНА");
+    wd_sort(&ui);
+    CHECK(ui.alphabetical==index && ui.count==count/2 && ui.visible[0]->id==count);
+    wcscpy(ui.query,L"мОрЕ");
     ui.kind=1;
     ui.access=2;
     ui.favorites=true;
@@ -58,7 +65,19 @@ int wmain(void)
     qsort(times,samples,sizeof(*times),compare);
     printf("Filter 10000 entries, n=%d median=%.3f ms p95=%.3f p99=%.3f\n",
            samples,times[99]/1e4,times[189]/1e4,times[197]/1e4);
+    free(ui.alphabetical);
+    ui.alphabetical=nullptr;
     wd_catalog_free(&ui.library);
+    WdItem entry={.id=1};
+    ui.library=(WdCatalog){.items=&entry,.count=1};
+    const WCHAR *pairs[][2]={{L"Зелёный.jpg",L"Ён"},{L"οικοΣ",L"ος"},
+        {L"İzmir",L"izmir"},{L"Été",L"e\u0301"},{L"🌊.jpg",L"🌊."},{L"日曜日.png",L"曜日"}};
+    for (size_t i=0;i<WD_LEN(pairs);i++) {
+        entry.path=(WCHAR *)pairs[i][0];
+        wcscpy(ui.query,pairs[i][1]);
+        wd_sort(&ui);
+        CHECK(ui.count==(StrStrIW(entry.path,ui.query)!=nullptr));
+    }
     free(ui.visible);
     return 0;
 }

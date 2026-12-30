@@ -309,18 +309,48 @@ static int by_name(const void *left,const void *right)
     return result ? result : (a->id>b->id)-(a->id<b->id);
 }
 
+// File names in the Latin ASCII and Russian alphabets can use the
+// ordinal fast path. Preserve the shell comparison for other scripts
+// (for example the two lowercase forms of the Greek letter sigma).
+static bool basic_text(const WCHAR *text)
+{
+    for (;*text;text++)
+        if (*text>=128 && (*text<L'А' || *text>L'я') && *text!=L'ё' && *text!=L'Ё') return false;
+    return true;
+}
+
+static bool matches(const WCHAR *name,const WCHAR *query,int length,bool simple)
+{
+    if (simple && basic_text(name)) return FindStringOrdinal(FIND_FROMSTART,name,-1,query,length,TRUE)>=0;
+    return StrStrIW(name,query)!=nullptr;
+}
+
 void wd_sort(Library *ui)
 {
     ui->count=0;
     ui->active=-1;
-    for (int i=0;i<ui->library.count;i++) {
-        WdItem *item=&ui->library.items[i];
+    int length=(int)wcslen(ui->query);
+    bool simple=length && basic_text(ui->query) && StrStrIW(L"I",L"i")!=nullptr;
+    // The catalog owns its items until the next complete reload. Retain a
+    // sorted view across search edits without changing descending ID order.
+    int n=ui->library.count;
+    if (ui->order==1 && !ui->alphabetical && n>1 && n<=65536) {
+        WdItem **index=malloc((size_t)n*sizeof(*index));
+        if (index) {
+            for (int i=0;i<n;i++) index[i]=&ui->library.items[i];
+            qsort(index,(size_t)n,sizeof(*index),by_name);
+            ui->alphabetical=index;
+        }
+    }
+    WdItem **names=ui->order==1 ? ui->alphabetical : nullptr;
+    for (int i=0;i<n;i++) {
+        WdItem *item=names ? names[i] : &ui->library.items[i];
         if ((ui->kind && ui->kind!=(int)item->kind+1) || (ui->favorites && !item->favorite)
             || (ui->access==1 && item->missing) || (ui->access==2 && !item->missing)) continue;
-        if (ui->query[0] && !StrStrIW(wd_basename(item->path),ui->query)) continue;
+        if (length && !matches(wd_basename(item->path),ui->query,length,simple)) continue;
         ui->visible[ui->count++]=item;
     }
-    if (ui->order==1 && ui->count>1)
+    if (ui->order==1 && !names && ui->count>1)
         qsort(ui->visible,(size_t)ui->count,sizeof(*ui->visible),by_name);
     if (ui->order==2) for (int i=0,j=ui->count-1;i<j;i++,j--) {
         WdItem *tmp=ui->visible[i];

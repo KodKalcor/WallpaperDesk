@@ -115,7 +115,7 @@ typedef struct {
     bool playlists, list_busy, list_reveal;
     Worker worker;
     Batch *batch;
-    WdItem **visible;
+    WdItem **visible,**alphabetical;
     Poster cache[UI_CACHE];
     int count, index, active, width, height, dpi, order, access, kind;
     int scroll, maximum, columns, row_height, hot, down, focus, pending_focus;

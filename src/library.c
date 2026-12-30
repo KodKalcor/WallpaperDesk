@@ -87,6 +87,8 @@ static void catalog_loaded(Library *ui,Task *job)
 {
     WdItem **visible=calloc((size_t)job->catalog.count+1,sizeof(*visible));
     if (!visible) { ui_toast(ui,wd_error(E_OUTOFMEMORY),true); return; }
+    free(ui->alphabetical);
+    ui->alphabetical=nullptr;
     free(ui->visible);
     ui->visible=visible;
     wd_catalog_free(&ui->library);
@@ -815,6 +817,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
     wd_lists_free(&ui->sources);
     wd_lists_free(&ui->lists);
     wd_catalog_free(&ui->library);
+    free(ui->alphabetical);
     free(ui->visible);
     wd_canvas_free(ui->draw);
     DestroyWindow(ui->window);
