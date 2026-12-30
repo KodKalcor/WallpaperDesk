@@ -226,6 +226,8 @@ if(BUILD_TESTING)
     add_executable(wd_image_test tests/image.c)
     target_link_libraries(wd_image_test PRIVATE wd_image)
     add_test(NAME image COMMAND wd_image_test)
+    add_executable(wd_photos_test tests/photos.c)
+    target_link_libraries(wd_photos_test PRIVATE wd_image)
 endif()
 
 add_library(wd_gpu STATIC src/gpu.c)

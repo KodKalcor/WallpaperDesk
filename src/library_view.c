@@ -312,7 +312,7 @@ static void empty(Library *ui,WdRect r)
     if (!ui->ready) headline=L"Загрузка библиотеки…";
     wd_text(c,BOX(r.x,y,r.w,40),headline,21,WD_BOLD,WD_MIDDLE,p.ink);
     if (!ui->ready) return;
-    wd_text(c,BOX(r.x,y+40,r.w,26),blank ? L"Фото или видео MP4, MOV, M4V, WebM, MKV" :
+    wd_text(c,BOX(r.x,y+40,r.w,26),blank ? L"Например, JPEG, PNG, WebP или MP4" :
             L"Измените запрос или выберите другой фильтр",14,WD_NORMAL,WD_MIDDLE,p.muted);
     button(ui,blank ? UI_PICK : UI_RESET,BOX(x-95,y+86,190,40),0,
            blank ? L"Выбрать файлы" : L"Сбросить фильтры",true);

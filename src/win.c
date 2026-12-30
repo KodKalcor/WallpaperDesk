@@ -119,7 +119,10 @@ static const MediaType *media_type(const WCHAR *path)
         {L".mp4",L"MP4",WD_VIDEO},{L".m4v",L"M4V",WD_VIDEO},
         {L".mov",L"MOV",WD_VIDEO},{L".webm",L"WebM",WD_VIDEO},
         {L".mkv",L"MKV",WD_VIDEO},
-        {L".png",L"PNG",WD_PHOTO},{L".jpg",L"JPEG",WD_PHOTO},{L".jpeg",L"JPEG",WD_PHOTO}
+        {L".png",L"PNG",WD_PHOTO},{L".jpg",L"JPEG",WD_PHOTO},{L".jpeg",L"JPEG",WD_PHOTO},
+        {L".bmp",L"BMP",WD_PHOTO},{L".webp",L"WebP",WD_PHOTO},
+        {L".tif",L"TIFF",WD_PHOTO},{L".tiff",L"TIFF",WD_PHOTO},
+        {L".heic",L"HEIC",WD_PHOTO},{L".heif",L"HEIF",WD_PHOTO},{L".avif",L"AVIF",WD_PHOTO}
     };
     const WCHAR *ext=wcsrchr(wd_basename(path),L'.');
     if (ext) for (unsigned i=0;i<WD_LEN(types);i++)
@@ -278,7 +281,11 @@ const WCHAR *wd_error(HRESULT hr)
     switch (hr) {
     case S_OK: return L"Готово";
     case WD_E_MOVED: return L"Файл изменён или недоступен. Укажите его заново.";
-    case WD_E_FORMAT: return L"Выберите локальное фото или видео MP4, M4V, MOV, WebM или MKV.";
+    case WD_E_FORMAT: return L"Выберите локальное фото с одним кадром или видео поддерживаемого формата.";
+    case WINCODEC_ERR_COMPONENTNOTFOUND: return L"Windows не нашла декодер изображения. Проверьте расширения для фотографий.";
+    case WINCODEC_ERR_UNKNOWNIMAGEFORMAT:
+    case WINCODEC_ERR_BADIMAGE:
+    case WINCODEC_ERR_BADHEADER: return L"Не удалось прочитать изображение. Проверьте формат и целостность файла.";
     case WD_E_TOO_BIG: return L"Размер файла или разрешение превышает допустимый предел.";
     case MF_E_TOPO_CODEC_NOT_FOUND: return L"В Windows нет нужного декодера. Проверьте расширения мультимедиа.";
     case MF_E_UNSUPPORTED_BYTESTREAM_TYPE:

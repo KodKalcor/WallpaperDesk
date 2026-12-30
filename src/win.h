@@ -53,7 +53,7 @@ bool wd_sibling(WCHAR *path, const WCHAR *name);
 bool wd_data(WCHAR *path, const WCHAR *name);
 bool wd_instance(WCHAR *dst, size_t cap, const WCHAR *prefix, const WCHAR *suffix);
 const WCHAR *wd_basename(const WCHAR *path);
-#define WD_PHOTO_PATTERNS L"*.jpg;*.jpeg;*.png"
+#define WD_PHOTO_PATTERNS L"*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.tif;*.tiff;*.heic;*.heif;*.avif"
 #define WD_VIDEO_PATTERNS L"*.mp4;*.m4v;*.mov;*.webm;*.mkv"
 const WCHAR *wd_file_label(const WCHAR *path);
 bool wd_file_kind(const WCHAR *path, WdKind *out);

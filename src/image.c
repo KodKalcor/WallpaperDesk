@@ -73,7 +73,7 @@ static HRESULT factory(IWICImagingFactory **out)
                             &IID_IWICImagingFactory,(void **)out);
 }
 
-static WICBitmapTransformOptions orientation(IWICBitmapFrameDecode *frame)
+static WICBitmapTransformOptions orientation(IWICBitmapFrameDecode *frame,bool tiff)
 {
     static const WICBitmapTransformOptions map[] = {
         WICBitmapTransformRotate0, WICBitmapTransformRotate0,
@@ -86,7 +86,8 @@ static WICBitmapTransformOptions orientation(IWICBitmapFrameDecode *frame)
     UINT value = 1;
     if (SUCCEEDED(IWICBitmapFrameDecode_GetMetadataQueryReader(frame,&meta))) {
         PROPVARIANT tag = {};
-        if (SUCCEEDED(IWICMetadataQueryReader_GetMetadataByName(meta,L"/app1/ifd/{ushort=274}",&tag))
+        const WCHAR *key=tiff ? L"/ifd/{ushort=274}" : L"/app1/ifd/{ushort=274}";
+        if (SUCCEEDED(IWICMetadataQueryReader_GetMetadataByName(meta,key,&tag))
             && tag.vt == VT_UI2 && tag.uiVal < WD_LEN(map)) value=tag.uiVal;
         PropVariantClear(&tag);
     }
@@ -124,7 +125,11 @@ static HRESULT decode(IWICImagingFactory *f, IWICBitmapDecoder *decoder, WdSourc
     UINT w, h, count;
     WD_TRY(IWICBitmapDecoder_GetContainerFormat(decoder,&format));
     bool jpeg = IsEqualGUID(&format,&GUID_ContainerFormatJpeg);
-    WD_REQUIRE(jpeg || IsEqualGUID(&format,&GUID_ContainerFormatPng),WD_E_FORMAT);
+    bool tiff=IsEqualGUID(&format,&GUID_ContainerFormatTiff);
+    WD_REQUIRE(jpeg || IsEqualGUID(&format,&GUID_ContainerFormatPng) ||
+        (src && (tiff || IsEqualGUID(&format,&GUID_ContainerFormatBmp) ||
+                 IsEqualGUID(&format,&GUID_ContainerFormatWebp) ||
+                 IsEqualGUID(&format,&GUID_ContainerFormatHeif))),WD_E_FORMAT);
     WD_TRY(IWICBitmapDecoder_GetFrameCount(decoder,&count));
     WD_REQUIRE(count == 1,WD_E_FORMAT);
     WD_TRY(IWICBitmapDecoder_GetFrame(decoder,0,&frame));
@@ -132,7 +137,8 @@ static HRESULT decode(IWICImagingFactory *f, IWICBitmapDecoder *decoder, WdSourc
     WD_TRY(IWICBitmapSource_GetSize(pixels,&w,&h));
     WD_REQUIRE(wd_valid_bitmap(w,h),WD_E_TOO_BIG);
     if (!src) WD_REQUIRE(w<=WD_THUMB_W && h<=WD_THUMB_H,WD_E_TOO_BIG);
-    WICBitmapTransformOptions transform = jpeg && src ? orientation(frame) : WICBitmapTransformRotate0;
+    WICBitmapTransformOptions transform=(jpeg || tiff) && src ?
+        orientation(frame,tiff) : WICBitmapTransformRotate0;
     if (transform) {
         WD_TRY(IWICImagingFactory_CreateBitmapFlipRotator(f,&rot));
         WD_TRY(IWICBitmapFlipRotator_Initialize(rot,pixels,transform));
@@ -184,18 +190,29 @@ cleanup:
     return hr;
 }
 
+// Check signatures before invoking WIC. The decoder must still confirm
+// its container, frame count and bounded image dimensions.
+static bool photo_header(const BYTE b[12])
+{
+    if ((b[0]==0xff && b[1]==0xd8 && b[2]==0xff) || !memcmp(b,"\211PNG\r\n\032\n",8) ||
+        !memcmp(b,"BM",2) || !memcmp(b,"II*\0",4) || !memcmp(b,"MM\0*",4) ||
+        (!memcmp(b,"RIFF",4) && !memcmp(b+8,"WEBP",4))) return true;
+    if (memcmp(b+4,"ftyp",4)) return false;
+    return !memcmp(b+8,"heic",4) || !memcmp(b+8,"heix",4) ||
+           !memcmp(b+8,"mif1",4) || !memcmp(b+8,"avif",4);
+}
+
 static HRESULT read_image(HANDLE file,WdSource *src,WdImage *image,WdRect canvas,WdRect panel,
                           WdFit fit,COLORREF bg,bool thumbnail)
 {
     HRESULT hr;
     IWICImagingFactory *f = nullptr;
     IWICBitmapDecoder *decoder = nullptr;
-    BYTE header[8];
+    BYTE header[12];
     DWORD read;
     WD_REQUIRE(SetFilePointer(file,0,nullptr,FILE_BEGIN) != INVALID_SET_FILE_POINTER,WD_E_FORMAT);
     WD_REQUIRE(ReadFile(file,header,sizeof(header),&read,nullptr) && read==sizeof(header) &&
-        ((header[0]==0xff && header[1]==0xd8 && header[2]==0xff) ||
-         !memcmp(header,"\211PNG\r\n\032\n",8)),WD_E_FORMAT);
+               photo_header(header),WD_E_FORMAT);
     WD_REQUIRE(SetFilePointer(file,0,nullptr,FILE_BEGIN) != INVALID_SET_FILE_POINTER,WD_E_FORMAT);
     WD_TRY(factory(&f));
     WD_TRY(IWICImagingFactory_CreateDecoderFromFileHandle(f,(ULONG_PTR)file,&GUID_VendorMicrosoft,

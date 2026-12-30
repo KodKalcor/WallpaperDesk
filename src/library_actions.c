@@ -141,10 +141,18 @@ static void show_file(Library *ui,WdItem *item)
     if (FAILED(hr)) ui_toast(ui,wd_error(WD_E_MOVED),true);
 }
 
+// The one-shot system wallpaper command passes the original file to
+// Explorer. Other formats may rely on optional codecs in our own process.
+static bool system_photo(const WdItem *v)
+{
+    if (!v || v->kind!=WD_PHOTO || v->missing) return false;
+    const WCHAR *label=wd_file_label(v->path);
+    return !wcscmp(label,L"JPEG") || !wcscmp(label,L"PNG");
+}
+
 static void keep_in_windows(Library *ui,WdItem *v)
 {
-    if (!v || v->kind!=WD_PHOTO || v->missing ||
-        GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0)) return;
+    if (!system_photo(v) || GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0)) return;
     if (ui->batch) { ui_toast(ui,wd_error(WD_E_BUSY),true); return; }
     WdSource *source=calloc(1,sizeof(*source));
     if (!source) return;
@@ -447,7 +455,7 @@ void ui_menu(Library *ui,int id)
         AppendMenuW(menu,MF_STRING,UI_LIST_FROM_FILE,L"Добавить в плейлист…");
         AppendMenuW(menu,MF_STRING,UI_OPEN_FOLDER,L"Показать в проводнике");
         AppendMenuW(menu,MF_STRING,UI_RELINK,L"Указать другой файл…");
-        if (v->kind==WD_PHOTO && !v->missing)
+        if (system_photo(v))
             AppendMenuW(menu,MF_STRING,MENU_WINDOWS,L"Оставить картинку Windows и выйти…");
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,UI_DELETE,L"Удалить из библиотеки\tDel");
