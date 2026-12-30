@@ -86,12 +86,14 @@ static void status(const WdStatus *s)
         printf("{\"number\":%d,\"primary\":%d,\"width\":%d,\"height\":%d,\"available\":%d,"
             "\"asset\":%lld,\"pending\":%lld,\"reason\":\"%s\",\"error\":\"0x%08lX\","
             "\"covered\":%d,\"pid\":%lu,\"frames\":%lld,\"requests\":%lld,\"first_us\":%lld,"
+            "\"media_ms\":%llu,\"start_ms\":%llu,"
             "\"vendor\":%u,\"device\":%u,\"codec\":\"%s\",\"playlist\":%lld,\"queued_list\":%lld,"
             "\"position\":%u,\"steps\":%u,\"remaining_ms\":%llu,\"ended\":%d,"
             "\"audio\":\"%s\",\"audio_frames\":%llu,\"audio_error\":\"0x%08lX\","
             "\"x\":%d,\"y\":%d,\"layout\":\"%s\",\"members\":%u,\"rule\":",
             i+1,a->primary,a->bounds.w,a->bounds.h,a->available,a->asset.id,a->pending,
-            reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us,a->vendor,a->device,
+            reasons[a->reason],(DWORD)a->error,a->covered,a->pid,a->frames,a->requests,a->first_us,
+            (unsigned long long)a->media_ms,(unsigned long long)a->start_ms,a->vendor,a->device,
             codecs[a->codec],a->playlist,a->queued_list,a->position,a->steps,a->remaining,a->ended,
             (unsigned)a->sound<WD_LEN(audio) ? audio[a->sound] : "error",
             (unsigned long long)a->audio_frames,(DWORD)a->sound_error,

@@ -1,5 +1,6 @@
 #include "control.h"
 #include <stdlib.h>
+#include <string.h>
 
 // Resolve stable group IDs into current monitor indices. Only the owner holds
 // process handles and a timer. No follower can accidentally start a decoder.
@@ -90,6 +91,9 @@ HRESULT wd_stage(int i,Slot *slot,Link *links,WdAssignment a,unsigned run)
         WdLaunch o={.mode=app.headless ? WD_MODE_TEST : WD_MODE_DESKTOP,
             .bounds=app.displays[i].bounds,.fit=a.fit,.matte=a.matte,.fps=wd_limit(app.prefs),.gpu=app.prefs.gpu,
             .group={.mode=links[i].mode,.mask=links[i].members},.active=run};
+        if (source->kind==WD_VIDEO && !slot->pending && slot->resume_at>0 &&
+            a.id==slot->saved.id && !memcmp(&source->stamp,&slot->resume_stamp,sizeof(source->stamp)))
+            o.resume_at=slot->resume_at;
         for (int j=0;j<app.count;j++) if (o.group.mask&(1u<<j)) o.group.panels[j]=app.displays[j].bounds;
         hr=wd_child_open(&slot->stage,app.job,source,o);
     }

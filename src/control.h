@@ -23,6 +23,9 @@ typedef struct {
     WdChild player, stage;
     WdDecision decision;
     uint64_t retry_at;
+    // Volatile playback state belongs only to the current assignment.
+    int64_t resume_at;
+    WdStamp resume_stamp;
     unsigned failures;
     HRESULT error;
     bool broken, pending;

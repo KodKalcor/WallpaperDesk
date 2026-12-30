@@ -80,6 +80,7 @@ HRESULT wd_child_open(WdChild *c,HANDLE job,const WdSource *s,WdLaunch o)
     ch->group=o.group;
     ch->control=wd_route(WD_STAGE,active,active,o.fps);
     ch->gpu=o.gpu;
+    ch->resume_at=o.resume_at;
     ch->source=*s;
     WCHAR args[160];
     swprintf(args,WD_LEN(args),L"--channel %llu %llu %llu",(unsigned long long)(uintptr_t)mapping,

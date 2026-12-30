@@ -43,6 +43,8 @@ struct WdVideo {
     WdCodec codec;
     unsigned blanks, frames;
     int64_t frame_time, first_time, last_time, epoch;
+    int64_t seek_target;
+    uint64_t seek_until;
     bool pending, startup, matroska;
 };
 
@@ -431,6 +433,48 @@ HRESULT wd_video_request(WdVideo *v)
     return hr;
 }
 
+int64_t wd_video_position(const WdVideo *v)
+{
+    // Time on the source stream, independent of how many times it has looped.
+    int64_t position=v->first_time+(v->last_time-v->epoch);
+    return position>0 ? position : 0;
+}
+
+static HRESULT seek(WdVideo *v,int64_t position)
+{
+    PROPVARIANT start={.vt=VT_I8};
+    start.hVal.QuadPart=position;
+    HRESULT hr=IMFSourceReader_SetCurrentPosition(v->reader,&GUID_NULL,&start);
+    // The last callback may still be returning while the player wakes up.
+    for (int attempt=0;hr==MF_E_INVALIDREQUEST && attempt<4;attempt++) {
+        Sleep(1);
+        hr=IMFSourceReader_SetCurrentPosition(v->reader,&GUID_NULL,&start);
+    }
+    return hr;
+}
+
+HRESULT wd_video_resume(WdVideo *v,int64_t position)
+{
+    if (!v || v->pending || v->frames || v->epoch || v->seek_target ||
+        position<=0 || position>3600*WD_SECOND) return E_INVALIDARG;
+    // A non-seekable reader can still start at the beginning.
+    if (FAILED(seek(v,position))) return S_FALSE;
+    v->seek_target=position;
+    v->seek_until=GetTickCount64()+2000;
+    return S_OK;
+}
+
+static HRESULT rewind_video(WdVideo *v)
+{
+    WD_RELEASE_COM(v->sample);
+    HRESULT hr=seek(v,0);
+    if (FAILED(hr)) return hr;
+    if (v->frames) v->epoch=v->last_time+v->frame_time;
+    v->seek_target=0;
+    v->frames=0;
+    return S_FALSE;
+}
+
 static bool current_format(WdVideo *v,IMFMediaType *type)
 {
     GUID codec;
@@ -462,26 +506,21 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
         WD_RELEASE_COM(current);
         if (!valid) return WD_E_VIDEO;
     }
-    if (cb->flags & MF_SOURCE_READERF_ENDOFSTREAM) {
-        if (!v->frames) return WD_E_VIDEO;
-        PROPVARIANT start={.vt=VT_I8};
-        HRESULT hr=IMFSourceReader_SetCurrentPosition(v->reader,&GUID_NULL,&start);
-        // The last callback may still be returning while the player wakes up.
-        // Yield only on that race, keeping the previous frame on screen.
-        for (int attempt=0;hr==MF_E_INVALIDREQUEST && attempt<4;attempt++) {
-            Sleep(1);
-            hr=IMFSourceReader_SetCurrentPosition(v->reader,&GUID_NULL,&start);
-        }
-        if (FAILED(hr)) return hr;
-        v->epoch=v->last_time+v->frame_time;
-        v->frames=0;
-        return S_FALSE;
-    }
+    if (cb->flags & MF_SOURCE_READERF_ENDOFSTREAM)
+        return v->frames || v->seek_target ? rewind_video(v) : WD_E_VIDEO;
     if (!v->sample) return ++v->blanks<16 ? S_FALSE : WD_E_VIDEO;
     v->blanks=0;
     if (cb->pts < -WD_SECOND || cb->pts > 3601*WD_SECOND) return WD_E_VIDEO;
     if (!v->frames) {
-        v->first_time=cb->pts;
+        // MF can seek to the preceding keyframe. Decode pre-roll without
+        // presenting it or advancing the playlist, with a bounded fallback.
+        if (v->seek_target && cb->pts+1000<v->seek_target) {
+            if (GetTickCount64()>=v->seek_until) return rewind_video(v);
+            WD_RELEASE_COM(v->sample);
+            return S_FALSE;
+        }
+        v->first_time=v->seek_target ? 0 : cb->pts;
+        v->seek_target=0;
         // The Windows Matroska source can report half the encoded rate.
         // Use the first sample's declared duration for the seam and the
         // library. During playback the original timestamps remain authoritative.

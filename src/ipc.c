@@ -3,7 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-enum { VERSION=0x57440107, HEADER=16, FIELDS=32, LABEL_WORDS=32,
+enum { VERSION=0x57440108, HEADER=16, FIELDS=34, LABEL_WORDS=32,
        ROW=FIELDS+LABEL_WORDS, REPLY=HEADER+ROW*WD_MAX_OUTPUTS, TIMEOUT=2000 };
 typedef uint64_t Word;
 typedef enum { CONNECT, READ_REQUEST, WRITE_REPLY, ACK, RESET } Phase;
@@ -114,6 +114,8 @@ static void encode(Word *w,const WdStatus *s)
         row[29]=a->members;
         row[30]=a->rule;
         row[31]=a->codec;
+        row[32]=a->media_ms;
+        row[33]=a->start_ms;
         static_assert(sizeof(a->label)==LABEL_WORDS*sizeof(Word));
         memcpy(row+FIELDS,a->label,sizeof(a->label));
     }
@@ -142,7 +144,8 @@ static HRESULT unpack(const Word *w,WdStatus *s)
             .vendor=(unsigned)r[17],.device=(unsigned)r[18],.playlist=r[19],.queued_list=r[20],
             .position=(unsigned)r[21],.steps=(unsigned)r[22],.remaining=r[23],.ended=r[24]!=0,
             .sound=(WdSound)r[25],.sound_error=(HRESULT)r[26],.audio_frames=r[27],
-            .layout=(WdLayout)r[28],.members=(unsigned)r[29],.rule=(WdReaction)r[30],.codec=(WdCodec)r[31]};
+            .layout=(WdLayout)r[28],.members=(unsigned)r[29],.rule=(WdReaction)r[30],.codec=(WdCodec)r[31],
+            .media_ms=r[32],.start_ms=r[33]};
         memcpy(a->label,r+FIELDS,sizeof(a->label));
         a->label[WD_LEN(a->label)-1]=0;
     }

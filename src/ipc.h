@@ -42,6 +42,7 @@ typedef struct {
     HRESULT sound_error;
     uint64_t audio_frames;
     int64_t frames, requests, first_us;
+    uint64_t media_ms, start_ms;
     bool covered, primary, available;
     WdLayout layout;
     unsigned members;

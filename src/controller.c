@@ -217,8 +217,14 @@ static void reconcile(int i,uint64_t now)
     s->decision=old;
     HRESULT hr;
     if (s->player.process) {
-        if (old.action==WD_RELEASE) wd_child_close(&s->player,false);
-        else if (wd_failed(&s->player,&hr)) {
+        if (old.action==WD_RELEASE) {
+            if (s->kind==WD_VIDEO) {
+                WdChannel *ch=s->player.shared;
+                s->resume_at=InterlockedCompareExchange64(&ch->position,0,0);
+                s->resume_stamp=ch->source.stamp;
+            }
+            wd_child_close(&s->player,false);
+        } else if (wd_failed(&s->player,&hr)) {
             if (s->pending) wd_child_close(&s->player,false);
             else failure(s,hr,false);
         } else {
@@ -263,6 +269,7 @@ static void reconcile(int i,uint64_t now)
     }
     wd_child_close(&s->player,false);
     s->player=s->stage;
+    s->resume_at=0;
     if (s->kind==WD_VIDEO) wd_child_volume(&s->player,wd_group_volume(next_route.run));
     s->stage=(WdChild){};
     wd_show_start(s);
@@ -512,6 +519,7 @@ static void status(WdStatus *r,HRESULT result)
             a->ended=s->active->ended;
         }
         if (s->queued) a->queued_list=s->queued->list.info.id;
+        a->media_ms=s->resume_at/WD_MS_100NS;
         a->members=link->members;
         a->layout=link->mode;
         if (app.change && (app.change->mask&(1u<<i))) {
@@ -527,6 +535,8 @@ static void status(WdStatus *r,HRESULT result)
             a->vendor=c->shared->vendor;
             a->device=c->shared->device;
             a->codec=c->shared->codec;
+            a->media_ms=InterlockedCompareExchange64(&c->shared->position,0,0)/WD_MS_100NS;
+            a->start_ms=c->shared->first_position/WD_MS_100NS;
             if ((unsigned)i==app.prefs.speaker) {
                 a->sound=(WdSound)c->shared->sound;
                 a->sound_error=(HRESULT)c->shared->sound_error;

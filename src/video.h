@@ -13,6 +13,8 @@ void wd_video_detach(WdVideo *v,unsigned index);
 HRESULT wd_video_present(WdVideo *v,unsigned mask);
 HRESULT wd_video_capture(WdVideo *v,unsigned index,WdImage *image);
 int64_t wd_video_epoch(const WdVideo *v);
+int64_t wd_video_position(const WdVideo *v);
+HRESULT wd_video_resume(WdVideo *v,int64_t position);
 HANDLE wd_video_event(WdVideo *v);
 HRESULT wd_video_request(WdVideo *v);
 HRESULT wd_video_take(WdVideo *v, int64_t *pts);

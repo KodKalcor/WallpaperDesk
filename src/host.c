@@ -188,6 +188,10 @@ static HRESULT first_video(Host *p,HANDLE file)
         ch->codec=info.codec;
     }
     if (FAILED(hr)) return hr;
+    if (ch->resume_at>0 && ch->resume_at<ch->source.duration) {
+        hr=wd_video_resume(p->video,ch->resume_at);
+        if (FAILED(hr)) return hr;
+    }
     hr=route_panels(p,file,p->active,p->active);
     if (FAILED(hr)) return hr;
     do {
@@ -252,6 +256,7 @@ static HRESULT advance(Host *p)
     if (p->ch->mode==WD_MODE_TEST) record_interval(p);
     count_frame(p,p->active);
     InterlockedExchange64(&p->ch->last_pts,p->pts);
+    InterlockedExchange64(&p->ch->position,wd_video_position(p->video));
     return S_OK;
 }
 #endif
@@ -324,8 +329,11 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             if (FAILED(hr)) return hr;
             hr=wd_video_present(p->video,active);
             if (FAILED(hr)) return hr;
-            p->origin=wd_clock();
-            p->paused_at=p->origin;
+            p->paused_at=wd_clock();
+            p->origin=p->paused_at-p->pts;
+            ch->first_position=wd_video_position(p->video);
+            InterlockedExchange64(&ch->position,ch->first_position);
+            InterlockedExchange64(&ch->last_pts,p->pts);
             count_frame(p,active);
 #endif
             p->shown=true;

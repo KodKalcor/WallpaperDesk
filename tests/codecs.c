@@ -34,7 +34,7 @@ int wmain(int argc,WCHAR **argv)
     CHECK(!wcscmp(argv[2],names[gpu.codec]) && gpu.processor && gpu.configs[gpu.codec]);
     CHECK(source->width==640 && source->height==360);
     OK(wd_video_target(video,nullptr,640,360,WD_STRETCH,0));
-    int64_t pts=0,last=-1,epoch=0;
+    int64_t pts=0,last=-1,epoch=0,saved=-1;
     unsigned loops=0,count=0;
     while (count<110) {
         OK(wd_video_request(video));
@@ -50,19 +50,49 @@ int wmain(int argc,WCHAR **argv)
             CHECK(count==48*loops);
         }
         OK(wd_video_draw(video));
+        if (count==48+31) saved=wd_video_position(video);
         if (count%48==0 || count%48==47) {
             OK(wd_video_snapshot(video,&image));
             CHECK(check_color(&image,50,100,255,0,0));
             CHECK(check_color(&image,600,100,0,0,255));
             CHECK(check_color(&image,320,357,255,255,255));
             CHECK(check_color(&image,50,344,255,0,0));
+            CHECK(check_color(&image,290,100,255,count%48==0 ? 255 : 0,0));
             wd_image_free(&image);
         }
         count++;
     }
     CHECK(loops==2);
-    printf("%ls %ls: %u frames on NV12, %u loops, 640x360 active image OK\n",
-           wd_file_label(argv[1]),names[gpu.codec],count,loops);
+    CHECK(saved>WD_SECOND && saved<2*WD_SECOND);
+    wd_video_close(video);
+    video=nullptr;
+    CloseHandle(file);
+    file=INVALID_HANDLE_VALUE;
+    OK(wd_source_file(source,&file));
+    OK(wd_video_open_on(&video,file,source,WD_GPU_DISPLAY,nullptr,&gpu));
+    CHECK(wd_video_resume(video,-1)==E_INVALIDARG);
+    CHECK(wd_video_resume(video,saved)==S_OK);
+    OK(wd_video_target(video,nullptr,640,360,WD_STRETCH,0));
+    last=-1;
+    for (unsigned frame=31;frame<=50;) {
+        OK(wd_video_request(video));
+        CHECK(WaitForSingleObject(wd_video_event(video),5000)==WAIT_OBJECT_0);
+        OK(wd_video_take(video,&pts));
+        if (hr==S_FALSE) continue;
+        if (last<0) CHECK(llabs(wd_video_position(video)-saved)<=WD_MS_100NS);
+        else CHECK(pts-last>=40*WD_MS_100NS && pts-last<=43*WD_MS_100NS);
+        CHECK((wd_video_epoch(video)>0)==(frame>=48));
+        last=pts;
+        OK(wd_video_draw(video));
+        if (frame==31 || frame==48) {
+            OK(wd_video_snapshot(video,&image));
+            CHECK(check_color(&image,290,100,255,frame==48 ? 255 : 0,0));
+            wd_image_free(&image);
+        }
+        frame++;
+    }
+    printf("%ls %ls: %u frames on NV12, %u loops, 640x360, resume %lld ms OK\n",
+           wd_file_label(argv[1]),names[gpu.codec],count,loops,(long long)(saved/WD_MS_100NS));
 cleanup:
     wd_image_free(&image);
     wd_video_close(video);
