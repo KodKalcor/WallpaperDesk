@@ -202,6 +202,8 @@ endif()
 
 target_sources(wd_core PRIVATE src/win.c)
 target_link_libraries(wd_core PUBLIC user32 gdi32 ole32 shell32 advapi32 dwmapi)
+add_library(wd_update_win STATIC src/win_update.c)
+target_link_libraries(wd_update_win PUBLIC wd_core winhttp bcrypt)
 add_executable(wd_probe tools/probe.c)
 target_link_libraries(wd_probe PRIVATE wd_core d3d11 dxguid mfplat)
 
@@ -221,6 +223,9 @@ if(BUILD_TESTING)
     add_executable(wd_update_test tests/update.c)
     target_link_libraries(wd_update_test PRIVATE wd_core)
     add_test(NAME update COMMAND wd_update_test)
+    add_executable(wd_win_update_test tests/win_update.c)
+    target_link_libraries(wd_win_update_test PRIVATE wd_update_win)
+    add_test(NAME win_update COMMAND wd_win_update_test)
 endif()
 
 add_library(wd_image STATIC src/image.c)
