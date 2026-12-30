@@ -7,7 +7,6 @@
   <a href="#экраны">Экраны</a> •
   <a href="#настройки">Настройки</a> •
   <a href="#управление">Управление</a> •
-  <a href="#командная-строка">Командная строка</a> •
   <a href="#сборка-для-windows">Сборка</a><br>
   <b>Русский</b> | <a href="docs/README-EN.md" lang="en">English</a>
 </p>
@@ -15,13 +14,11 @@
 **WallpaperDesk** показывает локальные фото и видео на рабочем столе. Соберите плейлист со звуком из видео, настройте смену по часам или по теме системы. В Windows растяните панораму на несколько мониторов или назначьте каждому свои обои.
 
 <p align="center">
-  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-x64.msi"><b>Скачать для Windows x64 · 0.4.0</b></a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-x64.zip">ZIP</a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256</a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases">Все версии</a><br>
-  Windows x86 &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-x86.msi">MSI</a> · <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-x86.zip">ZIP</a>
-  &nbsp; | &nbsp; Windows ARM64 &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-arm64.msi">MSI</a> · <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-arm64.zip">ZIP</a><br>
-  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-x64.tar.gz">Linux x64</a> · <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-android.apk">Android</a> · <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-macos-universal.zip">macOS</a> · <a href="#платформы"><b>Все платформы</b></a>
+  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x64.msi"><b>Установить для Windows x64 · 0.5.0</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x64.zip">Windows ZIP</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-android.apk">Android APK</a>
+  &nbsp; · &nbsp; <a href="#платформы">Linux, macOS и iOS</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/SHA256SUMS.txt">SHA-256</a>
 </p>
 
 <p align="center"><img src="res/windows-home.png" alt="Библиотека WallpaperDesk с шестью обоями и предпросмотром видео на первом экране" width="900"></p>
@@ -30,15 +27,15 @@
 
 | Система | Загрузка | Как запустить |
 | --- | --- | --- |
-| [Windows](docs/15-windows-builds.md) | [x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-x64.msi) · [x86](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-x86.msi) · [ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-windows-arm64.msi) | Установите MSI или распакуйте ZIP и откройте `WallpaperDesk.exe`. Сборки x64 и x86 проверены на Windows 11 x64 |
-| [Linux](docs/17-unix.md) | [TAR x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-x64.tar.gz) · [TAR ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-linux-arm64.tar.gz) | Распакуйте архив и запустите `./wallpaperdesk --gui` в X11 или Wayland с wlr-layer-shell. Дополнения для GNOME и KDE приведены ниже |
-| [Android и Android TV](docs/18-android.md) | [APK](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-android.apk) | Добавьте файлы и выберите живые обои в системном окне. На ТВ доступен полноэкранный показ. Тестовая подпись, проверено в эмуляторе |
-| [macOS 11+](docs/19-macos.md) | [Intel и Apple Silicon](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-macos-universal.zip) | Экспериментальная сборка `WallpaperDesk.app`. Подпись ad hoc, без нотариального заверения. Запуск на Mac ещё требует проверки |
-| [iOS и iPadOS 16+](docs/20-ios.md) | [Проект Xcode](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-ios-source.zip) | Соберите и подпишите приложение в Xcode. Плейлист работает в приложении. Сохраните кадр и выберите его в настройках обоев |
+| [Windows](docs/15-windows-builds.md) | x64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x64.zip)<br>x86 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x86.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-x86.zip)<br>ARM64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-arm64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-windows-arm64.zip) | Установите MSI или распакуйте ZIP и откройте `WallpaperDesk.exe`. Сборки x64 и x86 проверены на Windows 11 x64 |
+| [Linux](docs/17-unix.md) | [DEB x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-linux-x64.deb) · [DEB ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-linux-arm64.deb) · [TAR x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-linux-x64.tar.gz) · [TAR ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-linux-arm64.tar.gz) | Установите DEB или распакуйте TAR и запустите `./wallpaperdesk --gui`. Поддерживаются X11 и Wayland с wlr-layer-shell. Дополнения для GNOME и KDE приведены ниже |
+| [Android и Android TV](docs/18-android.md) | [APK](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-android.apk) | Добавьте файлы и выберите живые обои в системном окне. На ТВ доступен полноэкранный показ. Тестовая подпись, проверено в эмуляторе |
+| [macOS 11+](docs/19-macos.md) | [Intel и Apple Silicon](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-macos-universal.zip) | Экспериментальная сборка `WallpaperDesk.app`. Подпись ad hoc, без нотариального заверения. Запуск на Mac ещё требует проверки |
+| [iOS и iPadOS 16+](docs/20-ios.md) | [Проект Xcode](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-ios-source.zip) | Соберите и подпишите приложение в Xcode. Плейлист работает в приложении. Сохраните кадр и выберите его в настройках обоев |
 
-**Дополнения для Linux** · [GNOME Shell 49–51](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-gnome-shell.zip) ([установка](docs/27-gnome.md)) · [KDE Plasma 6](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-plasma6.zip) ([установка](docs/26-plasma.md))
+**Дополнения для Linux** · [GNOME Shell 49–51](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-gnome-shell.zip) ([установка](docs/27-gnome.md)) · [KDE Plasma 6](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-plasma6.zip) ([установка](docs/26-plasma.md))
 
-[Описание выпуска](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.4.0) · [Шесть примеров и два плейлиста](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.4.0/WallpaperDesk-0.4.0-examples.zip) · [Результаты проверок и ограничения](docs/25-release.md)
+[Описание выпуска](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.5.0) · [Шесть примеров и два плейлиста](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.5.0/WallpaperDesk-0.5.0-examples.zip) · [Результаты проверок и ограничения](docs/30-release.md)
 
 <details>
 <summary>Посмотреть интерфейс Linux и Android</summary>
@@ -56,10 +53,10 @@
 
 | Задача | Как это работает |
 | --- | --- |
-| Фото | JPEG и PNG, поворот по EXIF, цвет под прозрачными областями. После вывода кадра нет таймера перерисовки |
-| Видео | Локальные MP4 с H.264. Media Foundation и Direct3D 11 обрабатывают кадры на видеокарте |
+| Фото | [JPEG, PNG, BMP, TIFF, WebP, HEIC, HEIF и AVIF](docs/28-media.md#фотографии). Поворот по EXIF, цвет под прозрачными областями. У неподвижного фона нет таймера кадров |
+| Видео | [MP4, M4V, MOV, MKV и WebM](docs/28-media.md#видео). Аппаратное декодирование H.264, HEVC, VP9 и AV1 через Media Foundation и Direct3D 11 |
 | Плейлисты | По кругу, в случайном порядке, один проход, по часам, по теме или при входе в систему |
-| Звук | Дорожка AAC с одного выбранного экрана, отдельная громкость и быстрое отключение из трея |
+| Звук | Дорожка AAC, Opus или Vorbis с одного выбранного экрана, отдельная громкость и быстрое отключение из трея |
 | Видеокарты | Автовыбор по монитору, приоритет экономии или скорости. Проверка [Intel, AMD, NVIDIA и других адаптеров](docs/12-gpu.md) |
 | Библиотека | Поиск по имени, избранное, сортировка, фильтры по типу и доступности. Миниатюры загружаются в фоне |
 | Мониторы | Независимые обои, копии или общая панорама. На группу экранов с одним видео нужен один декодер |
@@ -67,7 +64,7 @@
 | Масштаб | Заполнить, вписать, растянуть или расположить по центру. Цвет полей можно изменить |
 | Восстановление | Если новый файл не открылся, прежнее назначение сохраняется. Перемещённый файл можно указать заново |
 
-Сборки Windows x64 и x86 проверены в Windows 11 x64 с Explorer. Для ARM64 проверены структура EXE и пакеты, запуск на устройстве ещё предстоит. Видео требует Media Foundation и аппаратного декодирования H.264 с выводом NV12. Для начала рекомендуем SDR-видео 1080p с частотой до 30 кадров/с. При отсутствии подходящего декодера остаются доступны фотографии.
+Сборки Windows x64 и x86 проверены в Windows 11 x64 с Explorer. Для ARM64 проверены структура EXE и пакеты, запуск на устройстве ещё предстоит. Для некоторых форматов нужны дополнительные кодеки Windows. Для видео требуются Media Foundation и аппаратное декодирование выбранного формата с выводом NV12. Для начала рекомендуем MP4 с H.264, SDR, 1080p и частотой до 30 кадров/с. При отсутствии подходящего декодера остаются доступны фотографии.
 
 ## Первый запуск
 
@@ -106,14 +103,16 @@
 
 | Профиль | Поведение |
 | --- | --- |
-| Баланс | Видео приостанавливается на перекрытом экране. Через 30 секунд непрерывной автоматической паузы проигрыватель закрывается |
+| Баланс | Видео приостанавливается на перекрытом экране. По умолчанию через 30 секунд автоматической паузы проигрыватель закрывается |
 | Экономия | Предел 15 кадров/с. При перекрытии видео сразу выгружается, на батарее выгружаются все обои |
 | Игра | Полноэкранное приложение на переднем плане освобождает ресурсы обоев на всех экранах |
 | Свой | Выберите 15, 24, 30 или 60 кадров/с и настройте реакцию на перекрытие и питание |
 
+В настройках можно изменить задержку выгрузки или выбрать **Не выгружать**. При возвращении на рабочий стол проигрыватель [продолжит с сохранённой позиции](docs/28-media.md#возврат-после-выгрузки), если файл поддерживает перемотку. При ручной паузе последний кадр остаётся в памяти.
+
 Предел FPS регулирует вывод кадров. Декодер может читать больше кадров, если они нужны для восстановления следующего изображения. На паузе программа прекращает запросы новых кадров.
 
-**Чтобы оставить фотографию без фоновых процессов**, откройте меню `…` рядом с названием фотографии и выберите **Оставить картинку Windows и выйти**. После подтверждения программа изменит системный фон всех экранов, отключит собственный автозапуск и закроется.
+**Чтобы оставить фотографию без фоновых процессов**, откройте меню `…` рядом с названием JPEG или PNG и выберите **Оставить картинку Windows и выйти**. После подтверждения программа изменит системный фон всех экранов, отключит собственный автозапуск и закроется.
 
 ## Управление
 
@@ -133,7 +132,7 @@
 | `Ctrl+P` / `F5` | Переключить общую паузу / обновить список |
 | `Esc` | Закрыть предпросмотр или вернуться в библиотеку |
 
-Библиотека и настройки хранятся в `%LOCALAPPDATA%\WallpaperDesk`. Программа запоминает путь к оригиналу. Удаление карточки оставляет файл на диске. Перед обновлением или удалением завершите программу через трей. Сохраните копию библиотеки, если может понадобиться возврат на 0.1.0. Схема базы обновляется при первом запуске. Для ZIP-версии сначала выключите автозапуск.
+Библиотека и настройки хранятся в `%LOCALAPPDATA%\WallpaperDesk`. Программа запоминает путь к оригиналу. Удаление карточки оставляет файл на диске. Перед обновлением или удалением завершите программу через трей. Перед обновлением схемы программа автоматически сохраняет [резервную копию базы](docs/29-upgrade.md). Она содержит настройки и каталог. Оригиналы фото и видео в неё не входят. Для ZIP-версии сначала выключите автозапуск.
 
 Если обои не дают запустить библиотеку, выполните `WallpaperDesk.exe --safe`. В этом режиме можно снять проблемное назначение. Кнопка **Сохранить отчёт** в настройках создаёт локальный текстовый файл без имён и путей к обоям.
 
