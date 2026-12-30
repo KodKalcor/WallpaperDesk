@@ -89,6 +89,7 @@ HRESULT wd_child_open(WdChild *c,HANDLE job,const WdSource *s,WdLaunch o)
     ch->control=wd_route(WD_STAGE,active,active,o.fps);
     ch->gpu=o.gpu;
     ch->resume_at=o.resume_at;
+    ch->media_origin_ms=o.media_origin_ms;
     ch->translucent=o.translucent;
     ch->opacity=o.translucent ? 0 : 255;
     ch->gain=WD_UNITY;

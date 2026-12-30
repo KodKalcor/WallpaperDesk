@@ -229,12 +229,23 @@ static HRESULT first_video(Host *p,HANDLE file)
         p->timings=(WdTimings *)(ch+1);
         wd_video_trace(p->video,&p->cost);
     }
-    if (ch->resume_at>0 && ch->resume_at<ch->source.duration) {
-        hr=wd_video_resume(p->video,ch->resume_at);
-        if (FAILED(hr)) return hr;
-    }
     hr=route_panels(p,file,p->active,p->active);
     if (FAILED(hr)) return hr;
+    // Device setup can take hundreds of milliseconds. Resolve the visible
+    // instant *after* opening the decoder and swap chains. A regular pause
+    // has no running origin and restores exactly the saved frame.
+    int64_t resume=ch->resume_at;
+    int64_t now=(int64_t)wd_clock_ms(),base=ch->media_origin_ms;
+    int64_t duration=ch->source.duration/WD_MS_100NS;
+    if (base && now>=base && duration>0) {
+        resume=(now-base)%duration*WD_MS_100NS;
+        p->origin=now*WD_MS_100NS-resume;
+    }
+    if (resume>0 && resume<ch->source.duration) {
+        hr=wd_video_resume(p->video,resume);
+        if (FAILED(hr)) return hr;
+    }
+    unsigned skipped=0;
     do {
         hr=read_frame(p);
         if (FAILED(hr)) return hr;
@@ -243,6 +254,11 @@ static HRESULT first_video(Host *p,HANDLE file)
         p->reading=false;
         hr=wd_video_take(p->video,&p->pts);
         if (FAILED(hr)) return hr;
+        if (hr==S_OK && p->origin && skipped<12 &&
+            p->origin+wd_video_frame_end(p->video)<=wd_clock()) {
+            ++skipped;
+            hr=S_FALSE;
+        }
     } while (hr==S_FALSE);
     p->timer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_ALL_ACCESS);
     if (!p->timer) p->timer=CreateWaitableTimerW(nullptr,FALSE,nullptr);
@@ -433,9 +449,9 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             hr=wd_video_present(p->video,active);
             if (FAILED(hr)) return hr;
             p->paused_at=wd_clock();
-            p->origin=p->paused_at-p->pts;
-            if (ch->resume_at>p->pts && ch->resume_at-p->pts<WD_SECOND/4)
-                p->origin=p->paused_at-ch->resume_at;
+            int64_t latest=p->paused_at-p->pts;
+            if (!p->origin || p->origin>latest || latest-p->origin>WD_SECOND/4)
+                p->origin=latest;
             ch->first_position=wd_video_position(p->video);
             InterlockedExchange64(&ch->position,ch->first_position);
             InterlockedExchange64(&ch->last_pts,p->pts);

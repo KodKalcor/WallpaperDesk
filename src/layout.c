@@ -100,6 +100,10 @@ HRESULT wd_stage(int i,Slot *slot,Link *links,WdAssignment a,unsigned run)
                 slot->early && slot->active ? slot->active->restore_intro : 0;
             uint64_t length=(uint64_t)source->duration/WD_MS_100NS;
             if (at && length) o.resume_at=(int64_t)(at%length)*WD_MS_100NS;
+            if (slot->catching_up)
+                o.media_origin_ms=(int64_t)slot->hidden.since-(int64_t)at;
+            else if (at && slot->transition && slot->blend.end.running)
+                o.media_origin_ms=(int64_t)slot->blend.end.deadline-(int64_t)slot->blend.span;
         }
         for (int j=0;j<app.count;j++) if (o.group.mask&(1u<<j)) o.group.panels[j]=app.displays[j].bounds;
         hr=wd_child_open(&slot->stage,app.job,source,o);

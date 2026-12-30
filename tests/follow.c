@@ -59,6 +59,26 @@ static int64_t first(WdChild *p)
     return p->shared ? InterlockedCompareExchange64(&p->shared->first_position,0,0)/WD_MS_100NS : -1;
 }
 
+static int64_t position(WdChild *p)
+{
+    return p->shared ? InterlockedCompareExchange64(&p->shared->position,0,0)/WD_MS_100NS : -1;
+}
+
+static uint64_t absence(uint64_t ms)
+{
+    s->hidden.elapsed=ms;
+    return s->hidden.since=wd_clock_ms();
+}
+
+static bool aligned(WdChild *p,int64_t target,uint64_t revealed)
+{
+    int64_t elapsed=(int64_t)(wd_clock_ms()-revealed);
+    int64_t current=position(p);
+    printf("At reveal %lld ms + setup %lld ms, first %lld ms, visible %lld ms\n",
+           target,elapsed,first(p),current);
+    return first(p)>=target-90 && first(p)<=target+elapsed+90 && llabs(current-target-elapsed)<110;
+}
+
 static int compare(const void *a,const void *b)
 {
     int64_t x=*(const int64_t *)a,y=*(const int64_t *)b;
@@ -125,27 +145,36 @@ static bool elapsed_return(int64_t a,int64_t b)
     app.prefs.unload_seconds=1;
     for (unsigned i=0;i<2;i++) {
         hide(true);
-        CHECK(s->hidden.running && s->hidden_left>(i ? 1300u : 4400u));
+        CHECK(s->hidden.running && s->hidden_left>(i ? 0u : 4400u));
         uint64_t left=s->hidden_left;
-        uint64_t when=GetTickCount64()+(i ? left+1200 : left-2500);
+        uint64_t when=s->hidden.since+(i ? left+1200 : left-2500);
         Sleep(1150);
         wd_refresh();
         CHECK(!s->player.process && !s->stage.process && s->hidden.running);
-        uint64_t now=GetTickCount64();
+        uint64_t now=wd_clock_ms();
         if (now<when) Sleep((DWORD)(when-now));
-        int64_t late=(int64_t)GetTickCount64()-(int64_t)when;
+        int64_t late=(int64_t)wd_clock_ms()-(int64_t)when;
         hide(false);
         CHECK(wait_for(i ? b : a,!i));
+        int64_t seen=(int64_t)(wd_clock_ms()-when);
+        int64_t main_frame=position(&s->player);
+        int64_t overlay=i ? 0 : position(&s->stage);
+        int64_t left_error=(int64_t)wd_timer_left(s->early ? &s->blend.end : &s->active->timer,wd_clock_ms())
+            - (i ? 5800 : 2500) + seen;
+        printf("After load %lld ms, current frame %lld (error %lld), incoming %lld (error %lld), deadline error %lld ms\n",
+               seen-late,main_frame,main_frame-(i ? 6200 : 9500)-seen,overlay,
+               i ? 0 : overlay-2500-seen,left_error);
         if (!i) {
             printf("Real return during fade %lld + %lld ms, opacity %ld/255\n",
                    first(&s->player),first(&s->stage),s->stage.shared->opacity);
-            CHECK(llabs(first(&s->player)-9500-late)<110 && llabs(first(&s->stage)-2500-late)<110);
-            CHECK(s->stage.shared->opacity>=118 && s->stage.shared->opacity<165);
+            CHECK(llabs(main_frame-9500-seen)<110 && llabs(overlay-2500-seen)<110);
+            CHECK(llabs(s->stage.shared->opacity-(2500+seen)*255/5000)<9);
         } else {
             printf("Real return after boundary %lld ms, group on clip B\n",first(&s->player));
-            CHECK(llabs(first(&s->player)-6200-late)<110 && wd_current(&s->active->sequence)==1);
+            CHECK(llabs(main_frame-6200-seen)<110 && wd_current(&s->active->sequence)==1);
             CHECK(wd_list_playing(app.db,app.displays[1].key).position==1);
         }
+        CHECK(llabs(left_error)<25);
     }
     ok=true;
 done:
@@ -251,6 +280,7 @@ int wmain(int argc,WCHAR **argv)
     hide(true);
     CHECK(s->hidden.running && s->hidden_length>11000);
     uint64_t origin=s->hidden_position;
+    uint64_t covered_at=s->hidden.since;
     Sleep(400);
     CHECK(s->player.shared && s->player.shared->state==WD_FROZEN);
     int64_t frozen=s->player.shared->frames;
@@ -258,18 +288,19 @@ int wmain(int argc,WCHAR **argv)
     Sleep(250);
     CHECK(frozen==s->player.shared->frames);
     if (audio) CHECK(quiet==s->player.shared->audio_frames);
+    int64_t hidden_ms=(int64_t)(wd_clock_ms()-covered_at);
     hide(false);
     CHECK(wait_for(a,false));
     int64_t delta=first(&s->player)-(int64_t)origin;
     if (delta<0) delta+=(int64_t)s->hidden_length;
-    CHECK(delta>=600 && delta<=850 && original==s->player.process);
+    printf("Single video catch-up %lld ms after %lld ms, other output kept the group moving\n",delta,hidden_ms);
+    CHECK(hidden_ms>=600 && llabs(delta-hidden_ms)<80 && original==s->player.process);
     if (audio) {
         uint64_t deadline=GetTickCount64()+3000;
         while (s->player.shared->audio_frames<=quiet && GetTickCount64()<deadline) Sleep(10);
         CHECK(s->player.shared->audio_frames>quiet && s->player.shared->sound==WD_SOUND_PLAYING);
         puts("Silent AAC output paused and resumed with the existing video host");
     }
-    printf("Single video catch-up %lld ms, other output kept the group moving\n",delta);
     CHECK(command((WdCommand){.op=WD_GLOBAL,.manual=WD_PAUSE}));
     hide(true);
     Sleep(400);
@@ -294,40 +325,37 @@ int wmain(int argc,WCHAR **argv)
     CHECK(!s->player.process && !s->stage.process && s->hidden.running);
     // Reappear 1.2 s after the end of clip A. Five seconds of B have
     // already played in the dissolve, so the first frame should be at 6.2 s.
-    s->hidden.elapsed=s->hidden_left+1200;
-    s->hidden.since=wd_clock_ms();
+    uint64_t revealed=absence(s->hidden_left+1200);
     hide(false);
     CHECK(wait_for(b,false));
-    CHECK(llabs(first(&s->player)-6200)<90 && wd_current(&s->active->sequence)==1);
+    CHECK(aligned(&s->player,6200,revealed) && wd_current(&s->active->sequence)==1);
     CHECK(wd_list_playing(app.db,app.displays[1].key).position==1);
     printf("Unloaded during A, restored B at %lld ms after its intro\n",first(&s->player));
     hide(true);
     CHECK(s->hidden_left>3100);
     // Cross B and the photo, then jump back to the middle of A -> B.
     // The full repeated period is 12+12+6 - (5+3+3) = 19 seconds.
-    s->hidden.elapsed=s->hidden_left+3000+6500+19000ULL*1234;
-    s->hidden.since=wd_clock_ms();
+    revealed=absence(s->hidden_left+3000+6500+19000ULL*1234);
     hide(false);
     CHECK(wait_for(a,true));
     printf("Mid-transition restore %lld + %lld ms, opacity %ld/255\n",
            first(&s->player),first(&s->stage),s->stage.shared->opacity);
-    CHECK(llabs(first(&s->player)-9500)<90 && llabs(first(&s->stage)-2500)<90);
-    CHECK(s->stage.shared->opacity>=118 && s->stage.shared->opacity<165);
+    CHECK(aligned(&s->player,9500,revealed) && aligned(&s->stage,2500,revealed));
+    CHECK(llabs(s->stage.shared->opacity-(2500+(int64_t)(wd_clock_ms()-revealed))*255/5000)<9);
     hide(true);
     Sleep(220);
     CHECK(s->hidden.running);
-    s->hidden.elapsed=3000;
-    s->hidden.since=wd_clock_ms();
+    int64_t expected=5000+3000-(int64_t)s->hidden_left;
+    revealed=absence(3000);
     hide(false);
     CHECK(wait_for(b,false));
-    CHECK(first(&s->player)>=5440 && first(&s->player)<5900);
+    CHECK(aligned(&s->player,expected,revealed));
     // Crossing several entries never starts those intermediate decoders.
     hide(true);
-    s->hidden.elapsed=s->hidden_left+1000;
-    s->hidden.since=wd_clock_ms();
+    revealed=absence(s->hidden_left+1000);
     hide(false);
     CHECK(wait_for(still,true));
-    CHECK(s->stage.shared->source.id==a && llabs(first(&s->stage)-1000)<90);
+    CHECK(s->stage.shared->source.id==a && aligned(&s->stage,1000,revealed));
     CHECK(command((WdCommand){.op=WD_GLOBAL,.manual=WD_PAUSE}));
     Sleep(120);
     LONG opacity=s->stage.shared->opacity;
@@ -335,6 +363,21 @@ int wmain(int argc,WCHAR **argv)
     CHECK(s->stage.shared->opacity==opacity && !s->hidden.running);
     CHECK(command((WdCommand){.op=WD_GLOBAL,.manual=WD_AUTO}));
     CHECK(wait_for(a,false));
+    // At reveal only five milliseconds of A remain. Opening its decoder
+    // must not postpone B, replay A from the start or restart the fade.
+    hide(true);
+    Sleep(1100);
+    wd_refresh();
+    CHECK(!s->player.process && s->hidden.running && s->hidden_left>1000);
+    revealed=absence(s->hidden_left-5);
+    hide(false);
+    Sleep(85);
+    CHECK(wait_for(b,false));
+    CHECK(aligned(&s->player,4995,revealed));
+    CHECK(wd_current(&s->active->sequence)==1);
+    const WdTimer *end=s->early ? &s->blend.end : &s->active->timer;
+    printf("Expired overlap deadline error %lld ms\n",(int64_t)end->deadline-(int64_t)revealed-7005);
+    CHECK(end->running && llabs((int64_t)end->deadline-(int64_t)revealed-7005)<25);
     puts("Long gaps, two moving layers, photo, manual hold and group cursor OK");
     result=0;
 done:

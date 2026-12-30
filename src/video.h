@@ -14,6 +14,7 @@ HRESULT wd_video_present(WdVideo *v,unsigned mask);
 HRESULT wd_video_capture(WdVideo *v,unsigned index,WdImage *image);
 int64_t wd_video_epoch(const WdVideo *v);
 int64_t wd_video_position(const WdVideo *v);
+int64_t wd_video_frame_end(const WdVideo *v);
 HRESULT wd_video_resume(WdVideo *v,int64_t position);
 HRESULT wd_video_jump(WdVideo *v,int64_t position);
 HANDLE wd_video_event(WdVideo *v);

@@ -65,8 +65,8 @@ typedef struct {
     volatile LONG64 position;
     int64_t resume_at;
     alignas(8) volatile LONG64 first_position;
-    // QPC milliseconds for media time zero. The host publishes this on
-    // play. The controller may rebase it only while the host is frozen.
+    // QPC milliseconds for media time zero. The controller may supply an
+    // initial value on launch or rebase the clock while the host is frozen.
     alignas(8) volatile LONG64 media_origin_ms;
     volatile LONG64 displayed[WD_MAX_OUTPUTS];
     WdSource source;
@@ -113,7 +113,7 @@ typedef struct {
     WdGpuMode gpu;
     WdGroup group;
     unsigned active;
-    int64_t resume_at;
+    int64_t resume_at, media_origin_ms;
     bool translucent;
 } WdLaunch;
 

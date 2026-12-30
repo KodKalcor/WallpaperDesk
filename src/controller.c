@@ -169,6 +169,10 @@ static void plan_blend(Slot *s,uint64_t now,bool early)
         wd_blend_limit(&s->blend,wd_step_ms(seconds,s->next_kind==WD_VIDEO,s->next_media_ms));
     }
     if (!s->blend.span) return;
+    // A cold recovery may have passed the original deadline while opening
+    // the outgoing host. Preserve that timeline for the incoming one.
+    if (early && s->active->restore_intro && s->active->timer.running)
+        s->blend.end=s->active->timer;
     wd_timer_due(&s->active->timer,now,false);
     s->transition=true;
     s->early=early;
@@ -298,12 +302,12 @@ static bool blend_ready(Slot *s,Route route,uint64_t now,int fps)
             if (s->early && !s->active->restore_intro) wd_blend_allow_late(mix,now,s->kind==WD_PHOTO);
         }
         unsigned intro=s->early ? s->active->restore_intro : 0;
-        if (intro && intro<mix->span) {
-            // Both newly prepared decoders are already inside the overlap.
-            // Resume the shared envelope at the same point as their video.
+        if (intro && mix->end.running && wd_timer_left(&mix->end,now)<=mix->span) {
+            // Both decoders used this deadline for their cold seeks. Include
+            // the entire time spent opening them, even if the overlap ended.
+            intro=mix->span-(unsigned)wd_timer_left(&mix->end,now);
+            if (now>mix->end.deadline) intro+=(unsigned)(now-mix->end.deadline);
             mix->started=true;
-            wd_timer_set(&mix->end,mix->span-intro);
-            wd_timer_due(&mix->end,now,true);
         } else if (!wd_blend_start(mix,now)) {
             s->blend_wake=mix->end.deadline-mix->span;
             return false;
@@ -321,7 +325,7 @@ static bool blend_ready(Slot *s,Route route,uint64_t now,int fps)
     if (ch->state==WD_PLAYING && ch->opacity==255) return true;
     // The last presentation can trail the timer by one compositor frame.
     // Acknowledge it before retiring the bottom layer.
-    s->blend_wake=mix->end.deadline+2000;
+    s->blend_wake=(mix->end.deadline>s->stage.prepared ? mix->end.deadline : s->stage.prepared)+2000;
     if (now>=s->blend_wake) failure(s,WD_E_TIMEOUT,true);
     return false;
 }
@@ -421,6 +425,7 @@ static void reconcile(int i,uint64_t now)
     if (s->transition) {
         if (!blend_ready(s,next_route,now,fps)) return;
         played=s->blend.span;
+        if (now>s->blend.end.deadline) played+=(unsigned)(now-s->blend.end.deadline);
     } else {
         if (wd_failed(&s->stage,&hr)) { failure(s,hr,s->pending); return; }
         if (now>s->stage.started+WD_READY_MS) { failure(s,WD_E_TIMEOUT,s->pending); return; }
@@ -700,6 +705,7 @@ static void follow_time(int i,uint64_t now)
         // The user covered the desktop again before the seek completed.
         // Keep the original cursor, with no intermediate playlist write.
         WdHidden prior=*hidden;
+        prior.running=true;
         wd_clear_stage(s);
         *hidden=prior;
     }
@@ -753,6 +759,7 @@ static void follow_time(int i,uint64_t now)
             next->restore_intro=m.intro_ms;
             if (next->sequence.mode==WD_DAILY) next->daily=wd_current(&next->sequence);
             wd_timer_set(&next->timer,m.left);
+            if (!next->ended) wd_timer_due(&next->timer,now,true);
             seek=m.position_ms;
         }
         if (wd_current(&next->sequence)==wd_current(&show->sequence) &&
@@ -762,7 +769,6 @@ static void follow_time(int i,uint64_t now)
             // video can seek without replacing its decoder or its windows.
             *show=*next;
             show->preserve=false;
-            if (timed && !show->ended) wd_timer_due(&show->timer,now,true);
             free(next);
             *hidden=(WdHidden){};
             return;

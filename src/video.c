@@ -485,6 +485,14 @@ int64_t wd_video_position(const WdVideo *v)
     return position>0 ? position : 0;
 }
 
+int64_t wd_video_frame_end(const WdVideo *v)
+{
+    LONGLONG span;
+    if (!v->sample || FAILED(IMFSample_GetSampleDuration(v->sample,&span)) || span<=0 || span>WD_SECOND)
+        span=v->frame_time;
+    return v->last_time+span;
+}
+
 static HRESULT seek(WdVideo *v,int64_t position)
 {
     PROPVARIANT start={.vt=VT_I8};
