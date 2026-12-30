@@ -6,6 +6,11 @@
 static const char *const modes[]={"По кругу","Перемешать","Один проход","По часам","По теме","Вход в Windows"};
 static const char *const fits[]={"Заполнить","Вписать","Растянуть","По центру"};
 
+static const int delays[]={1,5,15,30,60,120,300,600,1800,3600,0};
+static const char *const delay_labels[]={"1 с","5 с","15 с","30 с","1 мин","2 мин","5 мин","10 мин","30 мин","1 ч","Никогда"};
+enum { DELAY_COUNT=sizeof(delays)/sizeof(*delays) };
+static_assert(DELAY_COUNT==sizeof(delay_labels)/sizeof(*delay_labels));
+
 static Obj view(Obj item,Box position)
 {
     A1(void,item,"setFrame:",Box,position);
@@ -309,6 +314,17 @@ void mac_command(long command)
     if (mac.syncing) return;
     mac.draft.screen=selected(mac.screens)+1;
     mac.draft.auto_pause=A0(long,mac.automatic,"state")==1;
+    if (command==UNLOAD_AFTER) {
+        int position=selected(mac.unload);
+        if (position<0 || position>=DELAY_COUNT) return;
+        mac.draft.unload_seconds=delays[position];
+        A2(void,GET(CLS("NSUserDefaults"),"standardUserDefaults"),"setInteger:forKey:",
+           long,mac.draft.unload_seconds,Obj,wd_string("unloadSeconds"));
+        for (int i=0;i<=WD_MAX_OUTPUTS;i++) {
+            if (mac.hosts[i].window) stage_unload_after(&mac.hosts[i].stage,mac.draft.unload_seconds);
+        }
+        return;
+    }
     if (command==VOLUME) {
         mac.draft.volume=(int)(A0(double,mac.volume,"doubleValue")+0.5);
         mac_audio(mac.draft.volume);
@@ -431,7 +447,17 @@ static void create_editor(void)
     button("Пауза / Пуск",PAUSE,box(470,126,136,32));
     button("Дальше",NEXT,box(606,126,108,32));
     button("Стоп",STOP,box(717,126,118,32));
-    mac.editor_status=label("Задайте порядок показа и выберите экран",box(24,80,802,20),12,false);
+    mac.editor_status=label("Задайте порядок показа и выберите экран",box(24,80,382,20),12,false);
+    label("Выгружать видео при автопаузе",box(425,80,260,20),13,false);
+    mac.unload=choice(box(687,74,148,30),delay_labels,DELAY_COUNT,UNLOAD_AFTER);
+    PUT(mac.unload,"setToolTip:",wd_string("Задержка для всех экранов. Ручная пауза сохраняет текущий кадр."));
+    Obj saved=A1(Obj,prefs,"objectForKey:",Obj,wd_string("unloadSeconds"));
+    long wanted=saved ? A0(long,saved,"integerValue") : WD_UNLOAD_DEFAULT;
+    int position=0;
+    for (int i=0;i<DELAY_COUNT;i++) if (delays[i]==WD_UNLOAD_DEFAULT) position=i;
+    for (int i=0;i<DELAY_COUNT;i++) if (delays[i]==wanted) position=i;
+    mac.draft.unload_seconds=delays[position];
+    select_at(mac.unload,position);
     Obj system=button("Установить фото в macOS",SYSTEM_PHOTO,box(19,23,244,36));
     PUT(system,"setToolTip:",wd_string("Поменять системный фон. Фотография останется после закрытия приложения."));
     button("Просмотр",PREVIEW,box(510,23,138,36));

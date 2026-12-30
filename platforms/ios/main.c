@@ -44,7 +44,8 @@ static void report(Stage *s,int index)
 
 void mobile_activity(void)
 {
-    stage_active(&stage,ui.connected && ui.active && !ui.paused);
+    bool visible=ui.connected && ui.active;
+    stage_activity(&stage,visible && !ui.paused,visible && ui.paused);
 }
 
 void mobile_run(bool remember)
@@ -126,6 +127,7 @@ static void scene_event(Obj self,Sel cmd,Obj scene)
     if (scene!=ui.scene || !ui.connected || self!=ui.delegate) return;
     ui.active=cmd==SEL("sceneDidBecomeActive:");
     mobile_activity();
+    if (cmd==SEL("sceneDidEnterBackground:")) stage_background(&stage);
     if (cmd!=SEL("sceneDidDisconnect:")) return;
     ui.connected=false;
     PUT(GET(CLS("NSNotificationCenter"),"defaultCenter"),"removeObserver:",self);

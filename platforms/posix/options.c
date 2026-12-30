@@ -39,9 +39,9 @@ static int usage(int rc)
         "  --backend auto|x11|wayland|gnome|kde|mate|plasma|shell|preview   --output NAME (Wayland)\n"
         "  gnome, kde and mate set persistent system photos.\n"
         "  --player auto|mpv|gstreamer    (X11 video)\n"
-        "  --unload-after 1..3600|never   (seconds hidden, default 30)\n"
         "  --hwdec auto|auto-safe|no|vaapi|nvdec|vdpau|vulkan|drm    --software\n"
 #endif
+        "  --unload-after 1..3600|never   (seconds hidden, default 30)\n"
         "  --check    --verbose    --no-auto-pause    --help    --version\n"
         "  Signals: USR1 next, USR2 previous, HUP pause/resume, TERM quit.\n"
         "  Daily schedules and per-file settings are read from .wdlist files.\n",
@@ -81,7 +81,7 @@ uint32_t wd_seed(void)
 
 void wd_options_init(WdOptions *o)
 {
-    *o=(WdOptions){.control=-1,.hwdec="auto-safe",.output="*",.auto_pause=true,.unload_seconds=30};
+    *o=(WdOptions){.control=-1,.hwdec="auto-safe",.output="*",.auto_pause=true,.unload_seconds=WD_UNLOAD_DEFAULT};
 }
 
 bool wd_read_plan(WdPlan *plan,const char *file)
@@ -251,10 +251,10 @@ int wd_options_parse(WdOptions *o,int argc,char **argv)
             int choice=lookup(arg,players,sizeof(players)/sizeof(*players));
             if (choice<0) return usage(2);
             o->player=choice;
+#endif
         } else if (!strcmp(a,"--unload-after")) {
             if (!strcmp(arg,"never")) o->unload_seconds=0;
-            else if ((o->unload_seconds=wd_decimal(arg,3600))<1) return usage(2);
-#endif
+            else if ((o->unload_seconds=wd_decimal(arg,WD_UNLOAD_MAX))<1) return usage(2);
         } else return usage(2);
     }
     if ((playlist && defaults) || (!playlist && !o->plan.deck.count)) return usage(2);

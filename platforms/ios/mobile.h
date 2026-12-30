@@ -6,12 +6,12 @@
 // background image decode can still finish after a scene has disconnected.
 enum MobileCommand {
     EXAMPLES,PREVIOUS,PAUSE,NEXT,EXPAND,ADD,OPEN,EXPORT,ORDER,
-    UP,DOWN,REPEAT,REMOVE,APPLY,SHARE,VOLUME,NEW_LIST,COUNT
+    UP,DOWN,REPEAT,REMOVE,APPLY,SHARE,VOLUME,NEW_LIST,UNLOAD_AFTER,COUNT
 };
 typedef struct {
     Obj scene,window,controller,root,delegate;
     Obj title,preview,status,scroll,list,header,caption,credit,level,hint;
-    Obj controls[COUNT],seconds,time,fit;
+    Obj controls[COUNT],seconds,time,fit,unload;
     Obj documents,examples,current;
     WdOptions draft;
     unsigned row;

@@ -44,10 +44,7 @@ static void imported(void *context)
     if (ui.connected && s->owner==ui.delegate) {
         ui.busy=false;
         if (s->ok) {
-            s->draft.volume=ui.draft.volume;
-            wd_plan_release(&ui.draft.plan);
-            ui.draft=s->draft;
-            wd_options_init(&s->draft);
+            album_take(&ui.draft,&s->draft);
             mobile_refresh(s->first);
             mobile_message("Готово. Для запуска нажмите «Применить».");
         } else mobile_message(s->plan ? "Сначала добавьте файлы из плейлиста." :

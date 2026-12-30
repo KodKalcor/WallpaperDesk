@@ -41,6 +41,7 @@ void stage_open(Stage *s,Obj root,void (*report)(Stage *,int))
     s->index=-1;
     s->report=report;
     s->active=true;
+    s->manual=false;
     s->scale=1;
     FLAG(root,"setMasksToBounds:",true);
 }
@@ -57,6 +58,7 @@ static void remove_layer(Obj *layer)
 static void stop_media(Stage *s)
 {
     s->generation++;
+    s->release_at=s->seek_until=0;
     s->waiting=s->playing=s->need_image=false;
     if (s->player) {
         ACTION(s->player,"pause");
@@ -79,6 +81,7 @@ void stage_clear(Stage *s)
     remove_layer(&s->visible);
     wd_plan_release(&s->options.plan);
     s->index=-1;
+    s->resume_time=(MediaTime){};
     s->installed=s->accepted=false;
 }
 
@@ -139,6 +142,7 @@ void stage_volume(Stage *s,int volume)
 static void failed(Stage *s)
 {
     stop_media(s);
+    s->resume_time=(MediaTime){};
     s->index=wd_deck_skip(&s->options.plan.deck);
     s->accepted=s->installed=false;
     // One callback per attempt. A list of bad files cannot grow the stack.
@@ -147,6 +151,12 @@ static void failed(Stage *s)
         schedule(s,-1);
         if (s->report) s->report(s,-1);
     }
+}
+
+static bool usable(MediaTime t)
+{
+    return (t.flags&1u) && !(t.flags&28u) && t.scale>0 &&
+           t.value>0 && t.value<=(int64_t)t.scale*86400;
 }
 
 static void present(Stage *s,bool movie)
@@ -160,18 +170,25 @@ static void present(Stage *s,bool movie)
     s->loading=nullptr;
     s->visible_movie=movie;
     s->installed=true;
+    s->resume_time=(MediaTime){};
+    s->seek_until=0;
     s->waiting=false;
     commit();
     if (!s->accepted) {
         uint64_t ms=0;
         if (movie) {
             MediaTime t=wd_duration(s->item);
-            if ((t.flags&1u) && !(t.flags&28u) && t.scale>0 &&
-                t.value>0 && t.value<=(int64_t)t.scale*86400)
+            if (usable(t))
                 ms=(uint64_t)t.value*1000u/(unsigned)t.scale;
         }
         wd_deck_ready(&s->options.plan.deck,movie,ms,wd_now_ms(),wd_local_ms());
         s->accepted=true;
+    }
+    if (s->manual) {
+        if (s->playing) ACTION(s->player,"pause");
+        s->playing=false;
+        wd_deck_tick(&s->options.plan.deck,wd_now_ms(),wd_local_ms(),false);
+        schedule(s,-1);
     }
     sound(s);
     if (s->report) s->report(s,s->index);
@@ -202,7 +219,7 @@ static void image_done(void *context)
     bool current=job->generation==s->generation;
     s->loading_image=false;
     Obj pool=NEW("NSAutoreleasePool");
-    if (current && !s->active) s->need_image=true;
+    if (current && !s->active && !s->manual) s->need_image=true;
     else if (current && !job->result) failed(s);
     else if (current) {
         s->px=(unsigned)oc.image_width(job->result);
@@ -213,7 +230,7 @@ static void image_done(void *context)
     }
     if (job->result) oc.release_cf(job->result);
     free(job);
-    if (s->active && s->need_image) start_image(s);
+    if ((s->active || s->manual) && s->need_image) start_image(s);
     wd_drop(pool);
 }
 
@@ -260,14 +277,16 @@ static void start_movie(Stage *s)
     if (!s->loading) { failed(s); return; }
     begin();
     PUT(s->loading,"setVideoGravity:",oc.resize);
+    A1(void,s->loading,"setOpacity:",float,0.f);
     place(s,s->loading);
     if (s->visible)
         A2(void,s->root,"insertSublayer:below:",Obj,s->loading,Obj,s->visible);
     else PUT(s->root,"addSublayer:",s->loading);
     commit();
-    s->waiting=s->playing=true;
+    s->waiting=true;
+    s->playing=!usable(s->resume_time);
     s->deadline=wd_now_ms()+15000;
-    ACTION(s->player,"play");
+    if (s->playing) ACTION(s->player,"play");
     schedule(s,16);
 }
 
@@ -278,7 +297,7 @@ static void prepare(Stage *s,int index)
     s->index=index;
     s->px=s->py=0;
     s->installed=false;
-    if (!s->active || index<0) return;
+    if ((!s->active && !s->manual) || index<0) return;
     if (!s->options.plan.paths[index]) { failed(s); return; }
     if (s->options.video[index]) start_movie(s);
     else start_image(s);
@@ -287,6 +306,7 @@ static void prepare(Stage *s,int index)
 static void next(Stage *s,int target)
 {
     s->accepted=false;
+    s->resume_time=(MediaTime){};
     prepare(s,target);
 }
 
@@ -301,18 +321,33 @@ bool stage_apply(Stage *s,WdOptions *source)
     return true;
 }
 
+// UIKit may suspend the process before any scheduled timer can fire.
+// Keep just the step and playback position, including on a manual pause.
+void stage_background(Stage *s)
+{
+    if (s->active || s->manual || s->index<0) return;
+    if (s->installed && s->player) {
+        MediaTime t=wd_time_of(s->player,"currentTime");
+        s->resume_time=usable(t) ? t : (MediaTime){};
+    }
+    schedule(s,-1);
+    stop_media(s);
+    remove_layer(&s->visible);
+    s->installed=false;
+}
+
 static void evaluate(Stage *s)
 {
     if (s->index<0) return;
-    if (!s->active) {
-        if (s->player) {
-            stop_media(s);
-            s->installed=false;
-        }
+    uint64_t now=wd_now_ms();
+    if (!s->active && (!s->manual || s->installed)) {
+        if (!s->player || !s->release_at) return;
+        // A cancelled dispatch timer may have already queued a callback.
+        if (now<s->release_at) { schedule(s,(int)(s->release_at-now)); return; }
+        stage_background(s);
         return;
     }
-    uint64_t now=wd_now_ms();
-    if (s->accepted) {
+    if (s->active && s->accepted && (s->installed || s->options.plan.mode==WD_DAILY || s->options.plan.deck.themed)) {
         int target=wd_deck_tick(&s->options.plan.deck,now,wd_local_ms(),true);
         if (target>=0) { next(s,target); return; }
     }
@@ -320,6 +355,29 @@ static void evaluate(Stage *s)
         if (A0(long,s->item,"status")==2 || A0(long,s->player,"status")==2 || now>=s->deadline) {
             failed(s);
             return;
+        }
+        if (usable(s->resume_time)) {
+            // Keep the layer hidden and muted until AVPlayer has sought to
+            // the stored frame. Never wait indefinitely for an exact match.
+            if (!s->seek_until) {
+                if (A0(long,s->item,"status")!=1) { schedule(s,40); return; }
+                MediaTime zero={0,1,1,0};
+                A3(void,s->player,"seekToTime:toleranceBefore:toleranceAfter:",
+                   MediaTime,s->resume_time,MediaTime,zero,MediaTime,zero);
+                s->seek_until=now+2000;
+                s->playing=true;
+                ACTION(s->player,"play");
+                schedule(s,16);
+                return;
+            }
+            if (now<s->seek_until) {
+                MediaTime t=wd_time_of(s->player,"currentTime");
+                if (!usable(t) || (double)t.value/t.scale+0.05 <
+                    (double)s->resume_time.value/s->resume_time.scale) {
+                    schedule(s,18);
+                    return;
+                }
+            }
         }
         if (!A0(bool,s->loading,"isReadyForDisplay")) {
             schedule(s,now+14500>=s->deadline ? 120 : 18);
@@ -341,24 +399,46 @@ static void evaluate(Stage *s)
     schedule(s,wd_deck_wait(&s->options.plan.deck,now));
 }
 
-void stage_active(Stage *s,bool active)
+static void arm_release(Stage *s)
 {
-    if (active==s->active) return;
+    int delay=s->options.unload_seconds*1000;
+    s->release_at=!s->active && !s->manual && s->player && delay ? wd_now_ms()+delay : 0;
+    schedule(s,s->release_at ? delay : -1);
+}
+
+void stage_unload_after(Stage *s,int seconds)
+{
+    if (seconds<0 || seconds>WD_UNLOAD_MAX || seconds==s->options.unload_seconds) return;
+    s->options.unload_seconds=seconds;
+    if (s->timer && !s->active && !s->manual && s->player) arm_release(s);
+}
+
+void stage_activity(Stage *s,bool active,bool manual)
+{
+    manual=manual && !active;
+    if (active==s->active && manual==s->manual) return;
     s->active=active;
+    s->manual=manual;
+    s->release_at=0;
     if (s->index<0) return;
     if (!active) {
         wd_deck_tick(&s->options.plan.deck,wd_now_ms(),wd_local_ms(),false);
-        if (s->player) ACTION(s->player,"pause");
-        s->playing=false;
         sound(s);
-        schedule(s,s->player ? WD_HOLD_MS : -1);
-        return;
+        if (!manual || s->installed) {
+            if (s->player) ACTION(s->player,"pause");
+            s->playing=false;
+            s->seek_until=0;
+            arm_release(s);
+            return;
+        }
+        // A paused preview may have lost its layer in the background. Draw
+        // a single frame with muted audio, then hold the clock in present().
     }
     if (s->player && !s->playing) {
-        s->playing=true;
+        s->playing=!usable(s->resume_time);
         s->deadline=wd_now_ms()+15000;
         sound(s);
-        ACTION(s->player,"play");
+        if (s->playing) ACTION(s->player,"play");
     }
     evaluate(s);
 }
@@ -386,10 +466,11 @@ void stage_move(Stage *s,int direction)
 void stage_end(Stage *s,Obj item,bool error)
 {
     if (s->index<0 || !s->player || item!=s->item) return;
-    if (error || s->waiting) { failed(s); return; }
+    if (error || (s->waiting && !s->seek_until)) { failed(s); return; }
+    if (s->seek_until) s->resume_time=(MediaTime){};
     if (s->active) evaluate(s);
     if (s->item!=item) return;
     MediaTime zero={0,1,1,0};
     A1(void,s->player,"seekToTime:",MediaTime,zero);
-    if (s->active) ACTION(s->player,"play");
+    if (s->active || (s->manual && s->waiting)) ACTION(s->player,"play");
 }

@@ -89,6 +89,9 @@ static void level(void)
     PUT(ui.level,"setText:",wd_string(text));
 }
 
+static const int delays[]={5,WD_UNLOAD_DEFAULT,120,0};
+enum { DELAY_COUNT=sizeof(delays)/sizeof(*delays) };
+
 void mobile_editor(void)
 {
     PUT(ui.root,"setBackgroundColor:",color("systemBackgroundColor"));
@@ -135,6 +138,18 @@ void mobile_editor(void)
     A1(void,slider,"setValue:",float,(float)ui.draft.volume);
     bind(slider,VOLUME,true);
     level();
+    ui.unload=label(ui.scroll,"Выгрузка при потере активности",15,true);
+    const char *names[]={"5 с","30 с","2 мин","Никогда"};
+    static_assert(DELAY_COUNT==sizeof(names)/sizeof(*names));
+    Obj delay=segments(names,DELAY_COUNT);
+    bind(delay,UNLOAD_AFTER,true);
+    PUT(delay,"setAccessibilityLabel:",wd_string("Выгрузка при потере активности"));
+    Obj saved=A1(Obj,GET(CLS("NSUserDefaults"),"standardUserDefaults"),"objectForKey:",Obj,wd_string("unloadSeconds"));
+    long wanted=saved ? A0(long,saved,"integerValue") : WD_UNLOAD_DEFAULT;
+    long position=1;
+    for (int i=0;i<DELAY_COUNT;i++) if (delays[i]==wanted) position=i;
+    ui.draft.unload_seconds=delays[position];
+    A1(void,delay,"setSelectedSegmentIndex:",long,position);
     button(ui.scroll,APPLY,"Применить");
     button(ui.scroll,SHARE,"Сохранить кадр");
     ui.hint=label(ui.scroll,"Выберите «Сохранить изображение». Установить его можно в настройках обоев.",14,false);
@@ -205,10 +220,12 @@ void mobile_size(void)
     frame(ui.fit,0,482,content,36);
     frame(ui.level,0,532,108,48);
     frame(ui.controls[VOLUME],112,532,content-116,48);
-    row(APPLY,2,0,590,content);
-    frame(ui.hint,0,644,content,58);
-    frame(ui.credit,0,710,content,48);
-    Extent size={content,ui.typing ? 1138 : 778};
+    frame(ui.unload,0,588,content,26);
+    frame(ui.controls[UNLOAD_AFTER],0,620,content,36);
+    row(APPLY,2,0,676,content);
+    frame(ui.hint,0,730,content,58);
+    frame(ui.credit,0,796,content,48);
+    Extent size={content,ui.typing ? 1224 : 864};
     A1(void,ui.scroll,"setContentSize:",Extent,size);
 }
 
@@ -337,6 +354,15 @@ static void command(Obj self,Sel cmd,Obj view)
     (void)cmd;
     int action=(int)A0(long,view,"tag");
     if (!ui.connected || self!=ui.delegate || (unsigned)action>=COUNT) return;
+    if (action==UNLOAD_AFTER) {
+        long position=A0(long,view,"selectedSegmentIndex");
+        if (position<0 || position>=DELAY_COUNT) return;
+        ui.draft.unload_seconds=delays[position];
+        stage_unload_after(&stage,ui.draft.unload_seconds);
+        A2(void,GET(CLS("NSUserDefaults"),"standardUserDefaults"),"setInteger:forKey:",
+           long,ui.draft.unload_seconds,Obj,wd_string("unloadSeconds"));
+        return;
+    }
     if (action==VOLUME) {
         ui.draft.volume=(int)(A0(float,view,"value")+0.5f);
         stage_volume(&stage,ui.draft.volume);

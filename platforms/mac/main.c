@@ -96,10 +96,11 @@ static void appearance_changed(Obj view,Sel selector)
 static void activity(MacHost *host)
 {
     if (!host || !host->window) return;
-    bool visible=!host->manual && !host->missing && !mac.sleeping && !mac.screen_sleep && !mac.locked;
+    bool awake=!host->missing && !mac.sleeping && !mac.screen_sleep && !mac.locked;
+    bool visible=awake && !host->manual;
     if (visible && host->stage.options.auto_pause)
         visible=(A0(unsigned long,host->window,"occlusionState")&WINDOW_VISIBLE)!=0;
-    stage_active(&host->stage,visible);
+    stage_activity(&host->stage,visible,awake && host->manual);
 }
 
 static void update_size(MacHost *host)

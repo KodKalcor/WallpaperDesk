@@ -4,8 +4,9 @@
 #include <string.h>
 #include <unistd.h>
 
-static void replace(WdOptions *to,WdOptions *from)
+void album_take(WdOptions *to,WdOptions *from)
 {
+    if (to==from) return;
     wd_plan_release(&to->plan);
     to->plan=from->plan;
     memcpy(to->video,from->video,sizeof(to->video));
@@ -18,7 +19,7 @@ bool album_open(WdOptions *draft,const char *playlist)
     wd_options_init(&loaded);
     bool ok=playlist && wd_options_resolve(&loaded,playlist)==0;
     for (unsigned i=0;ok && i<loaded.plan.deck.count;i++) ok=loaded.plan.paths[i]!=nullptr;
-    if (ok) replace(draft,&loaded);
+    if (ok) album_take(draft,&loaded);
     wd_plan_release(&loaded.plan);
     return ok;
 }
@@ -89,7 +90,7 @@ bool album_append(WdOptions *draft,const char *const *files,unsigned count)
         unsigned minute=available(&copy.plan,copy.plan.deck.count*60);
         ok=append(&copy,&additional,i,minute);
     }
-    if (ok) replace(draft,&copy);
+    if (ok) album_take(draft,&copy);
     wd_plan_release(&additional.plan);
     wd_plan_release(&copy.plan);
     return ok;

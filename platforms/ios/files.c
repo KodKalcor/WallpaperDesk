@@ -43,10 +43,7 @@ bool mobile_import(WdOptions *draft,const char *file,const char *documents,const
     }
     if (ok) ok=wd_options_resolve(&loaded,nullptr)==0;
     for (unsigned i=0;ok && i<loaded.plan.deck.count;i++) ok=loaded.plan.paths[i]!=nullptr;
-    if (ok) {
-        loaded.volume=draft->volume;
-        ok=album_copy(draft,&loaded);
-    }
+    if (ok) album_take(draft,&loaded);
     wd_plan_release(&loaded.plan);
     return ok;
 }

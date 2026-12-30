@@ -13,16 +13,19 @@ struct Stage {
     void (*report)(Stage *stage,int step);
     double width,height,scale;
     unsigned px,py;
-    uint64_t generation,deadline;
+    uint64_t generation,deadline,release_at,seek_until;
+    MediaTime resume_time;
     int index;
-    bool active,accepted,playing,loading_image,need_image;
+    bool active,manual,accepted,playing,loading_image,need_image;
     bool visible_movie,waiting,installed;
 };
 
 void stage_open(Stage *stage,Obj root,void (*report)(Stage *,int));
 void stage_size(Stage *stage,double width,double height,double scale);
 bool stage_apply(Stage *stage,WdOptions *source);
-void stage_active(Stage *stage,bool active);
+void stage_activity(Stage *stage,bool active,bool manual);
+void stage_unload_after(Stage *stage,int seconds);
+void stage_background(Stage *stage);
 void stage_clock(Stage *stage);
 void stage_appearance(Stage *stage,bool dark);
 void stage_volume(Stage *stage,int volume);

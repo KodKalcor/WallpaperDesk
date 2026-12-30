@@ -26,9 +26,17 @@ int main(void)
 
     WdOptions a={},b={},c={};
     wd_options_init(&a);
+    CHECK(a.unload_seconds==WD_UNLOAD_DEFAULT);
     a.volume=38;
+    a.unload_seconds=15;
     const char *files[]={"Пейзаж с луной.png","stars.mp4"};
     CHECK(sample(files[0]) && sample(files[1]));
+    char *args[]={"wallpaperdesk","--unload-after","never","--","stars.mp4"};
+    CHECK(!wd_options_parse(&b,5,args) && !b.unload_seconds);
+    wd_plan_release(&b.plan);
+    args[2]="3600";
+    CHECK(!wd_options_parse(&b,5,args) && b.unload_seconds==WD_UNLOAD_MAX);
+    wd_plan_release(&b.plan);
     CHECK(album_append(&a,files,2));
     CHECK(!a.video[0] && a.video[1] && a.plan.deck.count==2);
     CHECK(album_edit(&a,0,"5","07:00",WD_CONTAIN));
@@ -39,7 +47,7 @@ int main(void)
     CHECK(album_move(&a,1,-1) && !album_move(&a,0,-1));
     CHECK(a.video[0] && !a.video[1] && a.video[2]);
     CHECK(album_remove(&a,2));
-    CHECK(album_copy(&b,&a) && b.volume==38 && b.plan.paths[0]!=a.plan.paths[0]);
+    CHECK(album_copy(&b,&a) && b.volume==38 && b.unload_seconds==15 && b.plan.paths[0]!=a.plan.paths[0]);
     CHECK(album_save(&b,path));
     CHECK(album_edit(&b,1,"5","12:00",WD_CONTAIN) && !album_save(&b,path));
     CHECK(album_open(&c,path) && c.plan.deck.count==2 && c.plan.mode==WD_DAILY);
@@ -48,7 +56,7 @@ int main(void)
     CHECK(album_remove(&a,0) && !a.video[0] && a.plan.deck.steps[0].asset==1);
     CHECK(mobile_export(&c,path));
     CHECK(mobile_import(&a,path,"/folder-missing",real));
-    CHECK(a.plan.deck.count==2 && a.volume==38 && a.video[0]);
+    CHECK(a.plan.deck.count==2 && a.volume==38 && a.unload_seconds==15 && a.video[0]);
     for (int preset=WD_PRESET_THEME;preset<WD_PRESET_COUNT;preset++) {
         CHECK(album_order(&a,preset) && album_copy(&b,&a) && wd_plan_preset(&b.plan)==preset);
         CHECK(album_save(&b,path) && album_open(&c,path) && wd_plan_preset(&c.plan)==preset);

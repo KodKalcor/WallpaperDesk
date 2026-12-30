@@ -5,7 +5,7 @@
 enum MacCommand {
     EDITOR=10, ADD_FILES, EXAMPLE, IMPORT_FILE, EXPORT_FILE, ORDER, VOLUME, APPLY, PREVIEW,
     MOVE_UP, MOVE_DOWN, REPEAT, REMOVE, STOP, PAUSE, NEXT, PREVIOUS, MUTE, QUIT, SYSTEM_PHOTO,
-    SAVE_STEP, SELECT_DISPLAY, STOP_ALL
+    SAVE_STEP, SELECT_DISPLAY, STOP_ALL, UNLOAD_AFTER
 };
 
 typedef struct {
@@ -17,7 +17,7 @@ typedef struct {
 
 typedef struct {
     Obj app,delegate,center,status,status_icon,window;
-    Obj table,editor_status,mode,seconds,minute,fit,volume,screens,level,automatic;
+    Obj table,editor_status,mode,seconds,minute,fit,volume,screens,level,automatic,unload;
     bool syncing,interactive,sleeping,screen_sleep,locked;
     int selected;
     WdOptions draft,launch;
