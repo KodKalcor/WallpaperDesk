@@ -3,6 +3,7 @@
 #include "gpu.h"
 #include "child.h"
 #include "transfer.h"
+#include "scale_job.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -13,6 +14,7 @@ static int usage(int error)
     fputs("WallpaperDesk " WD_VERSION " | Windows " WD_ARCH "\n"
           "  wdctl start | open | safe | status | quit\n"
           "  wdctl add FILE [FILE ...] | list | favorite ID on|off | remove ID\n"
+          "  wdctl upscale ID 2x|720|1080|1440|2160 [soft|balanced|sharp [OUTPUT.mp4]]\n"
           "  wdctl apply SCREEN ID [cover|contain|stretch|center] [RRGGBB]\n"
           "  wdctl clear SCREEN | cancel SCREEN | next SCREEN | previous SCREEN\n"
           "  wdctl group single|duplicate|span 1,2|all [ID [FIT [RRGGBB]] | playlist ID]\n"
@@ -573,11 +575,55 @@ static int binding_command(int argc,WCHAR **args,bool keys)
     return error_code(hr);
 }
 
+// Console cancellation can run on a different thread at process shutdown.
+// The storage remains valid for the entire lifetime of this command.
+static WdScaleWork encoding;
+
+static BOOL WINAPI cancel_scale(DWORD event)
+{
+    if (event!=CTRL_C_EVENT && event!=CTRL_BREAK_EVENT) return FALSE;
+    InterlockedExchange(&encoding.cancel,1);
+    return TRUE;
+}
+
+static int upscale(int argc,WCHAR **args)
+{
+    if (argc<4 || argc>6) return usage(2);
+    const WCHAR *targets[]={L"2x",L"720",L"1080",L"1440",L"2160"};
+    const WCHAR *profiles[]={L"soft",L"balanced",L"sharp"};
+    int scale=index_of(args[3],targets,WD_LEN(targets));
+    int profile=argc>=5 ? index_of(args[4],profiles,WD_LEN(profiles)) : WD_DETAIL_BALANCED;
+    if (scale<0 || profile<0 || number(args[2])<=0) return usage(2);
+    HRESULT hr;
+    WdStore *db=wd_store_open_result(&hr);
+    if (!db) return error_code(hr);
+    WdScaleWork *job=&encoding;
+    job->target=(WdScaleTarget)scale;
+    job->detail=(WdDetail)profile;
+    job->source=number(args[2]);
+    if (argc==6 && (!*args[5] || !wd_copy(job->destination,WD_PATH,args[5]))) hr=E_INVALIDARG;
+    else {
+        SetConsoleCtrlHandler(cancel_scale,TRUE);
+        hr=wd_scale_run(job,db);
+        SetConsoleCtrlHandler(cancel_scale,FALSE);
+    }
+    if (SUCCEEDED(hr)) {
+        printf("{\"id\":%lld,\"source\":%lld,\"width\":%d,\"height\":%d,\"frames\":%ld,"
+               "\"cached\":%d,\"path\":",job->output,job->source,job->width,job->height,job->frames,job->cached);
+        string(job->destination);
+        puts("}");
+        wd_call((WdCommand){.op=WD_REFRESH},nullptr);
+    }
+    wd_store_close(db);
+    return error_code(hr);
+}
+
 static int run(int argc,WCHAR **args)
 {
     if (argc<2 || !wcscmp(args[1],L"help") || !wcscmp(args[1],L"--help")) return usage(0);
     const WCHAR *op=args[1];
     if (!wcscmp(op,L"gpu")) return adapters(argc,args);
+    if (!wcscmp(op,L"upscale")) return upscale(argc,args);
     if (!wcscmp(op,L"rule")) return binding_command(argc,args,false);
     if (!wcscmp(op,L"key")) return binding_command(argc,args,true);
     if (!wcscmp(op,L"group")) return group_command(argc,args);

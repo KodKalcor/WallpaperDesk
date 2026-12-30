@@ -1,0 +1,386 @@
+#include "scale_job.h"
+#include "stream.h"
+#include "com.h"
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <mferror.h>
+#include <stdlib.h>
+
+// Media Foundation runs only in the per-export DeskVideo process. Its input
+// is the same pinned local file as playback. It never writes to the original.
+typedef struct {
+    WdEncode *task;
+    IMFSourceReader *reader;
+    IMFSinkWriter *writer;
+    IMFByteStream *output;
+    IMFMediaType *source;
+    IMFSample *first;
+    DWORD video_index;
+    int64_t origin;
+    WdUpscale *filter;
+    DWORD video,audio;
+    UINT width,height,x,y,rotation;
+    UINT64 rate;
+    int64_t frame_time;
+    DWORD input_bytes,output_bytes;
+    BYTE *copy,*rotated;
+} Encoder;
+
+static HRESULT layout(Encoder *p)
+{
+    WdSource *s=&p->task->source;
+    IMFMediaType *type=nullptr;
+    HRESULT hr;
+    UINT64 size;
+    GUID format;
+    WD_TRY(IMFSourceReader_GetCurrentMediaType(p->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM,&type));
+    WD_TRY(IMFMediaType_GetGUID(type,&MF_MT_SUBTYPE,&format));
+    WD_REQUIRE(IsEqualGUID(&format,&MFVideoFormat_NV12),WD_E_FORMAT);
+    WD_TRY(IMFMediaType_GetUINT64(type,&MF_MT_FRAME_SIZE,&size));
+    p->width=(UINT)(size>>32);
+    p->height=(UINT)size;
+    UINT w=p->rotation%180 ? s->height : s->width;
+    UINT h=p->rotation%180 ? s->width : s->height;
+    WD_REQUIRE(w && h && p->width>=w && p->height>=h && p->width<=4096 && p->height<=4096 &&
+               !((p->width|p->height)&1),WD_E_FORMAT);
+    p->x=p->y=0;
+    MFVideoArea area={};
+    UINT bytes=0;
+    if (SUCCEEDED(IMFMediaType_GetBlob(type,&MF_MT_MINIMUM_DISPLAY_APERTURE,(BYTE *)&area,sizeof(area),&bytes)) ||
+        SUCCEEDED(IMFMediaType_GetBlob(p->source,&MF_MT_MINIMUM_DISPLAY_APERTURE,(BYTE *)&area,sizeof(area),&bytes))) {
+        WD_REQUIRE(bytes==sizeof(area) && !area.OffsetX.fract && !area.OffsetY.fract &&
+                   area.OffsetX.value>=0 && area.OffsetY.value>=0,WD_E_FORMAT);
+        p->x=(UINT)area.OffsetX.value;
+        p->y=(UINT)area.OffsetY.value;
+    }
+    WD_REQUIRE(p->x+w<=p->width && p->y+h<=p->height && !((p->x|p->y)&1),WD_E_FORMAT);
+    p->input_bytes=p->width*p->height*3/2;
+    free(p->copy);
+    p->copy=malloc(p->input_bytes);
+    WD_REQUIRE(p->copy,E_OUTOFMEMORY);
+cleanup:
+    WD_RELEASE_COM(type);
+    return hr;
+}
+
+static HRESULT video_type(Encoder *p,bool encoded,IMFMediaType **out)
+{
+    IMFMediaType *type=nullptr;
+    WdEncode *t=p->task;
+    HRESULT hr;
+    WD_TRY(MFCreateMediaType(&type));
+    WD_TRY(IMFMediaType_SetGUID(type,&MF_MT_MAJOR_TYPE,&MFMediaType_Video));
+    WD_TRY(IMFMediaType_SetGUID(type,&MF_MT_SUBTYPE,encoded ? &MFVideoFormat_H264 : &MFVideoFormat_NV12));
+    WD_TRY(IMFMediaType_SetUINT32(type,&MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive));
+    WD_TRY(IMFMediaType_SetUINT64(type,&MF_MT_FRAME_SIZE,((UINT64)t->width<<32)|t->height));
+    WD_TRY(IMFMediaType_SetUINT64(type,&MF_MT_FRAME_RATE,p->rate));
+    WD_TRY(IMFMediaType_SetUINT64(type,&MF_MT_PIXEL_ASPECT_RATIO,0x100000001ull));
+    // The compressed type can omit VUI fields which the decoder supplies
+    // at its first sample. H.264 encoders may omit all tags if given only
+    // some of the four fields. Fill unknowns using the playback convention.
+    IMFMediaType *raw=nullptr;
+    WD_TRY(IMFSourceReader_GetCurrentMediaType(p->reader,p->video_index,&raw));
+    const GUID *color[]={&MF_MT_VIDEO_NOMINAL_RANGE,&MF_MT_YUV_MATRIX,
+                         &MF_MT_VIDEO_PRIMARIES,&MF_MT_TRANSFER_FUNCTION};
+    UINT values[]={MFNominalRange_16_235,p->height>=720 ? MFVideoTransferMatrix_BT709 :
+                   MFVideoTransferMatrix_BT601,MFVideoPrimaries_BT709,MFVideoTransFunc_709};
+    for (unsigned i=0;i<WD_LEN(color);i++) {
+        UINT value=0;
+        if (FAILED(IMFMediaType_GetUINT32(raw,color[i],&value)) || !value)
+            IMFMediaType_GetUINT32(p->source,color[i],&value);
+        if (value) values[i]=value;
+    }
+    WD_RELEASE_COM(raw);
+    for (unsigned i=0;i<WD_LEN(color);i++)
+        WD_TRY(IMFMediaType_SetUINT32(type,color[i],values[i]));
+    if (encoded) {
+        WD_TRY(IMFMediaType_SetUINT32(type,&MF_MT_AVG_BITRATE,t->bitrate));
+        WD_TRY(IMFMediaType_SetUINT32(type,&MF_MT_MPEG2_PROFILE,100)); // H.264 High
+    } else {
+        WD_TRY(IMFMediaType_SetUINT32(type,&MF_MT_DEFAULT_STRIDE,t->width));
+        WD_TRY(IMFMediaType_SetUINT32(type,&MF_MT_SAMPLE_SIZE,p->output_bytes));
+        WD_TRY(IMFMediaType_SetUINT32(type,&MF_MT_FIXED_SIZE_SAMPLES,TRUE));
+        WD_TRY(IMFMediaType_SetUINT32(type,&MF_MT_ALL_SAMPLES_INDEPENDENT,TRUE));
+    }
+    *out=type;
+    return S_OK;
+cleanup:
+    WD_RELEASE_COM(type);
+    return hr;
+}
+
+static HRESULT configure_video(Encoder *p)
+{
+    HRESULT hr;
+    WdEncode *t=p->task;
+    DWORD track=MF_SOURCE_READER_FIRST_VIDEO_STREAM;
+    IMFMediaType *decoded=nullptr,*output=nullptr,*input=nullptr;
+    WD_TRY(IMFSourceReader_SetStreamSelection(p->reader,track,TRUE));
+    WD_TRY(IMFSourceReader_GetNativeMediaType(p->reader,track,0,&p->source));
+    WD_TRY(IMFMediaType_GetUINT64(p->source,&MF_MT_FRAME_RATE,&p->rate));
+    WD_REQUIRE((UINT)(p->rate>>32) && (UINT)p->rate,WD_E_FORMAT);
+    p->frame_time=WD_SECOND*(UINT)p->rate/(UINT)(p->rate>>32);
+    IMFMediaType_GetUINT32(p->source,&MF_MT_VIDEO_ROTATION,&p->rotation);
+    WD_REQUIRE(p->rotation<=270 && p->rotation%90==0,WD_E_FORMAT);
+    WD_TRY(MFCreateMediaType(&decoded));
+    WD_TRY(IMFMediaType_SetGUID(decoded,&MF_MT_MAJOR_TYPE,&MFMediaType_Video));
+    WD_TRY(IMFMediaType_SetGUID(decoded,&MF_MT_SUBTYPE,&MFVideoFormat_NV12));
+    WD_TRY(IMFSourceReader_SetCurrentMediaType(p->reader,track,nullptr,decoded));
+    // All tracks have already been selected so early audio stays queued.
+    for (int i=0;i<64 && !p->first;i++) {
+        DWORD flags=0;
+        WD_TRY(IMFSourceReader_ReadSample(p->reader,track,0,&p->video_index,&flags,&p->origin,&p->first));
+        WD_REQUIRE(!(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_ENDOFSTREAM)),WD_E_VIDEO);
+    }
+    WD_REQUIRE(p->first && p->origin>=-WD_SECOND && p->origin<=3602*WD_SECOND,WD_E_VIDEO);
+    WD_TRY(layout(p));
+    if (p->rotation) {
+        p->rotated=malloc((size_t)t->source.width*t->source.height*3/2);
+        WD_REQUIRE(p->rotated,E_OUTOFMEMORY);
+    }
+    p->output_bytes=t->width*t->height*3/2;
+    p->filter=wd_upscale_new(t->source.width,t->source.height,(int)t->width,(int)t->height,t->detail);
+    WD_REQUIRE(p->filter,E_OUTOFMEMORY);
+    WD_TRY(video_type(p,true,&output));
+    WD_TRY(IMFSinkWriter_AddStream(p->writer,output,&p->video));
+    WD_TRY(video_type(p,false,&input));
+    WD_TRY(IMFSinkWriter_SetInputMediaType(p->writer,p->video,input,nullptr));
+cleanup:
+    WD_RELEASE_COM(decoded);
+    WD_RELEASE_COM(input);
+    WD_RELEASE_COM(output);
+    return hr;
+}
+
+static HRESULT configure_audio(Encoder *p)
+{
+    DWORD track=MF_SOURCE_READER_FIRST_AUDIO_STREAM;
+    IMFMediaType *native=nullptr,*pcm=nullptr,*aac=nullptr,*actual=nullptr;
+    HRESULT hr=IMFSourceReader_GetNativeMediaType(p->reader,track,0,&native);
+    if (hr==MF_E_INVALIDSTREAMNUMBER || hr==MF_E_NO_MORE_TYPES) return S_OK;
+    if (FAILED(hr)) return hr;
+    GUID guid;
+    WD_TRY(IMFMediaType_GetGUID(native,&MF_MT_SUBTYPE,&guid));
+    p->task->audio=true;
+    if (IsEqualGUID(&guid,&MFAudioFormat_AAC)) {
+        // MP4 AAC is already suitable for the destination. Do not incur an
+        // extra lossy generation or change the timestamps of its packets.
+        WD_TRY(IMFSinkWriter_AddStream(p->writer,native,&p->audio));
+        WD_TRY(IMFSinkWriter_SetInputMediaType(p->writer,p->audio,native,nullptr));
+        p->task->passthrough=true;
+        goto cleanup;
+    }
+    WD_TRY(MFCreateMediaType(&pcm));
+    WD_TRY(IMFMediaType_SetGUID(pcm,&MF_MT_MAJOR_TYPE,&MFMediaType_Audio));
+    WD_TRY(IMFMediaType_SetGUID(pcm,&MF_MT_SUBTYPE,&MFAudioFormat_PCM));
+    WD_TRY(IMFMediaType_SetUINT32(pcm,&MF_MT_AUDIO_BITS_PER_SAMPLE,16));
+    WD_TRY(IMFSourceReader_SetCurrentMediaType(p->reader,track,nullptr,pcm));
+    WD_TRY(IMFSourceReader_GetCurrentMediaType(p->reader,track,&actual));
+    UINT rate,channels,bits;
+    WD_TRY(IMFMediaType_GetUINT32(actual,&MF_MT_AUDIO_SAMPLES_PER_SECOND,&rate));
+    WD_TRY(IMFMediaType_GetUINT32(actual,&MF_MT_AUDIO_NUM_CHANNELS,&channels));
+    WD_TRY(IMFMediaType_GetUINT32(actual,&MF_MT_AUDIO_BITS_PER_SAMPLE,&bits));
+    WD_REQUIRE((channels==1 || channels==2) && bits==16 && rate>=8000 && rate<=96000,WD_E_MEDIA);
+    WD_TRY(MFCreateMediaType(&aac));
+    WD_TRY(IMFMediaType_SetGUID(aac,&MF_MT_MAJOR_TYPE,&MFMediaType_Audio));
+    WD_TRY(IMFMediaType_SetGUID(aac,&MF_MT_SUBTYPE,&MFAudioFormat_AAC));
+    WD_TRY(IMFMediaType_SetUINT32(aac,&MF_MT_AUDIO_SAMPLES_PER_SECOND,rate==44100 ? 44100 : 48000));
+    WD_TRY(IMFMediaType_SetUINT32(aac,&MF_MT_AUDIO_NUM_CHANNELS,channels));
+    WD_TRY(IMFMediaType_SetUINT32(aac,&MF_MT_AUDIO_BITS_PER_SAMPLE,16));
+    WD_TRY(IMFMediaType_SetUINT32(aac,&MF_MT_AUDIO_AVG_BYTES_PER_SECOND,24000));
+    WD_TRY(IMFSinkWriter_AddStream(p->writer,aac,&p->audio));
+    WD_TRY(IMFSinkWriter_SetInputMediaType(p->writer,p->audio,actual,nullptr));
+cleanup:
+    WD_RELEASE_COM(native);
+    WD_RELEASE_COM(pcm);
+    WD_RELEASE_COM(actual);
+    WD_RELEASE_COM(aac);
+    return hr;
+}
+
+static HRESULT frame(Encoder *p,IMFSample *sample,int64_t timestamp)
+{
+    WdEncode *t=p->task;
+    IMFMediaBuffer *input=nullptr,*buffer=nullptr;
+    IMF2DBuffer *planar=nullptr;
+    IMFSample *output=nullptr;
+    BYTE *data=nullptr,*dest=nullptr;
+    DWORD length=0;
+    int64_t duration=0;
+    HRESULT hr;
+    WD_TRY(IMFSample_ConvertToContiguousBuffer(sample,&input));
+    const BYTE *source;
+    if (SUCCEEDED(IMFMediaBuffer_QueryInterface(input,&IID_IMF2DBuffer,(void **)&planar))) {
+        WD_TRY(IMF2DBuffer_GetContiguousLength(planar,&length));
+        WD_REQUIRE(length==p->input_bytes,WD_E_FORMAT);
+        WD_TRY(IMF2DBuffer_ContiguousCopyTo(planar,p->copy,length));
+        source=p->copy;
+    } else {
+        WD_TRY(IMFMediaBuffer_Lock(input,&data,nullptr,&length));
+        WD_REQUIRE(length==p->input_bytes,WD_E_FORMAT);
+        source=data;
+    }
+    const BYTE *y=source+p->width*p->y+p->x;
+    const BYTE *uv=source+p->width*(p->height+p->y/2)+p->x;
+    UINT stride=p->width;
+    if (p->rotation) {
+        int w=t->source.width,h=t->source.height;
+        WD_REQUIRE(wd_rotate_nv12(y,uv,stride,p->rotation%180 ? h : w,p->rotation%180 ? w : h,
+                                  p->rotation,p->rotated,(size_t)w*h*3/2),WD_E_FORMAT);
+        y=p->rotated;
+        uv=y+w*h;
+        stride=(UINT)w;
+    }
+    WD_TRY(MFCreateMemoryBuffer(p->output_bytes,&buffer));
+    WD_TRY(IMFMediaBuffer_Lock(buffer,&dest,&length,nullptr));
+    WD_REQUIRE(wd_upscale_nv12(p->filter,y,uv,stride,dest,length),WD_E_FORMAT);
+    IMFMediaBuffer_Unlock(buffer);
+    dest=nullptr;
+    WD_TRY(IMFMediaBuffer_SetCurrentLength(buffer,p->output_bytes));
+    WD_TRY(MFCreateSample(&output));
+    WD_TRY(IMFSample_AddBuffer(output,buffer));
+    if (FAILED(IMFSample_GetSampleDuration(sample,&duration)) || duration<=0) duration=p->frame_time;
+    WD_TRY(IMFSample_SetSampleDuration(output,duration));
+    WD_TRY(IMFSample_SetSampleTime(output,timestamp));
+    WD_TRY(IMFSinkWriter_WriteSample(p->writer,p->video,output));
+    InterlockedIncrement(&t->frames);
+    if (t->source.duration>0 && timestamp>=0 && timestamp<=t->source.duration)
+        InterlockedExchange(&t->progress,(LONG)(timestamp*985/t->source.duration));
+cleanup:
+    if (data) IMFMediaBuffer_Unlock(input);
+    if (dest) IMFMediaBuffer_Unlock(buffer);
+    WD_RELEASE_COM(planar);
+    WD_RELEASE_COM(input);
+    WD_RELEASE_COM(buffer);
+    WD_RELEASE_COM(output);
+    return hr;
+}
+
+static HRESULT iterate(Encoder *p)
+{
+    IMFSample *sample=nullptr;
+    IMFMediaType *type=nullptr;
+    WdEncode *t=p->task;
+    HRESULT hr=S_OK;
+    bool video=true,audio=t->audio;
+    DWORD v=p->video_index,a=MAXDWORD;
+    unsigned audio_packets=0;
+    int64_t last=0;
+    WD_TRY(frame(p,p->first,0));
+    WD_RELEASE_COM(p->first);
+    while (video || audio) {
+        WD_REQUIRE(!InterlockedCompareExchange(&t->cancel,0,0),HRESULT_FROM_WIN32(ERROR_CANCELLED));
+        DWORD index,flags;
+        LONGLONG pts=0;
+        WD_TRY(IMFSourceReader_ReadSample(p->reader,MF_SOURCE_READER_ANY_STREAM,0,&index,&flags,&pts,&sample));
+        WD_REQUIRE(!(flags&MF_SOURCE_READERF_ERROR) && index!=MAXDWORD,WD_E_VIDEO);
+        if (index!=v && index!=a) {
+            GUID major;
+            WD_TRY(IMFSourceReader_GetCurrentMediaType(p->reader,index,&type));
+            WD_TRY(IMFMediaType_GetMajorType(type,&major));
+            WD_RELEASE_COM(type);
+            if (IsEqualGUID(&major,&MFMediaType_Audio) && a==MAXDWORD && audio) a=index;
+            else { hr=WD_E_FORMAT; goto cleanup; }
+        }
+        if (index==v && (flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)) WD_TRY(layout(p));
+        if (sample) {
+            if (index==v) {
+                // Some MP4 decoders expose the reordering delay of the
+                // original GOP as the first PTS. Start at its first picture
+                // just like playback, preserving all subsequent intervals.
+                WD_REQUIRE(pts>=p->origin && pts<=(int64_t)3602*WD_SECOND,WD_E_VIDEO);
+                pts-=p->origin;
+                WD_REQUIRE(pts>last && pts<=t->source.duration+WD_SECOND,WD_E_VIDEO);
+                WD_TRY(frame(p,sample,pts));
+                last=pts;
+            } else {
+                WD_TRY(IMFSinkWriter_WriteSample(p->writer,p->audio,sample));
+                audio_packets++;
+            }
+            WD_RELEASE_COM(sample);
+        }
+        if (flags&MF_SOURCE_READERF_ENDOFSTREAM) {
+            if (index==v) video=false;
+            else audio=false;
+            if (video || audio) WD_TRY(IMFSourceReader_SetStreamSelection(p->reader,index,FALSE));
+        }
+    }
+    WD_REQUIRE(t->frames && (!t->audio || audio_packets),WD_E_MEDIA);
+    InterlockedExchange(&t->progress,990);
+    WD_TRY(IMFSinkWriter_Finalize(p->writer));
+cleanup:
+    WD_RELEASE_COM(type);
+    WD_RELEASE_COM(sample);
+    return hr;
+}
+
+static HRESULT encode(WdEncode *task)
+{
+    int w,h;
+    if (task->abi!=WD_ENCODE_ABI || task->source.kind!=WD_VIDEO || task->source.id<=0 ||
+        task->source.duration<=0 || task->source.duration>3600*WD_SECOND ||
+        task->source.path[WD_PATH-1] || task->temporary[WD_PATH-1] ||
+        !wd_scale_dimensions(task->source.width,task->source.height,task->target,&w,&h) ||
+        (unsigned)task->detail>=WD_DETAIL_COUNT || w!=(int)task->width || h!=(int)task->height ||
+        !task->bitrate || task->bitrate>60000000) return E_INVALIDARG;
+    Encoder p={.task=task};
+    HANDLE file;
+    HRESULT hr=wd_source_file(&task->source,&file);
+    if (FAILED(hr)) return hr;
+    IMFAttributes *attrs=nullptr;
+    IMFByteStream *bytes=nullptr;
+    WD_TRY(wd_stream(file,&bytes,nullptr));
+    WD_TRY(MFCreateSourceReaderFromByteStream(bytes,nullptr,&p.reader));
+    WD_TRY(IMFSourceReader_SetStreamSelection(p.reader,MF_SOURCE_READER_ALL_STREAMS,FALSE));
+    WD_TRY(MFCreateFile(MF_ACCESSMODE_WRITE,MF_OPENMODE_FAIL_IF_EXIST,MF_FILEFLAGS_NONE,
+                        task->temporary,&p.output));
+    InterlockedExchange(&task->created,1);
+    WD_TRY(MFCreateAttributes(&attrs,2));
+    WD_TRY(IMFAttributes_SetUINT32(attrs,&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,TRUE));
+    WD_TRY(IMFAttributes_SetGUID(attrs,&MF_TRANSCODE_CONTAINERTYPE,&MFTranscodeContainerType_MPEG4));
+    WD_TRY(MFCreateSinkWriterFromURL(nullptr,p.output,attrs,&p.writer));
+    hr=IMFSourceReader_SetStreamSelection(p.reader,MF_SOURCE_READER_FIRST_AUDIO_STREAM,TRUE);
+    if (FAILED(hr) && hr!=MF_E_INVALIDSTREAMNUMBER && hr!=MF_E_NO_MORE_TYPES) goto cleanup;
+    WD_TRY(configure_video(&p));
+    WD_TRY(configure_audio(&p));
+    WD_TRY(IMFSinkWriter_BeginWriting(p.writer));
+    WD_TRY(iterate(&p));
+cleanup:
+    WD_RELEASE_COM(p.writer);
+    WD_RELEASE_COM(p.output);
+    WD_RELEASE_COM(p.first);
+    WD_RELEASE_COM(p.source);
+    WD_RELEASE_COM(p.reader);
+    WD_RELEASE_COM(attrs);
+    WD_RELEASE_COM(bytes);
+    wd_upscale_free(p.filter);
+    free(p.copy);
+    free(p.rotated);
+    CloseHandle(file);
+    return hr;
+}
+
+int wd_encode_worker(const WCHAR *argument)
+{
+    WCHAR *end;
+    unsigned long long value=wcstoull(argument,&end,10);
+    if (!value || value>UINTPTR_MAX || *end) return 2;
+    HANDLE map=(HANDLE)(uintptr_t)value;
+    WdEncode *task=MapViewOfFile(map,FILE_MAP_ALL_ACCESS,0,0,sizeof(*task));
+    CloseHandle(map);
+    if (!task) return 2;
+    SetPriorityClass(GetCurrentProcess(),BELOW_NORMAL_PRIORITY_CLASS);
+    HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if (SUCCEEDED(hr)) {
+        hr=MFStartup(MF_VERSION,MFSTARTUP_LITE);
+        if (SUCCEEDED(hr)) {
+            hr=encode(task);
+            MFShutdown();
+        }
+        CoUninitialize();
+    }
+    task->result=hr;
+    UnmapViewOfFile(task);
+    return FAILED(hr);
+}

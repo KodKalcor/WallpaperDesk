@@ -3,6 +3,7 @@
 #ifdef WD_VIDEO_HOST
 #include "video.h"
 #include "audio.h"
+#include "scale_job.h"
 #endif
 #include <shellapi.h>
 #include <stdlib.h>
@@ -468,6 +469,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
     int64_t started=wd_clock();
     int argc;
     WCHAR **args=CommandLineToArgvW(GetCommandLineW(),&argc);
+#ifdef WD_VIDEO_HOST
+    if (args && argc==3 && !wcscmp(args[1],L"--upscale")) {
+        int rc=wd_encode_worker(args[2]);
+        LocalFree(args);
+        return rc;
+    }
+#endif
     if (!args || argc!=5 || wcscmp(args[1],L"--channel")) return 2;
     HANDLE map=(HANDLE)(uintptr_t)wcstoull(args[2],nullptr,10);
     Host p={.control=(HANDLE)(uintptr_t)wcstoull(args[3],nullptr,10),
