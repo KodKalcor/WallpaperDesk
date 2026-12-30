@@ -1,10 +1,10 @@
 #pragma once
 #include "image.h"
 
-enum { WD_CHANNEL_VERSION=0x5744000c, WD_READY_MS=12000 };
+enum { WD_CHANNEL_VERSION=0x5744000d, WD_READY_MS=12000 };
 typedef enum { WD_MODE_DESKTOP, WD_MODE_PROBE, WD_MODE_TEST, WD_MODE_PREVIEW } WdHostMode;
 typedef enum { WD_STAGE, WD_SHOW, WD_FREEZE, WD_STOP } WdControl;
-typedef enum { WD_LOADING, WD_PREPARED, WD_PLAYING, WD_FROZEN, WD_FAILED, WD_FINISHED } WdState;
+typedef enum { WD_LOADING, WD_PREPARED, WD_PLAYING, WD_FROZEN, WD_SEEKING, WD_FAILED, WD_FINISHED } WdState;
 
 typedef struct {
     WdLayout mode;
@@ -53,6 +53,8 @@ typedef struct {
     WdCodec codec;
     // Private parent/child channel. Only the producer writes each field.
     volatile LONG control, volume, attached;
+    // Queued while frozen, consumed by the next SHOW. Zero means no seek.
+    volatile LONG seek_ms_plus_one;
     volatile LONG sound, sound_error;
     bool translucent;
     volatile LONG opacity, gain;
@@ -61,7 +63,8 @@ typedef struct {
     volatile LONG state, result;
     volatile LONG64 frames, requests, last_pts, first_us;
     volatile LONG64 position;
-    int64_t resume_at,first_position;
+    int64_t resume_at;
+    alignas(8) volatile LONG64 first_position;
     volatile LONG64 displayed[WD_MAX_OUTPUTS];
     WdSource source;
 } WdChannel;
@@ -119,6 +122,7 @@ HRESULT wd_child_open(WdChild *child, HANDLE job, const WdSource *source, WdLaun
 void wd_child_volume(WdChild *child,unsigned volume);
 void wd_child_envelope(WdChild *child,uint64_t envelope);
 void wd_child_control(WdChild *child, WdControl command, int fps);
+bool wd_child_seek(WdChild *child,uint64_t milliseconds);
 void wd_child_route(WdChild *child,unsigned active,unsigned retain,int fps);
 void wd_child_close(WdChild *child, bool wait);
 HRESULT wd_probe_source(HANDLE job, WdSource *source, WdPoster *poster, HANDLE cancel);

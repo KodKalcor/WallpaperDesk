@@ -94,7 +94,33 @@ int wmain(int argc,WCHAR **argv)
         }
         frame++;
     }
-    printf("%ls %ls: %u frames on NV12, %u loops, 640x360, resume %lld ms OK\n",
+    // Alternate direct seeks and seeks queued with a sample in flight. The
+    // yellow marker disappears precisely at 1 s. The last display interval
+    // must not wrap to the first sample prematurely.
+    static const unsigned offsets[]={0,1510,745,1021,998,1995,740,0,1984};
+    CHECK(wd_video_jump(video,-1)==E_INVALIDARG);
+    for (unsigned i=0;i<WD_LEN(offsets);i++) {
+        bool pending=(i&1)!=0;
+        if (pending) OK(wd_video_request(video));
+        OK(wd_video_jump(video,(int64_t)offsets[i]*WD_MS_100NS));
+        unsigned reads=0;
+        do {
+            CHECK(++reads<=65);
+            if (!pending) OK(wd_video_request(video));
+            pending=false;
+            CHECK(WaitForSingleObject(wd_video_event(video),3000)==WAIT_OBJECT_0);
+            OK(wd_video_take(video,&pts));
+        } while (hr==S_FALSE);
+        int64_t actual=wd_video_position(video)/WD_MS_100NS;
+        if (llabs(actual-offsets[i])>44 || (actual<1000)!=(offsets[i]<1000))
+            fprintf(stderr,"Wanted %u ms, got %lld ms\n",offsets[i],actual);
+        CHECK(llabs(actual-offsets[i])<=44 && wd_video_epoch(video)==0);
+        OK(wd_video_draw(video));
+        OK(wd_video_snapshot(video,&image));
+        CHECK(check_color(&image,290,100,255,offsets[i]<1000 ? 255 : 0,0));
+        wd_image_free(&image);
+    }
+    printf("%ls %ls: %u frames on NV12, %u loops, 640x360, 9 in-place seeks, resume %lld ms OK\n",
            wd_file_label(argv[1]),names[gpu.codec],count,loops,(long long)(saved/WD_MS_100NS));
 cleanup:
     wd_image_free(&image);

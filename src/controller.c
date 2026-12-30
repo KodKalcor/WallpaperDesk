@@ -741,9 +741,11 @@ static void follow_time(int i,uint64_t now)
             wd_timer_set(&next->timer,m.left);
             seek=m.position_ms;
         }
-        if (s->kind==WD_PHOTO && wd_current(&next->sequence)==wd_current(&show->sequence) &&
-            next->sequence.seed==show->sequence.seed) {
-            // A still at the same playlist index is already the correct frame.
+        if (wd_current(&next->sequence)==wd_current(&show->sequence) &&
+            next->sequence.seed==show->sequence.seed &&
+            (s->kind==WD_PHOTO || wd_child_seek(&s->player,seek))) {
+            // Same playlist item. A photo is already correct. A resident
+            // video can seek without replacing its decoder or its windows.
             *show=*next;
             show->preserve=false;
             free(next);
@@ -751,6 +753,9 @@ static void follow_time(int i,uint64_t now)
             return;
         }
         hr=queue_step(i,next);
+    } else if (wd_child_seek(&s->player,seek)) {
+        *hidden=(WdHidden){};
+        return;
     } else hr=assign(i,s->saved);
     if (SUCCEEDED(hr)) {
         s->catching_up=true;
@@ -865,7 +870,7 @@ static void status(WdStatus *r,HRESULT result)
             a->device=c->shared->device;
             a->codec=c->shared->codec;
             a->media_ms=InterlockedCompareExchange64(&c->shared->position,0,0)/WD_MS_100NS;
-            a->start_ms=c->shared->first_position/WD_MS_100NS;
+            a->start_ms=InterlockedCompareExchange64(&c->shared->first_position,0,0)/WD_MS_100NS;
             if ((unsigned)i==app.prefs.speaker) {
                 a->sound=(WdSound)c->shared->sound;
                 if (a->sound==WD_SOUND_PLAYING) a->gain=(unsigned)c->shared->gain;

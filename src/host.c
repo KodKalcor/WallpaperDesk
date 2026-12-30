@@ -32,7 +32,8 @@ typedef struct {
     WdTimings *timings;
     WdSubmitTime cost;
     int64_t requested, delivered, received, read_time;
-    bool reading, armed;
+    bool reading, armed, seeking;
+    uint64_t seek_until;
 #endif
 } Host;
 
@@ -297,7 +298,16 @@ static HRESULT advance(Host *p)
         }
         hr=wd_video_take(p->video,&p->pts);
         if (FAILED(hr)) return hr;
-        if (hr==S_FALSE || !wd_frame_due(p->pts,p->cadence.fps,&p->cadence)) return read_frame(p);
+        if (hr==S_FALSE) return read_frame(p);
+        int fps=p->cadence.fps;
+        if (p->seeking) {
+            // Until this sample arrives, the last frame and both swap
+            // chains stay intact. Restart video, cadence and sound together.
+            p->origin=wd_clock()-p->pts;
+            p->cadence=(WdCadence){};
+            if (p->timings) p->timings->previous=0;
+        }
+        if (!wd_frame_due(p->pts,fps,&p->cadence)) return read_frame(p);
         // Decode at most one frame ahead. While the timer is armed, do not
         // consume the read event or request another sample.
         if ((p->ch->control&255)==WD_SHOW) {
@@ -322,7 +332,12 @@ static HRESULT advance(Host *p)
     if (p->timings) record_interval(p,now,due_at,timer);
     count_frame(p,p->active);
     InterlockedExchange64(&p->ch->last_pts,p->pts);
-    InterlockedExchange64(&p->ch->position,wd_video_position(p->video));
+    int64_t position=wd_video_position(p->video);
+    if (p->seeking) {
+        InterlockedExchange64(&p->ch->first_position,position);
+        p->seeking=false;
+    }
+    InterlockedExchange64(&p->ch->position,position);
     return S_OK;
 }
 #endif
@@ -355,10 +370,16 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
     while (!p->closed) {
         HANDLE events[2]={p->control};
         DWORD n=1;
+        DWORD wait=delay;
 #ifdef WD_VIDEO_HOST
         if (current==WD_SHOW) events[n++]=p->armed ? p->timer : wd_video_event(p->video);
+        if (current==WD_SHOW && p->seeking) {
+            uint64_t now=GetTickCount64();
+            if (now>=p->seek_until) return WD_E_TIMEOUT;
+            if (wait>p->seek_until-now) wait=(DWORD)(p->seek_until-now);
+        }
 #endif
-        DWORD result=MsgWaitForMultipleObjectsEx(n,events,delay,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        DWORD result=MsgWaitForMultipleObjectsEx(n,events,wait,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
         if (result==WAIT_FAILED) return E_FAIL;
         if (result==WAIT_OBJECT_0+n) {
             MSG msg;
@@ -427,6 +448,17 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
         } else {
             int fps=(int)(route>>24);
             if (!wd_fps_valid(fps)) return E_INVALIDARG;
+            if (current!=WD_SHOW) {
+                LONG seek=InterlockedExchange(&ch->seek_ms_plus_one,0);
+                if (seek>0) {
+                    if (p->armed) CancelWaitableTimer(p->timer);
+                    p->armed=false;
+                    hr=wd_video_jump(p->video,(int64_t)(seek-1)*WD_MS_100NS);
+                    if (FAILED(hr)) return hr;
+                    p->seeking=true;
+                }
+                if (p->seeking) p->seek_until=GetTickCount64()+WD_READY_MS;
+            }
             if (p->cadence.fps!=fps) wd_frame_due(p->pts,fps,&p->cadence);
             if (current!=WD_SHOW) {
                 p->origin+=wd_clock()-p->paused_at;
@@ -440,9 +472,15 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
         }
         if ((current!=command || result==WAIT_OBJECT_0 || ch->volume) &&
             (p->audio || ch->sound!=WD_SOUND_ERROR))
-            wd_audio_update(&p->audio,file,ch,p->status,p->origin+wd_video_epoch(p->video),command==WD_SHOW);
+            wd_audio_update(&p->audio,file,ch,p->status,p->origin+wd_video_epoch(p->video),
+                            command==WD_SHOW && !p->seeking);
+        if (command==WD_SHOW && p->seeking) {
+            if (current!=command) report(p,WD_SEEKING,S_OK);
+            current=command;
+            continue;
+        }
 #endif
-        if (current!=command) {
+        if (current!=command || ch->state==WD_SEEKING) {
             current=command;
             report(p,command==WD_SHOW ? WD_PLAYING : WD_FROZEN,S_OK);
         }

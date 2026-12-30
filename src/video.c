@@ -45,10 +45,10 @@ struct WdVideo {
     WdCodec codec;
     unsigned blanks, frames;
     int64_t frame_time, first_time, last_time, epoch;
-    int64_t seek_target;
+    int64_t seek_target,jump;
     uint64_t seek_until;
     WdSubmitTime *cost;
-    bool pending, startup, matroska;
+    bool pending, startup, matroska, calibrated;
 };
 
 static ULONG STDMETHODCALLTYPE retain(IMFSourceReaderCallback *self)
@@ -481,7 +481,7 @@ HRESULT wd_video_request(WdVideo *v)
 int64_t wd_video_position(const WdVideo *v)
 {
     // Time on the source stream, independent of how many times it has looped.
-    int64_t position=v->first_time+(v->last_time-v->epoch);
+    int64_t position=v->last_time-v->epoch;
     return position>0 ? position : 0;
 }
 
@@ -502,10 +502,38 @@ HRESULT wd_video_resume(WdVideo *v,int64_t position)
 {
     if (!v || v->pending || v->frames || v->epoch || v->seek_target ||
         position<=0 || position>3600*WD_SECOND) return E_INVALIDARG;
-    // A non-seekable reader can still start at the beginning.
-    if (FAILED(seek(v,position))) return S_FALSE;
+    // Measure the time of the first displayed sample before seeking. For
+    // some MP4 readers zero is two or more frame intervals into the stream.
     v->seek_target=position;
-    v->seek_until=GetTickCount64()+2000;
+    return S_OK;
+}
+
+HRESULT wd_video_jump(WdVideo *v,int64_t position)
+{
+    if (!v || position<0 || position>3600*WD_SECOND) return E_INVALIDARG;
+    if (v->pending) {
+        // A ReadSample may already have completed while the desktop was
+        // hidden. Drain that one callback before SetCurrentPosition. Do not
+        // flush the decoder or wait on it from the controller thread.
+        v->jump=position+1;
+        return S_OK;
+    }
+    WD_RELEASE_COM(v->sample);
+    v->jump=0;
+    v->frames=v->blanks=0;
+    v->last_time=v->epoch=v->seek_target=0;
+    if (!v->calibrated) {
+        v->seek_target=position;
+        return S_OK;
+    }
+    HRESULT hr=seek(v,position);
+    if (FAILED(hr)) {
+        // Some readers can only rewind. Keep their usual loop behavior.
+        if (!position || FAILED(seek(v,0))) return hr;
+    } else {
+        v->seek_target=position;
+        v->seek_until=GetTickCount64()+2000;
+    }
     return S_OK;
 }
 
@@ -557,6 +585,10 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
     cb->sample=nullptr;
     if (FAILED(cb->result)) return cb->result;
     if (cb->flags & (MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED)) return WD_E_VIDEO;
+    if (v->jump) {
+        HRESULT hr=wd_video_jump(v,v->jump-1);
+        return FAILED(hr) ? hr : S_FALSE;
+    }
     if (cb->flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
         IMFMediaType *current=nullptr;
         bool valid=SUCCEEDED(IMFSourceReader_GetCurrentMediaType(
@@ -570,15 +602,6 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
     v->blanks=0;
     if (cb->pts < -WD_SECOND || cb->pts > 3601*WD_SECOND) return WD_E_VIDEO;
     if (!v->frames) {
-        // MF can seek to the preceding keyframe. Decode pre-roll without
-        // presenting it or advancing the playlist, with a bounded fallback.
-        if (v->seek_target && cb->pts+1000<v->seek_target) {
-            if (GetTickCount64()>=v->seek_until) return rewind_video(v);
-            WD_RELEASE_COM(v->sample);
-            return S_FALSE;
-        }
-        v->first_time=v->seek_target ? 0 : cb->pts;
-        v->seek_target=0;
         // The Windows Matroska source can report half the encoded rate.
         // Use the first sample's declared duration for the seam and the
         // library. During playback the original timestamps remain authoritative.
@@ -589,6 +612,34 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
                 v->frame_time=duration;
             }
         }
+        if (!v->calibrated) {
+            v->first_time=cb->pts;
+            v->calibrated=true;
+            if (v->seek_target) {
+                v->seek_until=GetTickCount64()+2000;
+                if (v->seek_target>=v->frame_time*3) {
+                    if (SUCCEEDED(seek(v,v->seek_target))) {
+                        WD_RELEASE_COM(v->sample);
+                        return S_FALSE;
+                    }
+                    v->seek_target=0;
+                }
+            }
+        }
+        if (v->seek_target) {
+            // Choose the frame covering the requested instant. Waiting
+            // until the first PTS >= target can skip the last frame and
+            // display the beginning of the next loop instead.
+            LONGLONG span;
+            if (FAILED(IMFSample_GetSampleDuration(v->sample,&span)) || span<=0 || span>WD_SECOND)
+                span=v->frame_time;
+            if (cb->pts-v->first_time+span<=v->seek_target+1000) {
+                if (GetTickCount64()>=v->seek_until) return rewind_video(v);
+                WD_RELEASE_COM(v->sample);
+                return S_FALSE;
+            }
+            v->seek_target=0;
+        } else v->first_time=cb->pts;
     }
     *pts=v->epoch+(cb->pts-v->first_time);
     if (v->frames && (*pts<=v->last_time || *pts-v->last_time > 2*WD_SECOND)) return WD_E_VIDEO;
