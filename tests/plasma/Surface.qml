@@ -61,8 +61,16 @@ Item {
                 console.log("WD_PLASMA_SINGLE_SPEAKER")
                 first.sleeping = second.sleeping = true
                 test.phase = 2
-            } else if (test.phase === 2 && !a.running && !b.running && !a.gain && !b.gain) {
+            } else if (test.phase === 2 && !a.running && !b.running && !a.gain && !b.gain &&
+                       a.unloadSeconds === 2 && b.unloadSeconds === 2) {
                 console.log("WD_PLASMA_BOTH_PAUSED")
+                test.phase = 20
+            } else if (test.phase === 20 && !a.unloadSeconds && !b.unloadSeconds) {
+                console.log("WD_PLASMA_MANUAL")
+                test.phase = 21
+            } else if (test.phase === 21 && a.unloadSeconds === 2 && b.unloadSeconds === 2) {
+                if (a.released || b.released) return
+                console.log("WD_PLASMA_PINNED")
                 test.phase = 3
             } else if (test.phase === 3 && a.released && b.released) {
                 console.log("WD_PLASMA_DECODERS_RELEASED")

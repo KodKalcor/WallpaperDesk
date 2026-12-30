@@ -134,6 +134,8 @@ Rectangle {
         }
         if (current?.key === s.id) {
             current.gain = Math.min(100, Math.max(0, s.gain))
+            if (s.video)
+                current.unloadSeconds = Number.isInteger(s.unload) && s.unload >= 0 && s.unload <= 3600 ? s.unload : 30
             current.hold = !!s.hold || sleeping
         }
     }

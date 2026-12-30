@@ -120,12 +120,23 @@ static void report(const WdOptions *o,unsigned code,int index)
     }
 }
 
-static void volume(WdOptions *o,WdPlayer *p)
+static void settings(WdOptions *o,WdPlayer *p)
 {
     if (o->control<0) return;
     int previous=o->volume;
-    unsigned char n;
-    while (recv(o->control,&n,1,0)==1) if (n<=100) o->volume=n;
+    unsigned char bytes[sizeof(WdPauseSettings)+1];
+    ssize_t n;
+    while ((n=recv(o->control,bytes,sizeof(bytes),0))>0) {
+        if (n==1 && bytes[0]<=100) o->volume=bytes[0];
+        if (n!=sizeof(WdPauseSettings)) continue;
+        WdPauseSettings change;
+        memcpy(&change,bytes,sizeof(change));
+        if (change.automatic>1 || change.seconds>3600) continue;
+        o->auto_pause=change.automatic!=0;
+        o->unload_seconds=change.seconds;
+        p->release_at=0;
+        if (o->backend==WD_PLASMA) wd_plasma_settings();
+    }
     if (p->index>=0 && o->video[p->index]) wd_player_volume(p,previous,o->volume);
 }
 
@@ -134,6 +145,7 @@ static int display(WdOptions *o,int channel,int x)
     WdPlayer current=WD_IDLE_PLAYER,next=WD_IDLE_PLAYER;
     WdDeck *deck=&o->plan.deck;
     bool covered=false,manual=false,previous=false;
+    unsigned last_notice=WD_RESUME;
     int appearance=-1,plasma=-1,shell=-1;
     if (o->backend==WD_SHELL) {
         shell=wd_shell_open(o->output);
@@ -173,7 +185,7 @@ static int display(WdOptions *o,int channel,int x)
         }
         if (ending) break;
         reap(&current,&next);
-        volume(o,&current);
+        settings(o,&current);
         uint64_t now=wd_now_ms();
         wd_player_update(&current,o,now);
         wd_player_update(&next,o,now);
@@ -206,6 +218,7 @@ static int display(WdOptions *o,int channel,int x)
                 fprintf(stderr,"restored step=%d start_ms=%llu\n",current.index+1,(unsigned long long)current.position);
             current.restoring=false;
             report(o,WD_READY_STEP,current.index);
+            last_notice=WD_READY_STEP;
             if (o->verbose) fprintf(stderr,"ready step=%d type=%s duration_ms=%llu pid=%ld\n",
                     current.index+1,o->video[current.index] ? "video" : "photo",
                     (unsigned long long)current.duration,(long)current.pid);
@@ -216,11 +229,10 @@ static int display(WdOptions *o,int channel,int x)
         bool hidden=wd_plasma_hidden() || wd_shell_paused(o->auto_pause)
                     || (o->auto_pause && (covered || current.obscured || wd_layer_hidden(current.wayland,now)));
         bool paused=manual || hidden;
-        if (plasma>=0) wd_plasma_set(paused,o->volume);
+        if (plasma>=0) wd_plasma_set(paused,manual,o->volume);
         wd_player_pause(&current,paused);
         if (current.failed) continue;
         if (wd_player_suspend(&current,o,hidden && !manual,now)) {
-            report(o,WD_RELEASED,current.index);
             if (o->verbose) fprintf(stderr,"released step=%d position_ms=%llu\n",
                                     current.index+1,(unsigned long long)current.position);
             // The compositor may have acknowledged a new watch surface
@@ -229,10 +241,12 @@ static int display(WdOptions *o,int channel,int x)
         }
         bool held=paused || current.stopped || current.sleeping;
         if (held!=previous && o->verbose) fprintf(stderr,"%s\n",held ? "paused" : "resumed");
-        if (held!=previous) {
-            bool waiting=plasma>=0 && current.index<0 && wd_plasma_hidden();
-            report(o,waiting ? WD_PLASMA_WAIT : held ? WD_HELD : WD_RESUME,current.index);
-        }
+        bool waiting=plasma>=0 && current.index<0 && wd_plasma_hidden();
+        unsigned notice=manual ? WD_HELD : waiting ? WD_PLASMA_WAIT : current.sleeping ? WD_RELEASED :
+                        held ? WD_HIDDEN : WD_RESUME;
+        if (notice!=last_notice && !(last_notice==WD_READY_STEP && notice==WD_RESUME))
+            report(o,notice,current.index);
+        last_notice=notice;
         previous=held;
         bool wake=current.sleeping && !paused && next.index<0;
         bool reschedule=wake && (deck->themed || deck->sequence.mode==WD_DAILY);

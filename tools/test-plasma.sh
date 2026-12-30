@@ -36,8 +36,14 @@ expect() {
     done
 }
 expect WD_QML_LISTENER
-"$1" --backend plasma --verbose --volume 31 --playlist "$dir/sample.wdlist" >"$dir/player" 2>&1 &
+"$1" --backend plasma --verbose --volume 31 --unload-after 2 --playlist "$dir/sample.wdlist" >"$dir/player" 2>&1 &
 player=$!
+expect WD_PLASMA_BOTH_PAUSED
+kill -HUP "$player"
+expect WD_PLASMA_MANUAL
+sleep 3
+kill -HUP "$player"
+expect WD_PLASMA_PINNED
 expect WD_PLASMA_DUAL_PASS
 expect WD_PLASMA_SKIPPED_VIDEO
 kill -TERM "$player"

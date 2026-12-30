@@ -5,6 +5,6 @@
     "url": "https://github.com/KodKalcor/WallpaperDesk",
     "shell-version": ["49", "50", "51"],
     "session-modes": ["user", "unlock-dialog"],
-    "version": 1,
-    "version-name": "0.4.0"
+    "version": 2,
+    "version-name": "0.5.0"
 }

@@ -13,7 +13,7 @@
 
 typedef struct {
     char sender[256],token[96];
-    bool active;
+    bool active,covered;
     unsigned rejected;
 } Client;
 
@@ -32,7 +32,7 @@ static struct {
     Frame current,next;
     unsigned counter;
     int volume;
-    bool paused,dirty;
+    bool paused,manual,dirty;
 } desk;
 
 static void send_message(DBusMessage *m)
@@ -109,6 +109,7 @@ static Client *view(const char *sender,const char *token,const char *output,cons
     }
     if (c) {
         Client *before=speaker();
+        c->covered=covered;
         c->active=visible || (covered && !desk.options->auto_pause);
         if (before!=speaker()) desk.dirty=true;
     }
@@ -145,8 +146,9 @@ static bool snapshot(DBusMessage *m,const char *sender)
     char *data=malloc(size);
     if (!data) return false;
     int n=snprintf(data,size,"{\"id\":%u,\"video\":%d,\"fit\":%d,\"hold\":%d,\"live\":%d,"
-                   "\"gain\":%d,\"url\":\"%s\"}",f->id,o->video[f->index],
-                   (int)o->plan.deck.steps[f->index].fit,hold,live,gain,f->uri);
+                   "\"gain\":%d,\"unload\":%d,\"url\":\"%s\"}",f->id,o->video[f->index],
+                   (int)o->plan.deck.steps[f->index].fit,hold,live,gain,
+                   desk.manual ? 0 : o->unload_seconds,f->uri);
     bool ok=n>0 && (size_t)n<size && reply(m,data);
     free(data);
     return ok;
@@ -245,10 +247,19 @@ bool wd_plasma_dispatch(void)
 
 bool wd_plasma_hidden(void) { return desk.bus && !speaker(); }
 
-void wd_plasma_set(bool paused,int gain)
+void wd_plasma_settings(void)
 {
-    if (!desk.bus || (paused==desk.paused && gain==desk.volume)) return;
+    if (!desk.bus) return;
+    for (unsigned i=0;i<CLIENTS;i++) if (desk.clients[i].covered)
+        desk.clients[i].active=!desk.options->auto_pause;
+    desk.dirty=true;
+}
+
+void wd_plasma_set(bool paused,bool manual,int gain)
+{
+    if (!desk.bus || (paused==desk.paused && manual==desk.manual && gain==desk.volume)) return;
     desk.paused=paused;
+    desk.manual=manual;
     desk.volume=gain;
     desk.dirty=true;
 }
@@ -317,7 +328,8 @@ void wd_plasma_close(void) {}
 bool wd_plasma_pending(void) { return false; }
 bool wd_plasma_dispatch(void) { return false; }
 bool wd_plasma_hidden(void) { return false; }
-void wd_plasma_set(bool pause,int gain) { (void)pause; (void)gain; }
+void wd_plasma_settings(void) {}
+void wd_plasma_set(bool pause,bool manual,int gain) { (void)pause; (void)manual; (void)gain; }
 unsigned wd_plasma_prepare(int index) { (void)index; return 0; }
 bool wd_plasma_update(unsigned id,bool *ready,uint64_t *duration,uint64_t *deadline,uint64_t now)
 {

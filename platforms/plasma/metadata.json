@@ -14,7 +14,7 @@
         ],
         "License": "MIT",
         "Website": "https://github.com/KodKalcor/WallpaperDesk",
-        "Version": "0.4.0"
+        "Version": "0.5.0"
     },
     "X-KDE-ParentApp": "org.kde.plasmashell",
     "X-WallpaperDesk-Publisher": "VARNETH INTERACTIVE",

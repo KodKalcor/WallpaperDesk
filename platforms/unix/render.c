@@ -42,7 +42,7 @@ static bool control(WdLayer *wayland,WdGst *gst,unsigned char command)
     return !paused || report('P',wayland ? wd_layer_position(wayland) : wd_gst_position(gst));
 }
 
-static int render(const WdOptions *o,int shell,WdLayer *w,WdGst *gst)
+static int render(int shell,WdLayer *w,WdGst *gst)
 {
     bool ready=false,hidden=false;
     uint64_t duration=0;
@@ -56,7 +56,7 @@ static int render(const WdOptions *o,int shell,WdLayer *w,WdGst *gst)
             if (w) wd_layer_pause(w,true);
             if (!report('R',duration)) return 1;
         }
-        bool covered=w && o->auto_pause && wd_layer_hidden(w,wd_now_ms());
+        bool covered=w && wd_layer_hidden(w,wd_now_ms());
         if (covered!=hidden) {
             hidden=covered;
             if (!report('H',hidden)) return 1;
@@ -93,7 +93,7 @@ static int start(const WdOptions *o,unsigned long layer,uint64_t start_ms)
         w=wd_layer_video(o,0,start_ms);
         if (!w) fputs("Check the Wayland protocol, output name and media libraries.\n",stderr);
     } else return 2;
-    int rc=w || gst ? render(o,shell,w,gst) : 1;
+    int rc=w || gst ? render(shell,w,gst) : 1;
     wd_gst_close(gst);
     wd_layer_close(w);
     wd_shell_close();

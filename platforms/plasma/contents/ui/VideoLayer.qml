@@ -11,6 +11,7 @@ Item {
     property int gain: 0
     property bool primed: false
     property bool released: false
+    property int unloadSeconds: 30
     property int saved: 0
     readonly property int duration: player.duration
     readonly property bool running: player.playbackState === MediaPlayer.PlayingState
@@ -55,16 +56,16 @@ Item {
             if (movie.primed || !player.hasVideo) return
             movie.primed = true
             player.pause()
-            if (movie.hold) unload.restart()
+            movie.scheduleUnload()
             movie.receiver.report(movie, true)
         }
     }
 
     Timer {
         id: unload
-        interval: 30000
+        interval: Math.max(1, movie.unloadSeconds) * 1000
         onTriggered: {
-            if (!movie.hold) return
+            if (!movie.hold || !movie.unloadSeconds || movie.released) return
             movie.saved = Math.max(0, player.position)
             movie.released = true
             player.stop()
@@ -72,6 +73,12 @@ Item {
         }
     }
 
+    function scheduleUnload() {
+        if (primed && hold && unloadSeconds && !released) unload.restart()
+        else unload.stop()
+    }
+
+    onUnloadSecondsChanged: scheduleUnload()
     onFileChanged: {
         if (file.toString()) {
             player.source = file
@@ -81,7 +88,7 @@ Item {
     onHoldChanged: {
         if (hold) {
             player.pause()
-            unload.restart()
+            scheduleUnload()
         } else {
             unload.stop()
             if (released) {

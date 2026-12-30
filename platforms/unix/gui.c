@@ -31,6 +31,7 @@ static const unsigned char theme[]={
     F(gtk_widget_set_tooltip_text) F(gtk_button_set_label) F(gtk_entry_set_text) F(gtk_entry_get_text) \
     F(gtk_combo_box_set_active) F(gtk_combo_box_get_active) F(gtk_combo_box_text_remove) F(gtk_spin_button_set_value) \
     F(gtk_spin_button_get_value_as_int) F(gtk_range_set_value) F(gtk_range_get_value) \
+    F(gtk_toggle_button_set_active) F(gtk_toggle_button_get_active) \
     F(gtk_label_new) F(gtk_label_set_text) F(gtk_label_set_xalign) F(gtk_label_set_ellipsize) \
     F(gtk_label_set_max_width_chars) F(gtk_list_box_insert) F(gtk_list_box_get_row_at_index) \
     F(gtk_list_box_select_row) F(gtk_list_box_row_get_index) F(gtk_list_box_set_placeholder) \
@@ -79,6 +80,8 @@ typedef struct {
 #define COMBO(id) ((GtkComboBox *)GET(id))
 #define LIST ((GtkListBox *)GET("playlist"))
 #define SPIN ((GtkSpinButton *)GET("seconds"))
+#define UNLOAD ((GtkSpinButton *)GET("unload_after"))
+#define AUTO_PAUSE ((GtkToggleButton *)GET("auto_pause"))
 #define VOLUME ((GtkRange *)GET("volume"))
 #define CONNECT(id,event,fn) ui.g_signal_connect_data(GET(id),event,G_CALLBACK(fn),p,nullptr,0)
 
@@ -391,6 +394,7 @@ static gboolean notice(int fd,GIOCondition condition,gpointer data)
         switch (ev.code) {
         case WD_READY_STEP:
             p->ready=true;
+            p->paused=false;
             snprintf(text,sizeof(text),"Показ идёт  ·  Шаг %u",ev.position);
             status(p,text);
             break;
@@ -399,8 +403,9 @@ static gboolean notice(int fd,GIOCondition condition,gpointer data)
             status(p,text);
             break;
         case WD_PLASMA_WAIT: status(p,"Выберите обои WallpaperDesk в настройках Plasma"); break;
-        case WD_HELD: p->paused=true; status(p,"На паузе"); break;
-        case WD_RELEASED: p->paused=true; status(p,"Видео скрыто · Декодер выгружен"); break;
+        case WD_HELD: p->paused=true; status(p,"Ручная пауза"); break;
+        case WD_HIDDEN: p->paused=false; status(p,"Автопауза · Обои скрыты"); break;
+        case WD_RELEASED: p->paused=false; status(p,"Видео скрыто · Декодер выгружен"); break;
         case WD_RESUME: p->paused=false; status(p,"Показ продолжается"); break;
         default: status(p,"Проверьте файлы, рабочий стол и зависимости"); break;
         }
@@ -548,6 +553,26 @@ static void volume(GtkRange *range,Panel *p)
     }
 }
 
+static void pause_settings(GtkWidget *widget,Panel *p)
+{
+    (void)widget;
+    if (p->updating) return;
+    p->o->auto_pause=ui.gtk_toggle_button_get_active(AUTO_PAUSE)!=0;
+    p->o->unload_seconds=ui.gtk_spin_button_get_value_as_int(UNLOAD);
+    if (p->control>=0) {
+        WdPauseSettings update={(uint16_t)p->o->auto_pause,(uint16_t)p->o->unload_seconds};
+        if (send(p->control,&update,sizeof(update),MSG_DONTWAIT)!=sizeof(update))
+            status(p,"Нажмите «Применить», чтобы обновить параметры паузы");
+    }
+}
+
+static void pause_available(GtkWidget *widget,Panel *p)
+{
+    (void)widget;
+    WdBackend mode=(WdBackend)ui.gtk_combo_box_get_active(COMBO("backend"));
+    ui.gtk_widget_set_sensitive(WIDGET("preferences"),mode!=WD_PREVIEW && !wd_photo_backend(mode));
+}
+
 static void clicked(GtkWidget *widget,Panel *p)
 {
     if (widget==WIDGET("add")) file_dialog(p,true,false);
@@ -603,6 +628,10 @@ int wd_gui(const char *executable,WdOptions *initial)
     ui.gtk_combo_box_text_remove((GtkComboBoxText *)COMBO("decoder"),GST_INDEX);
 #endif
     ui.gtk_range_set_value(VOLUME,initial->volume);
+    ui.gtk_toggle_button_set_active(AUTO_PAUSE,initial->auto_pause);
+    ui.gtk_spin_button_set_value(UNLOAD,initial->unload_seconds);
+    ui.gtk_widget_show_all(WIDGET("pause_body"));
+    pause_available(nullptr,p);
     if (initial->screen) {
         char number[16];
         snprintf(number,sizeof(number),"%d",initial->screen);
@@ -617,6 +646,9 @@ int wd_gui(const char *executable,WdOptions *initial)
     CONNECT("seconds","value-changed",changed);
     CONNECT("clock","changed",changed);
     CONNECT("volume","value-changed",volume);
+    CONNECT("backend","changed",pause_available);
+    CONNECT("auto_pause","toggled",pause_settings);
+    CONNECT("unload_after","value-changed",pause_settings);
     redraw(p,0);
     if (mate) status(p,"MATE сохранит последнее фото на рабочем столе после выхода.");
     ui.gtk_widget_show_all(WIDGET("window"));

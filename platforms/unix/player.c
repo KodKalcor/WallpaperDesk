@@ -192,7 +192,6 @@ static bool worker(WdPlayer *p,const WdOptions *o)
     int n=14;
     if (o->software) args[n++]="--software";
     if (o->verbose) args[n++]="--verbose";
-    if (!o->auto_pause) args[n++]="--no-auto-pause";
     args[n++]="--";
     args[n++]=o->plan.paths[p->index];
     args[n]=nullptr;
