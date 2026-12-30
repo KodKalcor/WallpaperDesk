@@ -932,9 +932,12 @@ static int start(HINSTANCE instance,bool silent,bool safe)
     if (!RegisterClassExW(&wc)) return 3;
     app.window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,WD_CONTROLLER,WD_ID,WS_POPUP,
                                0,0,0,0,nullptr,nullptr,instance,nullptr);
-    if (!app.window || !(app.job=wd_job()) || !(app.db=wd_store_open()) || !(app.server=wd_server_open(wd_dispatch))) {
+    HRESULT database=S_OK;
+    if (!app.window || !(app.job=wd_job()) || !(app.db=wd_store_open_result(&database)) ||
+        !(app.server=wd_server_open(wd_dispatch))) {
         if (!silent && !app.headless)
-            MessageBoxW(nullptr,L"Не удалось открыть библиотеку или канал управления.",WD_ID,MB_ICONERROR);
+            MessageBoxW(nullptr,FAILED(database) && database!=WD_E_STORE ? wd_error(database) :
+                L"Не удалось открыть библиотеку или канал управления.",WD_ID,MB_ICONERROR);
         return 4;
     }
     app.prefs=wd_store_prefs(app.db);

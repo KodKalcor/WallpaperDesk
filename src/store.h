@@ -63,6 +63,7 @@ HRESULT wd_profile_save(WdStore *db,const WCHAR *name,const WdOutput *outputs,in
 HRESULT wd_profile_delete(WdStore *db,int64_t id);
 
 WdStore *wd_store_open(void);
+WdStore *wd_store_open_result(HRESULT *result);
 HRESULT wd_lists(WdStore *db,WdLists *out);
 void wd_lists_free(WdLists *out);
 HRESULT wd_list_load(WdStore *db,int64_t id,WdPlaylist *list);

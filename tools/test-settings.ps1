@@ -6,6 +6,7 @@ $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
 $target=(Resolve-Path "$Build/wdctl.exe").Path
 $ctl=if ($PreviousBuild) {(Resolve-Path "$PreviousBuild/wdctl.exe").Path} else {$target}
+$original=$ctl
 $dir=(New-Item -ItemType Directory -Path "$root/out/settings-$([guid]::NewGuid())").FullName
 $previous=$env:WALLPAPERDESK_TEST_DIR
 $count=$env:WALLPAPERDESK_TEST_OUTPUTS
@@ -74,6 +75,25 @@ try {
     $s=Wait-SettingsGroup
     if ($s.unload_seconds -ne 0 -or $s.volume -ne 37 -or $s.pause_battery) {throw 'Restart lost preferences'}
     Stop-SettingsController
+    if ($PreviousBuild -and $from -eq '0.4.0') {
+        $copies=@(Get-ChildItem -LiteralPath "$dir/backup" -File)
+        if ($copies.Count -ne 1 -or $copies[0].Name -ne 'library-1.db') {throw 'Unexpected backup'}
+        $env:WALLPAPERDESK_TEST_DIR=(New-Item -ItemType Directory -Path "$dir/restore").FullName
+        Copy-Item -LiteralPath $copies[0].FullName -Destination "$dir/restore/library.db"
+        $ctl=$original
+        Invoke-SettingsCommand start | Out-Null
+        $s=Wait-SettingsGroup
+        if ($s.version -ne $from -or $s.fps -ne 24 -or $s.volume -ne 37 -or
+            $s.speaker -ne 2 -or $s.pause_battery -or $s.screens[1].layout -ne 'span') {
+            throw 'Backup did not restore original state'
+        }
+        Invoke-SettingsCommand profile apply $profile | Out-Null
+        $null=Wait-SettingsGroup
+        Stop-SettingsController
+        Write-Output "Restored pre-upgrade snapshot in $from"
+    } elseif (!$PreviousBuild -and (Test-Path -LiteralPath "$dir/backup")) {
+        throw 'Fresh installation created an unnecessary snapshot'
+    }
     $finished=$true
     Write-Output "Settings $from -> $to, group, profile, playlist and release delay OK"
     Write-Output "Test data $dir"

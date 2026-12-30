@@ -173,8 +173,9 @@ static int add(WdStore *db,int argc,WCHAR **argv)
 
 static int catalog(int argc,WCHAR **args)
 {
-    WdStore *db=wd_store_open();
-    if (!db) return error_code(WD_E_STORE);
+    HRESULT database;
+    WdStore *db=wd_store_open_result(&database);
+    if (!db) return error_code(database);
     int rc=0;
     if (argc==2 && !wcscmp(args[1],L"list")) {
         WdCatalog list={};
@@ -357,8 +358,9 @@ static int playlist_command(int argc,WCHAR **args)
         status(&response);
         return 0;
     }
-    WdStore *db=wd_store_open();
-    if (!db) return error_code(WD_E_STORE);
+    HRESULT database;
+    WdStore *db=wd_store_open_result(&database);
+    if (!db) return error_code(database);
     int rc=playlist(db,argc,args);
     wd_store_close(db);
     return rc;
@@ -431,8 +433,9 @@ static int profile_command(int argc,WCHAR **args)
         status(&s);
         return 0;
     }
-    WdStore *db=wd_store_open();
-    if (!db) return error_code(WD_E_STORE);
+    HRESULT database;
+    WdStore *db=wd_store_open_result(&database);
+    if (!db) return error_code(database);
     HRESULT hr=S_OK;
     if (save) {
         if (SUCCEEDED(wd_call((WdCommand){},&s))) {
@@ -498,8 +501,9 @@ static int binding_command(int argc,WCHAR **args,bool keys)
             rule.profile=n;
         }
     }
-    WdStore *db=wd_store_open();
-    if (!db) return error_code(WD_E_STORE);
+    HRESULT database;
+    WdStore *db=wd_store_open_result(&database);
+    if (!db) return error_code(database);
     WdBindings b={};
     WdStatus state={};
     HRESULT hr=wd_bindings(db,&b);

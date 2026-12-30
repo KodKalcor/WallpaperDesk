@@ -1,4 +1,4 @@
-#include "store.h"
+#include "store_internal.h"
 #include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -114,6 +114,21 @@ static bool exec(WdStore *db,const char *sql)
 {
     return sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK;
 }
+
+static bool enable_wal(WdStore *db)
+{
+    // Two clients opening a new or restored file may both try to promote a
+    // read lock to change journal mode. SQLite can return BUSY immediately
+    // instead of calling the busy handler to avoid a deadlock. Retry only
+    // after sqlite3_exec has finalized the statement and released its lock.
+    uint64_t until=GetTickCount64()+850;
+    for (DWORD wait=1;;) {
+        int rc=sqlite3_exec(db,"PRAGMA journal_mode=WAL",nullptr,nullptr,nullptr);
+        if (rc!=SQLITE_BUSY || GetTickCount64()>=until) return rc==SQLITE_OK;
+        Sleep(wait);
+        if (wait<32) wait*=2;
+    }
+}
 static sqlite3_stmt *prepare(WdStore *db,const char *sql)
 {
     sqlite3_stmt *q=nullptr;
@@ -133,37 +148,66 @@ static int schema_version(WdStore *db)
     return version;
 }
 
-static bool migrate(WdStore *db)
+enum { LATEST_SCHEMA=7 };
+
+static bool migrate(WdStore *db,int version,HRESULT *result)
 {
-    const int latest=7;
-    int version=schema_version(db);
-    if (version==latest) return true;
-    if (version<0 || version>latest || !exec(db,"BEGIN IMMEDIATE")) return false;
+    if (version==LATEST_SCHEMA) return true;
+    *result=WD_E_MIGRATION;
+    if (!exec(db,"BEGIN IMMEDIATE")) return false;
     // Another process may have upgraded the database before we got the write lock.
     version=schema_version(db);
-    bool ok=version>=0 && version<=latest &&
+    if (version>0 && version<LATEST_SCHEMA && !wd_store_snapshot(db,version)) {
+        *result=WD_E_BACKUP;
+        exec(db,"ROLLBACK");
+        return false;
+    }
+    if (!version) {
+        // A new SQLite file has no tables. Never initialize over an
+        // unversioned schema from a different application.
+        sqlite3_stmt *q=prepare(db,"SELECT 1 FROM sqlite_schema LIMIT 1");
+        if (step(q)!=SQLITE_DONE) version=-1;
+        sqlite3_finalize(q);
+    }
+    bool ok=version>=0 && version<=LATEST_SCHEMA &&
         (version>=1 || exec(db,schema)) && (version>=2 || exec(db,playback)) &&
         (version>=3 || exec(db,playlists)) && (version>=4 || exec(db,layouts)) &&
         (version>=5 || exec(db,controls)) && (version>=6 || exec(db,events)) &&
         (version>=7 || exec(db,release_delay)) &&
-        schema_version(db)==latest && exec(db,"COMMIT");
+        (version==LATEST_SCHEMA || wd_store_check(db,LATEST_SCHEMA)) && exec(db,"COMMIT");
     if (!ok) exec(db,"ROLLBACK");
     return ok;
 }
 
-WdStore *wd_store_open(void)
+void wd_store_configure(WdStore *db)
 {
-    WCHAR *path=malloc(WD_PATH*sizeof(WCHAR));
-    WdStore *db=nullptr;
-    if (!path || !wd_data(path,L"library.db") || sqlite3_open16(path,&db)!=SQLITE_OK) goto error;
     sqlite3_busy_timeout(db,850);
     sqlite3_limit(db,SQLITE_LIMIT_LENGTH,2*1024*1024);
     sqlite3_db_config(db,SQLITE_DBCONFIG_DEFENSIVE,1,nullptr);
     sqlite3_db_config(db,SQLITE_DBCONFIG_TRUSTED_SCHEMA,0,nullptr);
     sqlite3_db_config(db,SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION,0,nullptr);
-    if (!exec(db,"PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;"
+}
+
+WdStore *wd_store_open(void)
+{
+    HRESULT result;
+    return wd_store_open_result(&result);
+}
+
+WdStore *wd_store_open_result(HRESULT *result)
+{
+    *result=WD_E_STORE;
+    WCHAR *path=malloc(WD_PATH*sizeof(WCHAR));
+    WdStore *db=nullptr;
+    if (!path || !wd_data(path,L"library.db") || sqlite3_open16(path,&db)!=SQLITE_OK) goto error;
+    wd_store_configure(db);
+    int version=schema_version(db);
+    if (version<0) goto error;
+    if (version>LATEST_SCHEMA) { *result=WD_E_NEWER_DB; goto error; }
+    if (!enable_wal(db) || !exec(db,"PRAGMA foreign_keys=ON;"
                 "PRAGMA synchronous=FULL; PRAGMA cache_size=-768; PRAGMA wal_autocheckpoint=256;")) goto error;
-    if (!migrate(db)) goto error;
+    if (!migrate(db,version,result)) goto error;
+    *result=S_OK;
     free(path);
     return db;
 error:
