@@ -48,7 +48,7 @@ typedef struct {
     int64_t incoming;
     DWORD incoming_pid;
     unsigned overlap_ms, opacity, gain, incoming_gain;
-    uint64_t incoming_frames, incoming_audio, incoming_ms;
+    uint64_t incoming_frames, incoming_audio, incoming_ms, incoming_prepare_ms;
     bool covered, primary, available;
     WdLayout layout;
     unsigned members;

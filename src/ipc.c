@@ -3,7 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-enum { VERSION=0x5744010d, HEADER=23, FIELDS=43, LABEL_WORDS=32,
+enum { VERSION=0x5744010e, HEADER=23, FIELDS=44, LABEL_WORDS=32,
        ROW=FIELDS+LABEL_WORDS, REPLY=HEADER+ROW*WD_MAX_OUTPUTS, TIMEOUT=2000 };
 typedef uint64_t Word;
 typedef enum { CONNECT, READ_REQUEST, WRITE_REPLY, ACK, RESET } Phase;
@@ -136,6 +136,7 @@ static void encode(Word *w,const WdStatus *s)
         row[40]=a->incoming_frames;
         row[41]=a->incoming_audio;
         row[42]=a->incoming_ms;
+        row[43]=a->incoming_prepare_ms;
         static_assert(sizeof(a->label)==LABEL_WORDS*sizeof(Word));
         memcpy(row+FIELDS,a->label,sizeof(a->label));
     }
@@ -175,7 +176,8 @@ static HRESULT unpack(const Word *w,WdStatus *s)
             .layout=(WdLayout)r[28],.members=(unsigned)r[29],.rule=(WdReaction)r[30],.codec=(WdCodec)r[31],
             .media_ms=r[32],.start_ms=r[33],.incoming=r[34],.incoming_pid=(DWORD)r[35],
             .overlap_ms=(unsigned)r[36],.opacity=(unsigned)r[37],.gain=(unsigned)r[38],
-            .incoming_gain=(unsigned)r[39],.incoming_frames=r[40],.incoming_audio=r[41],.incoming_ms=r[42]};
+            .incoming_gain=(unsigned)r[39],.incoming_frames=r[40],.incoming_audio=r[41],.incoming_ms=r[42],
+            .incoming_prepare_ms=r[43]};
         memcpy(a->label,r+FIELDS,sizeof(a->label));
         a->label[WD_LEN(a->label)-1]=0;
     }

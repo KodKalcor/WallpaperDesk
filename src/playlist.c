@@ -149,6 +149,20 @@ unsigned wd_fade_lead(unsigned request_ms,uint64_t outgoing_ms)
     return span ? span+WD_PREROLL_MS : 0;
 }
 
+unsigned wd_preroll_budget(unsigned previous,uint64_t prepared_ms)
+{
+    // Cover a slow decoder's next startup with a margin. Decay the extra
+    // reservation over subsequent clips, without a background sampler.
+    enum { MAXIMUM=2500 };
+    if (previous>MAXIMUM) previous=MAXIMUM;
+    if (prepared_ms>=MAXIMUM) return MAXIMUM;
+    unsigned want=150+(unsigned)prepared_ms*3/2;
+    if (want>MAXIMUM) want=MAXIMUM;
+    if (want<WD_PREROLL_MS) want=WD_PREROLL_MS;
+    if (previous>want) want+=(previous-want)*7/8;
+    return want;
+}
+
 void wd_blend_plan(WdBlend *mix,unsigned request_ms,uint64_t outgoing_ms,uint64_t left,uint64_t now)
 {
     *mix=(WdBlend){.span=wd_fade_span(request_ms,outgoing_ms,WD_DAY)};
@@ -159,6 +173,18 @@ void wd_blend_plan(WdBlend *mix,unsigned request_ms,uint64_t outgoing_ms,uint64_
 void wd_blend_limit(WdBlend *mix,uint64_t incoming_ms)
 {
     if (!mix->started && mix->span>incoming_ms/2) mix->span=(unsigned)(incoming_ms/2);
+}
+
+void wd_blend_allow_late(WdBlend *mix,uint64_t now,bool outgoing_photo)
+{
+    // Relative playlists only. A still can wait for the full dissolve. If
+    // a decoder misses almost an entire movie transition, keep a visible
+    // ramp instead of squeezing both streams into the last few frames.
+    unsigned floor_ms=outgoing_photo || mix->span<1000 ? mix->span : 1000;
+    if (mix->started || wd_timer_left(&mix->end,now)>=floor_ms) return;
+    bool running=mix->end.running;
+    wd_timer_set(&mix->end,floor_ms);
+    wd_timer_due(&mix->end,now,running);
 }
 
 int wd_blend_wait(const WdBlend *mix,uint64_t now)

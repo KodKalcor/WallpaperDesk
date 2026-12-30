@@ -66,6 +66,16 @@ int main(void)
     CHECK(wd_fade_span(5000,10000,10000)==5000);
     CHECK(wd_fade_span(5000,12000,4000)==2000 && wd_fade_span(5000,1201,6000)==600);
     CHECK(!wd_fade_span(0,10000,10000) && !wd_fade_lead(0,10000));
+    CHECK(wd_preroll_budget(0,35)==WD_PREROLL_MS);
+    CHECK(wd_preroll_budget(0,900)==1500);
+    CHECK(wd_preroll_budget(9900,UINT64_MAX)==2500);
+    unsigned reserve=2500;
+    for (int i=0;i<80;i++) {
+        unsigned next=wd_preroll_budget(reserve,100);
+        CHECK(next>=WD_PREROLL_MS && next<=reserve);
+        reserve=next;
+    }
+    CHECK(reserve==WD_PREROLL_MS);
     CHECK(wd_fade_span(99999,WD_DAY,WD_DAY)==WD_FADE_MAX);
     WdBlend mix;
     wd_blend_plan(&mix,5000,10000,5750,4250);
@@ -82,6 +92,15 @@ int main(void)
     CHECK(wd_blend_start(&mix,4900) && mix.span==1850);
     wd_blend_plan(&mix,5000,300,150,1000);
     CHECK(wd_blend_start(&mix,5000) && mix.span==150);
+    wd_blend_plan(&mix,5000,10000,5750,4250);
+    wd_blend_allow_late(&mix,9910,false);
+    CHECK(wd_blend_start(&mix,9910) && mix.span==1000);
+    wd_blend_allow_late(&mix,10700,true);
+    CHECK(wd_blend_weight(&mix,10410)==WD_UNITY/2 && mix.end.deadline==10910);
+    wd_blend_plan(&mix,500,10000,500,0);
+    wd_timer_due(&mix.end,400,false);
+    wd_blend_allow_late(&mix,420,false);
+    CHECK(!mix.end.running && wd_timer_left(&mix.end,800)==500);
     WdHidden gap={};
     wd_hidden_clock(&gap,100,true);
     wd_hidden_clock(&gap,800,true);

@@ -174,11 +174,18 @@ static void plan_blend(Slot *s,uint64_t now,bool early)
     s->early=early;
 }
 
-static unsigned preroll(const Show *show)
+static unsigned reserve_for(const Slot *s,WdKind kind)
 {
+    return kind==WD_VIDEO && s->video_reserve>WD_PREROLL_MS ? s->video_reserve : WD_PREROLL_MS;
+}
+
+static unsigned preroll(const Slot *s)
+{
+    const Show *show=s->active;
     if (show->list.info.trigger!=WD_TIMED || show->ended ||
         (show->sequence.mode==WD_ONCE && show->sequence.cursor+1==show->sequence.count)) return 0;
-    return wd_fade_lead(app.prefs.fade_ms,show->duration);
+    unsigned lead=wd_fade_lead(app.prefs.fade_ms,show->duration);
+    return lead ? lead-WD_PREROLL_MS+reserve_for(s,WD_VIDEO) : 0;
 }
 
 static void sync_blend(Slot *s)
@@ -288,15 +295,7 @@ static bool blend_ready(Slot *s,Route route,uint64_t now,int fps)
         if (show->list.info.trigger==WD_TIMED && show->list.info.mode!=WD_DAILY) {
             unsigned seconds=show->list.steps[wd_current(&show->sequence)].seconds;
             wd_blend_limit(mix,wd_step_ms(seconds,s->next_kind==WD_VIDEO,ch->source.duration/WD_MS_100NS));
-            // When two overlaps fill an entire photo there is no spare
-            // decoder during preroll. Hold the still briefly, preserving the
-            // requested dissolve without decoding a third clip. A movie or a
-            // wall-clock schedule must instead keep its original deadline.
-            if (s->early && s->kind==WD_PHOTO && !s->active->restore_intro &&
-                wd_timer_left(&mix->end,now)<mix->span) {
-                wd_timer_set(&mix->end,mix->span);
-                wd_timer_due(&mix->end,now,true);
-            }
+            if (s->early && !s->active->restore_intro) wd_blend_allow_late(mix,now,s->kind==WD_PHOTO);
         }
         unsigned intro=s->early ? s->active->restore_intro : 0;
         if (intro && intro<mix->span) {
@@ -401,16 +400,22 @@ static void reconcile(int i,uint64_t now)
     }
     if (!s->stage.process) {
         s->retry_at=0;
-        if (s->early && wd_blend_wait(&s->blend,now)>WD_PREROLL_MS) {
+        int reserve=(int)reserve_for(s,s->next_kind);
+        if (s->early && wd_blend_wait(&s->blend,now)>reserve) {
             // Metadata can reveal a shorter incoming step. Do not retain a
             // second decoder while there is nothing for it to do.
-            s->blend_wake=s->blend.end.deadline-s->blend.span-WD_PREROLL_MS;
+            s->blend_wake=s->blend.end.deadline-s->blend.span-reserve;
             return;
         }
         hr=wd_stage(i,s,app.links,s->pending ? s->wanted : s->saved,next_route.run);
         if (FAILED(hr)) failure(s,hr,s->pending);
         else if (!s->transition) s->decision.reason=WD_STARTING;
         return;
+    }
+    if (!s->stage.prepared && s->stage.shared->state==WD_PREPARED) {
+        s->stage.prepared=now;
+        if ((s->pending ? s->next_kind : s->kind)==WD_VIDEO && now>=s->stage.started)
+            s->video_reserve=wd_preroll_budget(s->video_reserve,now-s->stage.started);
     }
     unsigned played=0;
     if (s->transition) {
@@ -797,11 +802,11 @@ static void playlist_tick(int i,uint64_t now)
         if (show->daily!=target) {
             show->daily=target;
             hr=begin_list(i,(WdPlayback){.id=show->list.info.id});
-        } else if (wait<=preroll(show)) {
+        } else if (wait<=preroll(s)) {
             hr=next_daily(i,(local+wait)%WD_DAY);
             early=true;
         } else return;
-    } else if (wd_timer_due(&show->timer,now,true) || wd_timer_left(&show->timer,now)<=preroll(show)) {
+    } else if (wd_timer_due(&show->timer,now,true) || wd_timer_left(&show->timer,now)<=preroll(s)) {
         if (show->sequence.mode==WD_ONCE && show->sequence.cursor+1==show->sequence.count) {
             show->ended=true;
             wd_timer_set(&show->timer,0);
@@ -844,6 +849,8 @@ static void status(WdStatus *r,HRESULT result)
             WdChannel *h=s->stage.shared;
             a->incoming=s->wanted.id;
             a->incoming_pid=GetProcessId(s->stage.process);
+            if (s->stage.prepared>=s->stage.started)
+                a->incoming_prepare_ms=s->stage.prepared-s->stage.started;
             a->overlap_ms=s->blend.started ? s->blend.span : 0;
             a->opacity=(unsigned)h->opacity;
             a->incoming_frames=InterlockedCompareExchange64(&h->displayed[i],0,0);
@@ -1262,7 +1269,7 @@ static void loop(void)
             }
             sooner(&deadline,s->blend_wake);
             if (s->active && s->active->timer.running && !s->pending && !s->active->ended) {
-                unsigned lead=preroll(s->active);
+                unsigned lead=preroll(s);
                 uint64_t end=s->active->timer.deadline;
                 sooner(&deadline,end>lead ? end-lead : 1);
             }

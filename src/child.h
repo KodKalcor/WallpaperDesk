@@ -97,7 +97,7 @@ static inline DWORD wd_channel_size(WdHostMode mode)
 typedef struct {
     WdChannel *shared;
     HANDLE process, control, status;
-    uint64_t started;
+    uint64_t started, prepared;
 } WdChild;
 
 typedef struct {

@@ -241,14 +241,7 @@ void wd_transition_ready(WdTransition *t,const WdDeck *d,uint64_t now,bool video
     t->primed=true;
     WdBlend *mix=&t->blend;
     wd_blend_limit(mix,wd_deck_duration(d,video,media_ms));
-    // Back-to-back half-duration dissolves leave no preroll. A still can
-    // wait for its successor without shortening the requested overlap.
-    if (t->early && !mix->started && outgoing_photo && d->sequence.mode!=WD_DAILY &&
-        wd_timer_left(&mix->end,now)<mix->span) {
-        bool running=mix->end.running;
-        wd_timer_set(&mix->end,mix->span);
-        wd_timer_due(&mix->end,now,running);
-    }
+    if (t->early && d->sequence.mode!=WD_DAILY) wd_blend_allow_late(mix,now,outgoing_photo);
 }
 
 int wd_transition_delay(const WdTransition *t,const WdDeck *d,uint64_t now,unsigned fade_ms)

@@ -228,14 +228,19 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
                               .list=true,.asset={.id=list.info.id}}) && wait_for(3));
     unsigned seen[4]={},pauses=0,shortened=0;
     unsigned minimum=2000;
+    uint64_t max_gap=0,max_prepare=0;
     for (step=0;step<steps;step++) {
         int64_t from=list.steps[step%4].asset,to=list.steps[(step+1)%4].asset;
         WdScreen initial={},last={};
         unsigned samples=0;
         bool held=false;
-        uint64_t limit=GetTickCount64()+12000;
+        uint64_t previous=GetTickCount64(),limit=previous+12000,gap=0,ready=0;
+        unsigned span=0;
         do {
-            CHECK(WaitForSingleObject(controller,80)==WAIT_TIMEOUT && request((WdCommand){}));
+            CHECK(WaitForSingleObject(controller,span ? 40 : 80)==WAIT_TIMEOUT && request((WdCommand){}));
+            uint64_t now=GetTickCount64();
+            if (now-previous>gap) gap=now-previous;
+            previous=now;
             const WdScreen *s=state.screen,*other=s+1;
             CHECK(state.count==2 && !state.switching && s->pid && s->pid==other->pid &&
                   s->incoming_pid==other->incoming_pid && s->layout==WD_SPAN && other->layout==WD_SPAN &&
@@ -243,6 +248,8 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
                   s->sound!=WD_SOUND_ERROR && s->playlist==list.info.id);
             if (s->asset.id==to) break;
             CHECK(s->asset.id==from);
+            if (s->overlap_ms) span=s->overlap_ms;
+            if (s->incoming_prepare_ms>ready) ready=s->incoming_prepare_ms;
             if (s->incoming!=to || !s->incoming_pid || s->opacity<24 || s->opacity>230) continue;
             CHECK(s->pid!=s->incoming_pid && s->incoming_frames && s->overlap_ms>0 && s->overlap_ms<=2000);
             if (!samples) initial=*s;
@@ -252,10 +259,20 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
             samples++;
             if (!held && !(step%31) && s->opacity>=88 && s->opacity<=145) {
                 CHECK(freeze_pair());
+                previous=GetTickCount64();
                 held=true;
                 pauses++;
             }
         } while (GetTickCount64()<limit);
+        if (gap>max_gap) max_gap=gap;
+        if (ready>max_prepare) max_prepare=ready;
+        if (gap>250 || span<1800 || samples<3 || initial.opacity>=112 || last.opacity<=145) {
+            printf("step %d %lld -> %lld prepare %llu ms, gap %llu ms, span %u ms, "
+                   "%u samples opacity %u..%u, active %lu incoming %lu\n",
+                   step+1,(long long)from,(long long)to,(unsigned long long)ready,(unsigned long long)gap,
+                   span,samples,initial.opacity,last.opacity,state.screen[0].pid,initial.incoming_pid);
+            fflush(stdout);
+        }
         CHECK(state.screen[0].asset.id==to && samples>=3 && initial.opacity<112 && last.opacity>145 &&
               state.screen[0].pid==initial.incoming_pid);
         if (from>=3) CHECK(last.frames>initial.frames && last.audio_frames>initial.audio_frames &&
@@ -277,6 +294,8 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
         }
     }
     report(L"overlap",spans);
+    printf("Longest preparation %llu ms, longest status gap %llu ms\n",
+           (unsigned long long)max_prepare,(unsigned long long)max_gap);
     printf("Video-video %u, video-still %u, still-still %u, still-video %u\n",seen[0],seen[1],seen[2],seen[3]);
     CHECK(unload(stopped,&current,steps,epoch));
     CHECK(current.memory<=baseline.memory+8u*1024*1024 && current.handles<=baseline.handles+10 &&

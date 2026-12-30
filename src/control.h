@@ -24,6 +24,7 @@ typedef struct {
     WdChild player, stage;
     WdBlend blend;
     uint64_t blend_wake, next_media_ms;
+    unsigned video_reserve;
     int64_t blend_at;
     bool transition, early;
     WdDecision decision;
