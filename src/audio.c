@@ -28,6 +28,7 @@ typedef struct {
     UINT32 rate, channels, frames, available;
     int64_t at, cursor;
     WdPcmClock timeline;
+    WdMp4Edit edit;
     bool end, started;
 } Stream;
 
@@ -93,6 +94,10 @@ static HRESULT decoder(Stream *s,HANDLE file)
     WD_TRY(IMFMediaType_GetUINT32(actual,&MF_MT_AUDIO_BITS_PER_SAMPLE,&bits));
     WD_REQUIRE(bits==16 && s->channels>=1 && s->channels<=2 && s->rate>=8000 && s->rate<=96000,
                MF_E_INVALIDMEDIATYPE);
+    if (IsEqualGUID(&guid,&MFAudioFormat_AAC)) {
+        WdMp4Edit edit=wd_stream_audio_edit(file);
+        if (edit.rate==s->rate) s->edit=edit;
+    }
 cleanup:
     WD_RELEASE_COM(type);
     WD_RELEASE_COM(actual);
@@ -157,7 +162,25 @@ static HRESULT read_sample(Stream *s)
     if (!length || length%(s->channels*2) || length>1024*1024) return MF_E_INVALIDMEDIATYPE;
     s->available=length/(s->channels*2);
     int64_t at=wd_pcm_packet(&s->timeline,s->sample,pts,s->rate,s->available);
-    s->at=ticks_to_frames(at,s->rate);
+    if (s->edit.duration) {
+        // The Windows MP4 source exposes a full AAC packet at time zero
+        // even when an edit marks it as priming. Match the first audible
+        // sample to the video origin and trim the final padding. A negative
+        // initial timestamp already includes a decoder's pre-roll.
+        if (pts<0) s->edit.skip=0;
+        int64_t nearest=(at*s->rate+(at<0 ? -WD_SECOND/2 : WD_SECOND/2))/WD_SECOND;
+        s->at=nearest-s->edit.skip;
+        int64_t usable=(int64_t)s->edit.duration-s->at;
+        if (usable<=0) {
+            release_sample(s);
+            s->end=true;
+            return S_FALSE;
+        }
+        if (usable<=s->available) {
+            s->available=(UINT32)usable;
+            s->end=true;
+        }
+    } else s->at=ticks_to_frames(at,s->rate);
     return S_OK;
 }
 

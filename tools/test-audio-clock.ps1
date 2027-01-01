@@ -39,7 +39,8 @@ try {
             -ac $case.channels -c:a $case.encoder -b:a 160k $movie
         if ($LASTEXITCODE) {throw "Cannot encode $name fixture"}
         Write-Output "$name original"
-        & $program --check $rate $movie
+        $check=if ($case.encoder -eq 'aac') {'--aac-edit'} else {'--check'}
+        & $program $check $rate $movie
         if ($LASTEXITCODE) {throw "Audio timing failed on $name"}
         if ($case.encoder -eq 'libvorbis') {
             & ffmpeg -loglevel error -nostdin -n -i $movie -f s16le -ar $rate -ac 1 -i $pcm `
@@ -60,7 +61,7 @@ try {
             if ($case.encoder -eq 'aac') {
                 & "$PSScriptRoot/test-aac-packets.ps1" $movie $copy.path
             }
-            & $program --check $rate $copy.path
+            & $program $check $rate $copy.path
             if ($LASTEXITCODE) {throw "Audio timing failed on copy of $name"}
             if ($case.encoder -eq 'libvorbis') {
                 $gap=& $ctl add "$dir/gap.webm" | ConvertFrom-Json

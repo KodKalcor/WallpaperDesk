@@ -53,7 +53,7 @@ static int match(const int16_t *wave,const Stream *s,double *score)
 #define OK(call) do { HRESULT result=(call); if (result!=S_OK) { \
     fprintf(stderr,"pcm:%d %s: %08lx\n",__LINE__,#call,(DWORD)result);goto done; } } while (0)
 
-static bool check(HANDLE file,int rate,bool gap)
+static bool check(HANDLE file,int rate,bool gap,bool edited)
 {
     bool ok=false;
     Stream s={};
@@ -65,6 +65,22 @@ static bool check(HANDLE file,int rate,bool gap)
     s.frames=s.rate*BLOCK_MS/1000;
     s.block=calloc(s.frames*s.channels,sizeof(*s.block));
     if (!s.block) goto done;
+    if (edited) {
+        if (s.edit.skip!=1024 || s.edit.duration!=s.rate*SECONDS) goto done;
+        // Check the first block without seeking. Keep reading through the
+        // full recording, including the final partial AAC packet.
+        double weakest=1;
+        for (int ms=0;ms<SECONDS*1000;ms+=BLOCK_MS) {
+            OK(mix(&s,&audio,s.frames,ms*WD_MS_100NS));
+            double quality=correlation(wave+ms*rate/1000,&s,1);
+            if (quality<weakest) weakest=quality;
+        }
+        OK(mix(&s,&audio,s.frames,SECONDS*WD_SECOND));
+        for (unsigned j=0;j<s.frames*s.channels;j++) if (s.block[j]) goto done;
+        printf("AAC continuous, %u samples per channel, min correlation %.3f, zero padding after edit\n",
+               SECONDS*s.rate,weakest);
+        if (weakest<.90) goto done;
+    }
     if (gap) {
         // The fixture omits packets around 2.5 seconds. Cross both
         // boundaries in one read sequence, then seek into the gap directly.
@@ -108,6 +124,7 @@ static bool check(HANDLE file,int rate,bool gap)
            rate,s.channels,CHECKS,low,high,weakest);
     printf("  %u zero samples, longest run %u, %u samples examined\n",zeros,longest,CHECKS*s.frames);
     ok=weakest>=.85 && low>=-30 && high<=30 && high-low<=1 && longest<4;
+    if (edited) ok=ok && weakest>=.95 && low==0 && high==0;
 done:
     close_stream(&s);
     free(wave);
@@ -168,7 +185,8 @@ int wmain(int argc,WCHAR **argv)
         return ok ? 0 : 1;
     }
     bool gap=!wcscmp(argv[1],L"--gap");
-    if (!gap && wcscmp(argv[1],L"--check")) return 2;
+    bool edited=!wcscmp(argv[1],L"--aac-edit");
+    if (!gap && !edited && wcscmp(argv[1],L"--check")) return 2;
     wd_initialize();
     if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 3;
     bool ok=false;
@@ -176,7 +194,7 @@ int wmain(int argc,WCHAR **argv)
         HANDLE file=CreateFileW(argv[3],GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,
                                 nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
         if (file!=INVALID_HANDLE_VALUE) {
-            ok=check(file,rate,gap);
+            ok=check(file,rate,gap,edited);
             CloseHandle(file);
         }
         MFShutdown();
