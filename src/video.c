@@ -40,18 +40,19 @@ struct WdVideo {
     ID3D11VideoContext *pipeline;
     IMFDXGIDeviceManager *manager;
     IMFSourceReader *reader;
-    IMFSample *sample;
+    IMFSample *sample,*candidate;
     Callback *callback;
     VideoPanel panels[WD_MAX_OUTPUTS];
     UINT width, height, numerator, denominator, rotation, matrix, range;
     WdRect visible;
     WdCodec codec;
     unsigned blanks, frames;
-    int64_t frame_time, first_time, last_time, epoch;
+    int64_t frame_time, first_time, last_time, epoch, period;
     int64_t seek_target,jump,recover_at,recover_epoch;
+    int64_t candidate_time,known_end;
     uint64_t seek_until;
     WdSubmitTime *cost;
-    bool pending, startup, matroska, calibrated;
+    bool pending, startup, matroska, calibrated, buffered;
 };
 
 static ULONG STDMETHODCALLTYPE retain(IMFSourceReaderCallback *self)
@@ -115,9 +116,20 @@ void wd_video_close(WdVideo *v)
     wd_video_close_timed(v,nullptr);
 }
 
+static void discard_lookahead(WdVideo *v)
+{
+    WD_RELEASE_COM(v->candidate);
+    if (v->buffered) {
+        WD_RELEASE_COM(v->callback->sample);
+        v->buffered=false;
+    }
+    v->known_end=0;
+}
+
 void wd_video_close_timed(WdVideo *v,int64_t *marks)
 {
     if (!v) return;
+    discard_lookahead(v);
     WD_RELEASE_COM(v->sample);
     if (v->reader && v->callback) {
         // A sample completion can race an asynchronous Flush. The callback
@@ -287,8 +299,13 @@ static HRESULT open_on(WdVideo **out,HANDLE file,WdSource *s,WdGpuMode mode,
                                                    &MF_PD_DURATION,&length));
     WD_REQUIRE(length.vt==VT_UI8 && length.uhVal.QuadPart>0 &&
                length.uhVal.QuadPart<=WD_SECOND*3600,WD_E_VIDEO);
-    s->duration=(int64_t)length.uhVal.QuadPart;
-    if (!v->matroska) s->duration=wd_stream_duration(file,s->duration);
+    s->duration=wd_stream_duration(file,(int64_t)length.uhVal.QuadPart,v->matroska);
+    // The playlist, transitions and in-place seeks share a millisecond
+    // clock. Round once here. A one-second edit can be one audio sample
+    // shorter in an exported movie, which must not become a 999 ms loop.
+    v->period=(s->duration+WD_MS_100NS/2)/WD_MS_100NS*WD_MS_100NS;
+    WD_REQUIRE(v->period>0,WD_E_VIDEO);
+    s->duration=v->period;
     WD_TRY(MFCreateMediaType(&output));
     WD_TRY(IMFMediaType_SetGUID(output,&MF_MT_MAJOR_TYPE,&MFMediaType_Video));
     WD_TRY(IMFMediaType_SetGUID(output,&MF_MT_SUBTYPE,&MFVideoFormat_NV12));
@@ -474,6 +491,15 @@ int64_t wd_video_delivered(const WdVideo *v)
 HRESULT wd_video_request(WdVideo *v)
 {
     if (v->pending) return E_UNEXPECTED;
+    if (v->buffered) {
+        // The seek already received this sample or EOF. Deliver it once
+        // through the normal player event without another decoder read.
+        if (v->callback->trace) v->callback->delivered=wd_clock();
+        if (!SetEvent(v->callback->event)) return HRESULT_FROM_WIN32(GetLastError());
+        v->buffered=false;
+        v->pending=true;
+        return S_OK;
+    }
     // The current surface may still be waiting for presentation. Only the
     // callback owns the next surface until wd_video_take transfers it.
     HRESULT hr=IMFSourceReader_ReadSample(v->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM,
@@ -491,6 +517,7 @@ int64_t wd_video_position(const WdVideo *v)
 
 int64_t wd_video_frame_end(const WdVideo *v)
 {
+    if (v->known_end>v->last_time) return v->known_end;
     LONGLONG span;
     if (!v->sample || FAILED(IMFSample_GetSampleDuration(v->sample,&span)) || span<=0 || span>WD_SECOND)
         span=v->frame_time;
@@ -531,6 +558,7 @@ HRESULT wd_video_jump(WdVideo *v,int64_t position)
         v->jump=position+1;
         return S_OK;
     }
+    discard_lookahead(v);
     WD_RELEASE_COM(v->sample);
     v->jump=0;
     v->frames=v->blanks=0;
@@ -563,15 +591,20 @@ bool wd_video_catch_up(WdVideo *v,int64_t elapsed,int64_t duration)
 
 static HRESULT rewind_video(WdVideo *v)
 {
+    discard_lookahead(v);
     WD_RELEASE_COM(v->sample);
     HRESULT hr=seek(v,0);
     if (FAILED(hr)) return hr;
     if (v->frames) {
         int64_t next=v->last_time+v->frame_time;
-        // Avoid accumulating the rounded final timestamp of every short MKV
-        // loop. Correct only a sub-millisecond difference at a known integer
-        // rate. For variable-rate clips and partial plays keep the source time.
-        if (v->matroska) {
+        // A clip's mean frame interval is not its final display interval.
+        // Use the same visual boundary for full loops and partial plays.
+        // Keep the decoded fallback for inconsistent metadata or a long
+        // soundtrack. MKV readers often include a few extra audio packets.
+        int64_t end=v->epoch+v->period;
+        if (end>v->last_time && llabs(end-next)<=(v->matroska ? WD_MS_100NS : WD_SECOND/3)) {
+            next=end;
+        } else if (v->matroska) {
             int64_t rate=(WD_SECOND+v->frame_time/2)/v->frame_time;
             if (rate && llabs(WD_SECOND-rate*v->frame_time)<=rate) {
                 int64_t exact=v->epoch+((int64_t)v->frames*WD_SECOND+rate/2)/rate;
@@ -604,6 +637,7 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
     if (!v->pending) return E_UNEXPECTED;
     v->pending=false;
     Callback *cb=v->callback;
+    v->known_end=0;
     WD_RELEASE_COM(v->sample);
     v->sample=cb->sample;
     cb->sample=nullptr;
@@ -624,6 +658,7 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
         int64_t target=v->recover_at-v->recover_epoch;
         v->recover_at=0;
         if (SUCCEEDED(seek(v,target))) {
+            discard_lookahead(v);
             WD_RELEASE_COM(v->sample);
             v->frames=v->blanks=0;
             v->last_time=v->epoch=v->recover_epoch;
@@ -634,16 +669,33 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
         // A non-seekable reader can still catch up in bounded bursts.
         // Consume its current callback without resetting the source clock.
     }
-    if (cb->flags & MF_SOURCE_READERF_ENDOFSTREAM)
+    bool eof=(cb->flags&MF_SOURCE_READERF_ENDOFSTREAM)!=0;
+    if (v->sample && (cb->pts < -WD_SECOND || cb->pts > 3601*WD_SECOND)) return WD_E_VIDEO;
+    if (v->candidate && (eof || (v->sample && cb->pts-v->first_time>v->seek_target+1000))) {
+        // Some readers stamp every sample with the nominal duration, even
+        // when a variable-rate picture is held for several frame intervals.
+        // The next actual timestamp determines the end of the held frame.
+        *pts=v->epoch+v->candidate_time;
+        v->known_end=v->epoch+(eof ? v->period : cb->pts-v->first_time);
+        if (v->known_end<=*pts || v->known_end-*pts>2*WD_SECOND) return WD_E_VIDEO;
+        cb->sample=v->sample;
+        v->buffered=true;
+        v->sample=v->candidate;
+        v->candidate=nullptr;
+        v->last_time=*pts;
+        v->seek_target=0;
+        v->frames=1;
+        return S_OK;
+    }
+    if (eof)
         return v->frames || v->seek_target ? rewind_video(v) : WD_E_VIDEO;
     if (!v->sample) return ++v->blanks<16 ? S_FALSE : WD_E_VIDEO;
     v->blanks=0;
-    if (cb->pts < -WD_SECOND || cb->pts > 3601*WD_SECOND) return WD_E_VIDEO;
     if (!v->frames) {
         // The Windows Matroska source can report half the encoded rate.
         // Use the first sample's declared duration for the seam and the
         // library. During playback the original timestamps remain authoritative.
-        if (v->matroska && !v->epoch) {
+        if (v->matroska && !v->calibrated) {
             LONGLONG duration;
             if (SUCCEEDED(IMFSample_GetSampleDuration(v->sample,&duration)) && duration>0) {
                 if (duration>WD_SECOND || duration*60500<WD_SECOND*1000) return WD_E_VIDEO;
@@ -665,15 +717,17 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
             }
         }
         if (v->seek_target) {
-            // Choose the frame covering the requested instant. Waiting
-            // until the first PTS >= target can skip the last frame and
-            // display the beginning of the next loop instead.
-            LONGLONG span;
-            if (FAILED(IMFSample_GetSampleDuration(v->sample,&span)) || span<=0 || span>WD_SECOND)
-                span=v->frame_time;
-            if (cb->pts-v->first_time+span<=v->seek_target+1000) {
+            // Hold at most one preceding picture while seeking. An exact
+            // match (within 0.1 ms of timestamp conversion) needs no read
+            // ahead. Ordinary playback still requests one sample at a time.
+            int64_t position=cb->pts-v->first_time;
+            if (v->candidate && position<=v->candidate_time) return WD_E_VIDEO;
+            WD_RELEASE_COM(v->candidate);
+            if (position<v->seek_target-1000) {
                 if (GetTickCount64()>=v->seek_until) return rewind_video(v);
-                WD_RELEASE_COM(v->sample);
+                v->candidate=v->sample;
+                v->candidate_time=position;
+                v->sample=nullptr;
                 return S_FALSE;
             }
             v->seek_target=0;

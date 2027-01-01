@@ -1,4 +1,5 @@
 #include "stream.h"
+#include "mkv_time.h"
 #include <stdlib.h>
 
 // Declared in mfidl.h by the Windows SDK, exported by mfplat on Windows 11.
@@ -129,11 +130,15 @@ static WdMp4Input metadata(HANDLE file)
     return (WdMp4Input){};
 }
 
-int64_t wd_stream_duration(HANDLE file,int64_t movie)
+int64_t wd_stream_duration(HANDLE file,int64_t movie,bool matroska)
 {
     WdMp4Input input=metadata(file);
     if (input.context) {
-        movie=wd_mp4_video_time(input,movie);
+        if (matroska) {
+            unsigned char prefix[WD_MKV_PREFIX];
+            size_t n=input.length<sizeof(prefix) ? (size_t)input.length : sizeof(prefix);
+            if (read_at(input.context,0,prefix,n)) movie=wd_mkv_video_time(prefix,n,input.length,movie);
+        } else movie=wd_mp4_video_time(input,movie);
         CloseHandle(input.context);
     }
     return movie;

@@ -88,7 +88,8 @@ HRESULT wd_list_load(WdStore *db,int64_t id,WdPlaylist *list)
         if (n>=WD_STEPS || (unsigned)sqlite3_column_int(q,5)!=n) break;
         list->steps[n]=(WdStep){sqlite3_column_int64(q,6),(unsigned)sqlite3_column_int(q,7),
                              (unsigned)sqlite3_column_int(q,8),(WdFit)sqlite3_column_int(q,9)};
-        list->media_ms[n]=(uint64_t)sqlite3_column_int64(q,10)/WD_MS_100NS;
+        int64_t ticks=sqlite3_column_int64(q,10);
+        list->media_ms[n]=ticks>0 ? ((uint64_t)ticks+WD_MS_100NS/2)/WD_MS_100NS : 0;
         list->info.count++;
     }
     sqlite3_finalize(q);

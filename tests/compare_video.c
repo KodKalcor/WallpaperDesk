@@ -24,9 +24,10 @@ static int read_number(const WdComparison *pair,int panel,int row,int angle)
 
 int wmain(int argc,WCHAR **argv)
 {
-    if (argc!=4 || !GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0)) return 2;
+    bool timed=argc==6 && !wcscmp(argv[2],L"--time");
+    if ((!timed && argc!=4) || !GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0)) return 2;
     int64_t id=_wtoi64(argv[1]);
-    int row=_wtoi(argv[2]),angle=_wtoi(argv[3]);
+    int row=timed ? 0 : _wtoi(argv[2]),angle=timed ? 0 : _wtoi(argv[3]);
     if (id<=0 || row<0 || row>1 || angle<0 || angle>270 || angle%90) return 2;
     wd_initialize();
     if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 3;
@@ -56,6 +57,13 @@ int wmain(int argc,WCHAR **argv)
         HRESULT hr=wd_scale_run(w,db);
         if (FAILED(hr)) fprintf(stderr,"sample %u result %08lx\n",w->sample,(DWORD)hr);
         CHECK(SUCCEEDED(hr) && w->frames==1 && !w->cached && !w->destination[0] && !w->output);
+        if (timed) {
+            int expected=_wtoi(argv[3+i]);
+            if (abs((int)w->sample_ms-expected)>1)
+                fprintf(stderr,"sample %u expected %d ms got %u ms\n",w->sample,expected,w->sample_ms);
+            CHECK(abs((int)w->sample_ms-expected)<=1);
+            continue;
+        }
         CHECK(pair->width==(angle%180 ? 360 : 640) && pair->height==(angle%180 ? 640 : 360));
         int expected=(int)(250*w->sample/100);
         for (int j=0;j<2;j++) {
@@ -67,8 +75,9 @@ int wmain(int argc,WCHAR **argv)
         CHECK(abs((int)w->sample_ms-expected*40)<=1);
     }
     CHECK(SUCCEEDED(wd_store_catalog(db,&after)) && before.count==after.count);
-    printf("Preview row %d angle %d: both panels at 15, 50 and 85 percent OK (%llu ms total)\n",
-           row,angle,(unsigned long long)(GetTickCount64()-started));
+    if (timed) puts("Variable-rate preview at 15, 50 and 85 percent OK");
+    else printf("Preview row %d angle %d: both panels at 15, 50 and 85 percent OK (%llu ms total)\n",
+                row,angle,(unsigned long long)(GetTickCount64()-started));
     result=0;
 cleanup:
     free(pair);

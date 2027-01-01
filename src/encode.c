@@ -392,18 +392,25 @@ static HRESULT compare_frame(Encoder *p)
 {
     WdEncode *t=p->task;
     int64_t target=t->source.duration*t->sample/100;
-    if (target<p->frame_time) return frame(p,p->first,0);
+    if (!target) return frame(p,p->first,0);
     PROPVARIANT start={.vt=VT_I8};
     start.hVal.QuadPart=target;
-    IMFSample *sample=nullptr;
+    IMFSample *sample=nullptr,*previous=nullptr;
+    int64_t before=0;
     HRESULT hr;
-    WD_RELEASE_COM(p->first);
-    WD_TRY(IMFSourceReader_SetCurrentPosition(p->reader,&GUID_NULL,&start));
+    if (target<p->frame_time) {
+        previous=p->first;
+        p->first=nullptr;
+    } else {
+        WD_RELEASE_COM(p->first);
+        WD_TRY(IMFSourceReader_SetCurrentPosition(p->reader,&GUID_NULL,&start));
+    }
     // A seek can land at the preceding keyframe. Only pass the picture
-    // covering the selected time through the actual export filter.
+    // covering the selected time through the actual export filter. The
+    // next presentation timestamp resolves held variable-rate pictures.
     for (int i=0;i<3600;i++) {
         DWORD flags=0;
-        int64_t pts=0,duration=0;
+        int64_t pts=0;
         WD_REQUIRE(!InterlockedCompareExchange(&t->cancel,0,0),HRESULT_FROM_WIN32(ERROR_CANCELLED));
         WD_TRY(IMFSourceReader_ReadSample(p->reader,p->video_index,0,nullptr,&flags,&pts,&sample));
         WD_REQUIRE(!(flags&MF_SOURCE_READERF_ERROR),WD_E_VIDEO);
@@ -411,18 +418,30 @@ static HRESULT compare_frame(Encoder *p)
         if (sample) {
             WD_REQUIRE(pts>=-WD_SECOND && pts<=3602*WD_SECOND,WD_E_VIDEO);
             pts-=p->origin;
-            if (FAILED(IMFSample_GetSampleDuration(sample,&duration)) || duration<=0)
-                duration=p->frame_time;
-            if (pts>=0 && (pts>=target || duration>target-pts || (flags&MF_SOURCE_READERF_ENDOFSTREAM))) {
+            if (previous && pts>target+1000) {
+                hr=frame(p,previous,before);
+                goto cleanup;
+            }
+            if (pts>=0 && pts>=target-1000) {
                 hr=frame(p,sample,pts);
                 goto cleanup;
             }
+            if (pts>=0) {
+                WD_RELEASE_COM(previous);
+                previous=sample;
+                before=pts;
+                sample=nullptr;
+            }
             WD_RELEASE_COM(sample);
         }
-        if (flags&MF_SOURCE_READERF_ENDOFSTREAM) break;
+        if (flags&MF_SOURCE_READERF_ENDOFSTREAM) {
+            hr=previous ? frame(p,previous,before) : WD_E_VIDEO;
+            goto cleanup;
+        }
     }
     hr=WD_E_VIDEO;
 cleanup:
+    WD_RELEASE_COM(previous);
     WD_RELEASE_COM(sample);
     return hr;
 }
