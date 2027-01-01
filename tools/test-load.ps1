@@ -8,12 +8,14 @@ param(
     [ValidateRange(1,8192)][int]$Width=1920,
     [ValidateRange(1,8192)][int]$Height=1080,
     [string]$File,
+    [string]$ResultDirectory,
     [switch]$NoGpuCounters
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
 $program=(Resolve-Path "$Build/wd_host_test.exe").Path
-$dir=New-Item -ItemType Directory -Path "$root/out/load-$([guid]::NewGuid())"
+if (!$ResultDirectory) {$ResultDirectory="$root/out/load-$([guid]::NewGuid())"}
+$dir=New-Item -ItemType Directory -Path $ResultDirectory
 if (!$File) {
     $ffmpeg=(Get-Command ffmpeg.exe).Source
     if ($Kind -eq 'photo') {
