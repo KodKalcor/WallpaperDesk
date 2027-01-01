@@ -566,6 +566,14 @@ uint64_t wd_layer_position(WdLayer *w)
     return wd_movie_position(w->movie);
 }
 
+bool wd_layer_seek(WdLayer *w,uint64_t ms)
+{
+    if (!w || !wd_movie_seek(w->movie,ms)) return false;
+    w->started=false;
+    for (unsigned i=0;i<WD_MAX_OUTPUTS;i++) w->heads[i].shown=false;
+    return true;
+}
+
 WdLayer *wd_layer_watch(const char *output)
 {
     return open_layer(output,nullptr,WD_CONTAIN,nullptr,-1,0);

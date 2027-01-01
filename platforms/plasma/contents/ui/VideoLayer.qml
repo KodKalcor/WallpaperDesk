@@ -18,6 +18,7 @@ Rectangle {
     property bool released: false
     property int unloadSeconds: 30
     property int saved: 0
+    property int seekRevision: 0
     readonly property int duration: player.duration
     readonly property int position: player.position
     readonly property bool running: player.playbackState === MediaPlayer.PlayingState
@@ -82,6 +83,15 @@ Rectangle {
     function scheduleUnload() {
         if (primed && hold && unloadSeconds && !released) unload.restart()
         else unload.stop()
+    }
+
+    // Apply each clock correction once. Gain and opacity changes do not seek.
+    function synchronize(revision, offset) {
+        if (!Number.isInteger(revision) || revision <= seekRevision ||
+                !Number.isInteger(offset) || offset < 0 || offset >= 86400000) return
+        seekRevision = revision
+        if (released || !primed) saved = offset
+        else if (player.seekable) player.position = offset
     }
 
     onUnloadSecondsChanged: scheduleUnload()

@@ -2,7 +2,7 @@
 
 # Плавная смена сцен и возврат на рабочий стол
 
-В версии 0.6.0 два соседних шага по умолчанию перекрываются на **пять секунд**. Если рабочий стол закрыт другим окном, показ и звук могут остановиться для экономии ресурсов. При возврате программа вычисляет, какой кадр полагалось бы видеть сейчас. **Ручная пауза сохраняет момент**, в том числе в середине перехода.
+С версии 0.6.0 два соседних шага по умолчанию перекрываются на **пять секунд**. Если рабочий стол закрыт другим окном, показ и звук могут остановиться для экономии ресурсов. При возврате программа вычисляет, какой кадр полагалось бы видеть сейчас. **Ручная пауза сохраняет момент**, в том числе в середине перехода.
 
 ## Как это выглядит
 
@@ -66,6 +66,10 @@
 
 В Windows у таймера плейлиста и проигрывателей единый источник времени QPC. Отсчёт идёт от начала воспроизведения с точностью до миллисекунд. Дробная часть кадра при повторных скрытиях сохраняется. Время подготовки новых декодеров входит в расчёт. Например, если при открытии рабочего стола ролик Б должен был идти 6,2 с, а на открытие файла и вывод ушло 0,3 с, на экране ожидается кадр вблизи 6,5 с.
 
+В общей логике Android, Linux, macOS и iOS отсчёт также продолжается при запуске декодера. Перед выводом программа повторно проверяет позицию. Если за время открытия закончился переход, можно оставить только следующий ролик. Число уточнений ограничено, чтобы на медленном устройстве проигрыватель не застрял в бесконечной перемотке.
+
+Есть ещё одна граница, важная на всех платформах. Пусть наложение закончилось в 10,0 с, а уведомление о перекрытии пришло в 10,6 с, до того как программа обработала окончание перехода. Эти 600 мс уже принадлежат новому шагу. При возврате они учитываются один раз. В режиме **Один раз** у последнего ролика продолжает идти собственное время. В режиме **По часам** позицию задаёт местное время.
+
 Синхронизация работает в рамках текущего сеанса показа. Она зависит от корректных временных меток и доступной перемотки файла. Ключевые кадры, драйвер, частота кадров и загрузка компьютера влияют на точность и задержку. Скрытие короче интервала вывода одного кадра Windows может объединить с обычным показом.
 
 ## Ресурсы и ограничения
@@ -103,4 +107,12 @@
 
 Сценарии используют отдельный профиль и синтетические ролики с тишиной. Они сверяют движение обоих слоёв, перемотку после скрытия, ручную паузу, группировку экранов, одновременную выдачу PCM и переход без наложения. Для Linux есть [X11](../tools/test-transitions.sh), [Wayland](../tools/test-wayland.sh) и [Plasma](../tools/test-plasma-blend.sh). На Android проверку временных позиций и цвета пикселей выполняет [SessionTest](../platforms/android/tests/SessionTest.java).
 
-Технические источники — [высокоточное время Windows](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps), [прозрачность окна](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setlayeredwindowattributes), [Android MediaPlayer](https://developer.android.com/reference/android/media/MediaPlayer#SEEK_CLOSEST), [AVPlayerLayer](https://developer.apple.com/documentation/avfoundation/avplayerlayer), [XComposite](https://manpages.debian.org/trixie/libxcomposite-dev/Xcomposite.3.en.html), [Wayland alpha modifier](https://wayland.app/protocols/alpha-modifier-v1), [mpv](https://mpv.io/manual/stable/).
+### Проверка по самому изображению
+
+Два тестовых ролика по 10 с с частотой 25 кадров/с содержат [метки номера кадра](../tests/clock-filter.txt). В одном ролике метка занимает верхнюю половину картинки, в другом нижнюю. Чёрная и белая полосы задают шкалу яркости, восемь внутренних полос кодируют номер кадра. При наложении видны оба номера. По яркости можно дополнительно проверить, насколько заметен каждый слой.
+
+- **Windows**. Сборка с `BUILD_TESTING=ON` содержит отдельный проигрыватель для чтения текстуры Direct3D перед выводом. Запустите [test-desktop-clock.ps1](../tools/test-desktop-clock.ps1) с параметром `-Build out/x64`, затем добавьте `-Upscale` для проверки двух заново подготовленных копий. Обычная версия проигрывателя не читает пиксели экрана.
+- **Linux**. [test-clock.sh](../tools/test-clock.sh) запускает собственный экран Xvfb 320×180 без доступа к рабочему столу пользователя. Пример команды — `sh tools/test-clock.sh ./build/wallpaperdesk ./build/wd_frames_x11`. Понадобятся Xvfb, FFmpeg с libtheora, mpv и GStreamer с декодером Theora.
+- **Android**. Выполните `./tools/build-android.ps1 -ClockTest` и `./tools/test-android.ps1 -Serial SERIAL -SyncTest` для своего эмулятора. Проверочный APK читает кадры с собственной поверхности ImageReader. В основной APK тестовые ролики не входят.
+
+Технические источники — [высокоточное время Windows](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps), [прозрачность окна](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setlayeredwindowattributes), [Android MediaPlayer](https://developer.android.com/reference/android/media/MediaPlayer#SEEK_CLOSEST), [AVPlayerLayer](https://developer.apple.com/documentation/avfoundation/avplayerlayer), [XComposite](https://manpages.debian.org/trixie/libxcomposite-dev/Xcomposite.3.en.html), [Wayland alpha modifier](https://wayland.app/protocols/alpha-modifier-v1), [события mpv](https://github.com/mpv-player/mpv/blob/master/DOCS/man/input.rst#list-of-events), [точная перемотка GStreamer](https://gstreamer.freedesktop.org/documentation/gstreamer/gstsegment.html#GstSeekFlags), [Android SurfaceTexture](https://developer.android.com/reference/android/graphics/SurfaceTexture#getTimestamp()).

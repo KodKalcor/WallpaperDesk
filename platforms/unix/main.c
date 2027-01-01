@@ -146,7 +146,7 @@ static void settings(WdOptions *o,WdPlayer *p)
 
 typedef struct {
     WdTransition transition;
-    WdHidden hidden;
+    WdResume recovery;
     WdLengths lengths;
     uint64_t media[WD_STEPS];
     unsigned deferred; // one-based so an empty Timing has no deferred layer
@@ -163,11 +163,38 @@ static void prepare(WdPlayer *p,const WdOptions *o,int index,bool resume,uint64_
     if (!wd_player_open(p,o,index,resume ? &saved : nullptr)) p->failed=true;
 }
 
-static void restore(WdPlayer *p,const WdOptions *o,int index,uint64_t position)
+static void restore(WdPlayer *p,const WdOptions *o,int index,uint64_t position,
+                    bool initial,bool correct,uint64_t sampled)
 {
-    if (p->index==index && p->ready && !p->sleeping && !p->failed && index>=0) {
+    // Retiring a different decoder can itself take time. A late seek gets
+    // one bounded refinement when even the first correction took >120 ms.
+    bool reuse=p->index==index && p->ready && !p->sleeping && !p->failed && index>=0;
+    if (reuse && p->duration) {
+        uint64_t now=wd_now_ms();
+        if (now>sampled) position=wd_media_after(position,now-sampled,p->duration);
+    }
+    if (reuse) {
         if (!o->video[index]) {
             if (!p->activated) p->restoring=true;
+            return;
+        }
+        if (!initial) {
+            if (!correct) return;
+            uint64_t delta=p->position>position ? p->position-position : position-p->position;
+            if (p->duration) {
+                delta%=p->duration;
+                if (p->duration-delta<delta) delta=p->duration-delta;
+            }
+            if (delta<=(p->corrected ? 120u : 65u)) return;
+            if (p->corrected && p->duration && !p->plasma) {
+                uint64_t lead=delta>200 ? 100 : delta/2;
+                if (position+lead<p->duration) position+=lead;
+            }
+        }
+        p->corrected=!initial;
+        if (p->plasma && !initial) {
+            p->position=position;
+            wd_plasma_seek(p->plasma,position);
             return;
         }
         if (wd_player_seek(p,position)) return;
@@ -213,31 +240,40 @@ static bool follow(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,
 {
     WdMoment at;
     WdDeck *deck=&o->plan.deck;
-    uint64_t elapsed=timing->hidden.elapsed;
-    timing->hidden=(WdHidden){};
+    WdResume *r=&timing->recovery;
+    bool initial=!r->pass;
+    uint64_t now=wd_now_ms();
+    wd_hidden_clock(&r->clock,now,false);
+    uint64_t elapsed=r->clock.elapsed;
     for (unsigned i=0;i<deck->count;i++) if (!timing->media[i])
         timing->media[i]=atomic_load(&timing->lengths.durations[i]);
-    if (!wd_transition_follow(&timing->transition,deck,timing->media,current->position,
-                              elapsed,fade,wd_local_ms(),&at)) return false;
+    if (!wd_resume_step(r,&timing->transition,deck,timing->media,now,fade,wd_local_ms(),&at)) return false;
     int front=wd_current(&at.at);
-    if (o->verbose) fprintf(stderr,"follow elapsed_ms=%llu step=%d position_ms=%llu incoming=%d intro_ms=%u\n",
-        (unsigned long long)elapsed,front+1,(unsigned long long)at.position_ms,at.incoming+1,(unsigned)at.intro_ms);
+    if (o->verbose) fprintf(stderr,"%s elapsed_ms=%llu step=%d position_ms=%llu incoming=%d intro_ms=%u\n",
+        initial ? "follow" : "recheck",(unsigned long long)elapsed,front+1,
+        (unsigned long long)at.position_ms,at.incoming+1,(unsigned)at.intro_ms);
     // If the previous incoming scene is now current, keep its existing
     // decoder. Neither unused intermediate steps nor their audio are started.
-    if (next->index==front && current->index!=front) {
+    bool ordered=o->backend==WD_SHELL || o->backend==WD_WAYLAND || o->backend==WD_PLASMA;
+    bool swapped=next->index==front && current->index!=front;
+    if (swapped) {
         WdPlayer old=*current;
         *current=*next;
         *next=old;
-        if (current->layer) wd_x_raise(current->layer);
     }
+    if (o->backend==WD_X11 && (current->sleeping || current->index!=front)) wd_x_stage();
+    timing->deferred=0;
     if (at.incoming<0) wd_player_close(next);
-    else if (o->backend==WD_SHELL || o->backend==WD_WAYLAND || o->backend==WD_PLASMA)
+    else if (ordered && (swapped || current->index!=front || current->sleeping ||
+                         (initial && o->backend==WD_PLASMA)))
         defer_layer(timing,next,at.incoming,at.intro_ms);
-    restore(current,o,front,at.position_ms);
-    if (at.incoming>=0 && !timing->deferred) restore(next,o,at.incoming,at.intro_ms);
+    restore(current,o,front,at.position_ms,initial,r->pass!=0,now);
+    if (at.incoming>=0 && !timing->deferred)
+        restore(next,o,at.incoming,at.intro_ms,initial,r->pass!=0,now);
     timing->rebuilding=true;
     timing->started=timing->midpoint=false;
-    return true;
+    return initial || timing->deferred || !current->ready ||
+           (at.incoming>=0 && (!next->ready || !timing->transition.primed));
 }
 
 static void overlay(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,unsigned weight)
@@ -292,6 +328,9 @@ static int display(WdOptions *o,int channel,int x)
     }
     int requested=wd_deck_start(deck,wd_plan_preset(&o->plan),wd_seed(),-1,wd_local_ms());
     int rc=0;
+    // Keep an X11 decoder's initial paused preroll off the desktop until
+    // its layer is active and the playlist clock has actually started.
+    if (x>=0 && requested>=0 && o->video[requested]) wd_x_stage();
     prepare(&current,o,requested,false,0);
     while (!ending) {
         bool resized=false;
@@ -314,7 +353,7 @@ static int display(WdOptions *o,int channel,int x)
         if (!old_sync && o->sync_hidden && current.activated)
             wd_lengths_start(&timing.lengths,o,current.index);
         unsigned fade=o->backend==WD_X11 || current.can_blend ? (unsigned)o->fade_ms : 0;
-        if (!o->sync_hidden) timing.hidden=(WdHidden){};
+        if (!o->sync_hidden) timing.recovery=(WdResume){};
         if (old_fade!=o->fade_ms && mix->active && mix->early && !mix->blend.started) {
             wd_transition_cancel(mix,deck);
             wd_player_close(&next);
@@ -331,7 +370,7 @@ static int display(WdOptions *o,int channel,int x)
             wd_player_close(&next);
             requested=wd_deck_skip(deck);
             if (requested<0) { rc=1; break; }
-            timing.hidden=(WdHidden){};
+            timing.recovery=(WdResume){};
             timing.rebuilding=false;
             timing.deferred=0;
             prepare(&current,o,requested,false,0);
@@ -341,6 +380,7 @@ static int display(WdOptions *o,int channel,int x)
             fprintf(stderr,"Step %d: failed to load.\n",next.index+1);
             report(o,WD_BAD_STEP,next.index);
             requested=wd_transition_skip(mix,deck,now);
+            timing.recovery=(WdResume){};
             timing.started=timing.midpoint=timing.rebuilding=false;
             prepare(&next,o,requested,false,0);
             continue;
@@ -352,17 +392,23 @@ static int display(WdOptions *o,int channel,int x)
             timing.rebuilding=true;
             continue;
         }
-        if (current.ready && !current.activated) {
+        if (current.ready && current.duration) timing.media[current.index]=current.duration;
+        bool activated=false;
+        if (current.ready && !current.activated && (!timing.recovery.pass || current.plasma)) {
             wd_player_activate(&current,o);
-            if (current.duration) timing.media[current.index]=current.duration;
-            if (!current.restoring)
+            // Raising an X11 layer can block on the X server. Do not start
+            // the first playhead until the layer is actually up.
+            now=wd_now_ms();
+            if (!current.restoring) {
                 wd_deck_ready(deck,o->video[current.index],current.duration,now,wd_local_ms());
+                if (o->verbose) fprintf(stderr,"timeline_ms=%llu\n",(unsigned long long)now);
+            }
             announce(o,&current);
             last_notice=WD_READY_STEP;
             if (wd_photo_backend(o->backend) && deck->count==1) break;
-            wd_lengths_start(&timing.lengths,o,current.index);
+            activated=true;
         }
-        if (timing.deferred && current.activated) {
+        if (timing.deferred && current.ready) {
             prepare(&next,o,(int)timing.deferred-1,true,timing.deferred_position);
             timing.deferred=0;
             continue;
@@ -382,7 +428,7 @@ static int display(WdOptions *o,int channel,int x)
             }
             requested=wd_transition_move(mix,deck,now,direction,fade);
             if (requested>=0) {
-                timing.hidden=(WdHidden){};
+                timing.recovery=(WdResume){};
                 prepare(&next,o,requested,false,0);
                 continue;
             }
@@ -394,8 +440,10 @@ static int display(WdOptions *o,int channel,int x)
         bool paused=manual || hidden;
         if (plasma>=0) wd_plasma_set(paused,manual,o->volume);
         bool follow_enabled=o->sync_hidden && !wd_photo_backend(o->backend) && o->backend!=WD_PREVIEW;
-        wd_hidden_clock(&timing.hidden,now,follow_enabled && current.activated && hidden && !manual);
-        if (!paused && current.activated && timing.hidden.elapsed &&
+        if (paused) wd_resume_hold(&timing.recovery,now,follow_enabled && hidden && !manual &&
+                                   (current.activated || timing.rebuilding));
+        if (!paused && current.activated && !timing.recovery.pass &&
+            (timing.recovery.clock.running || timing.recovery.clock.elapsed) &&
             follow(&timing,o,&current,&next,fade)) continue;
         if (!paused && (current.sleeping || next.sleeping)) {
             if (current.sleeping && next.index>=0 && (o->backend==WD_SHELL || o->backend==WD_WAYLAND))
@@ -405,11 +453,27 @@ static int display(WdOptions *o,int channel,int x)
             timing.rebuilding=true;
             continue;
         }
-        if (timing.rebuilding && current.activated && (!mix->active || next.ready)) timing.rebuilding=false;
+        if (timing.rebuilding && current.ready && (!mix->active || next.ready)) {
+            if (!paused && timing.recovery.pass) {
+                if (follow(&timing,o,&current,&next,fade)) continue;
+                timing.recovery=(WdResume){};
+                now=wd_now_ms();
+            }
+            if (!current.activated) {
+                wd_player_activate(&current,o);
+                announce(o,&current);
+                last_notice=WD_READY_STEP;
+            }
+            timing.rebuilding=false;
+        }
         bool held=paused || current.sleeping || timing.rebuilding;
         bool run=current.activated && !held;
         if (current.activated) wd_player_pause(&current,!run);
         if (next.ready && (!run || !mix->blend.started)) wd_player_pause(&next,true);
+        if (activated) {
+            if (x>=0) wd_x_present();
+            wd_lengths_start(&timing.lengths,o,current.index);
+        }
         if (current.failed || next.failed) continue;
         bool released=wd_player_suspend(&current,o,hidden && !manual,now);
         if (wd_player_suspend(&next,o,hidden && !manual,now)) released=true;
@@ -445,6 +509,7 @@ static int display(WdOptions *o,int channel,int x)
             wd_player_opacity(&current,WD_UNITY);
             wd_player_gain(&current,o,WD_UNITY);
         }
+        if (x>=0 && current.activated && !timing.rebuilding) wd_x_present();
         if (current.failed || next.failed) continue;
         struct pollfd work[]={{channel,POLLIN,0},{x,POLLIN,0},
                               {current.socket,POLLIN,0},{next.socket,POLLIN,0},

@@ -12,7 +12,7 @@ typedef struct {
     uint64_t deadline,duration,position,release_at,started_at;
     size_t used;
     bool ready,failed,paused,stopped,frame,metadata,discard,closed,sleeping,restoring;
-    bool worker,obscured,activated,audio,seeking;
+    bool worker,obscured,activated,audio,seeking,corrected;
     int gain;
     unsigned gain_command,opacity;
     bool can_blend;

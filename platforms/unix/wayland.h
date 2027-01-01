@@ -15,6 +15,7 @@ static inline WdLayer *wd_layer_video(const WdOptions *o,int index,uint64_t star
 }
 static inline WdLayer *wd_layer_watch(const char *output) { (void)output; return nullptr; }
 static inline uint64_t wd_layer_position(WdLayer *w) { (void)w; return 0; }
+static inline bool wd_layer_seek(WdLayer *w,uint64_t ms) { (void)w; (void)ms; return false; }
 static inline int wd_layer_fd(WdLayer *w) { (void)w; return -1; }
 static inline int wd_layer_movie_fd(const WdLayer *w) { (void)w; return -1; }
 static inline bool wd_layer_update(WdLayer *w,bool *ready,uint64_t *duration)
@@ -38,6 +39,7 @@ void wd_layer_close(WdLayer *layer);
 WdLayer *wd_layer_video(const WdOptions *o,int index,uint64_t start_ms);
 WdLayer *wd_layer_watch(const char *output);
 uint64_t wd_layer_position(WdLayer *layer);
+bool wd_layer_seek(WdLayer *layer,uint64_t ms);
 int wd_layer_movie_fd(const WdLayer *layer);
 bool wd_layer_update(WdLayer *layer,bool *ready,uint64_t *duration);
 bool wd_layer_hidden(const WdLayer *layer,uint64_t now);

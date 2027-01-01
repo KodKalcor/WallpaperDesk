@@ -287,8 +287,11 @@ static void event(WdPlayer *p)
         else if (p->line[0]=='R' && !p->ready) {
             p->duration=(uint64_t)value;
             p->ready=true;
+            p->seeking=false;
         } else if (p->line[0]=='A' && value==1 && !p->ready) p->can_blend=true;
-        else if (p->line[0]=='P') p->position=(uint64_t)value;
+        else if (p->line[0]=='P') {
+            if (p->paused && !p->seeking) p->position=(uint64_t)value;
+        }
         else if (p->line[0]=='H' && value<=1) p->obscured=value!=0;
         else p->failed=true;
         return;
@@ -369,15 +372,21 @@ void wd_player_activate(WdPlayer *p,const WdOptions *o)
     p->activated=true;
 }
 
-// Keep the decoder and X window for the common short-cover case. The first
-// playback-restart after an exact seek confirms that its frame is ready.
+// Keep the decoder and desktop surface on short covers. Only resume after
+// the renderer acknowledges a new frame at the requested position.
 bool wd_player_seek(WdPlayer *p,uint64_t position)
 {
-    if (!p->layer || p->socket<0 || p->worker || !p->ready || !p->paused || p->sleeping) return false;
-    char data[160];
-    snprintf(data,sizeof(data),"{\"command\":[\"seek\",%llu.%03u,\"absolute+exact\"],\"request_id\":9}\n",
-             (unsigned long long)(position/1000),(unsigned)(position%1000));
-    if (!command(p,data)) return false;
+    if (p->socket<0 || !p->ready || !p->paused || p->sleeping || position>=WD_DAY) return false;
+    if (p->worker) {
+        unsigned char bytes[WD_RENDER_BYTES];
+        if (!wd_pack_seek(bytes,position) || !send_bytes(p,bytes,sizeof(bytes))) return false;
+    } else {
+        if (!p->layer) return false;
+        char data[160];
+        snprintf(data,sizeof(data),"{\"command\":[\"seek\",%llu.%03u,\"absolute+exact\"],\"request_id\":9}\n",
+                 (unsigned long long)(position/1000),(unsigned)(position%1000));
+        if (!command(p,data)) return false;
+    }
     p->position=position;
     p->ready=p->frame=p->activated=false;
     p->restoring=p->seeking=true;

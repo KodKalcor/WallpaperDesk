@@ -190,8 +190,7 @@ bool wd_gst_update(WdGst *g,bool *ready,uint64_t *duration)
     if (g->start_ms) {
         uint64_t ms=g->start_ms;
         g->start_ms=0;
-        if (ms<*duration && api.gst_element_seek_simple(g->play,GST_FORMAT_TIME,
-                GST_SEEK_FLAG_FLUSH|GST_SEEK_FLAG_ACCURATE,(gint64)ms*GST_MSECOND)) return true;
+        if (ms<*duration && wd_gst_seek(g,ms)) return true;
     }
     if (!scale(g)) return false;
     *ready=true;
@@ -202,6 +201,12 @@ bool wd_gst_pause(WdGst *g,bool paused)
 {
     return api.gst_element_set_state(g->play,paused ? GST_STATE_PAUSED : GST_STATE_PLAYING)
            !=GST_STATE_CHANGE_FAILURE;
+}
+
+bool wd_gst_seek(WdGst *g,uint64_t position)
+{
+    return g && position<WD_DAY && api.gst_element_seek_simple(g->play,GST_FORMAT_TIME,
+           GST_SEEK_FLAG_FLUSH|GST_SEEK_FLAG_ACCURATE,(gint64)position*GST_MSECOND);
 }
 
 void wd_gst_volume(WdGst *g,unsigned level,unsigned gain)
@@ -246,6 +251,7 @@ bool wd_gst_update(WdGst *g,bool *ready,uint64_t *duration)
     return false;
 }
 bool wd_gst_pause(WdGst *g,bool pause) { (void)g; (void)pause; return false; }
+bool wd_gst_seek(WdGst *g,uint64_t position) { (void)g; (void)position; return false; }
 void wd_gst_volume(WdGst *g,unsigned level,unsigned gain) { (void)g; (void)level; (void)gain; }
 void wd_gst_close(WdGst *g) { (void)g; }
 

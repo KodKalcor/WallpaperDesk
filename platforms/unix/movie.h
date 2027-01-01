@@ -17,6 +17,7 @@ int wd_movie_fd(const WdMovie *m);
 bool wd_movie_update(WdMovie *m,bool *frame,bool *started,uint64_t *duration);
 bool wd_movie_render(WdMovie *m,WdTarget target,void *pixels,size_t stride);
 void wd_movie_pause(WdMovie *m,bool paused);
+bool wd_movie_seek(WdMovie *m,uint64_t position);
 void wd_movie_volume(WdMovie *m,unsigned level,unsigned gain);
 void wd_movie_forget(WdMovie *m,unsigned target);
 void wd_movie_close(WdMovie *m);

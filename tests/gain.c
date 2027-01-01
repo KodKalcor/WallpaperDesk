@@ -9,6 +9,15 @@ static double amplitude(unsigned volume,unsigned weight)
 
 int main(void)
 {
+    unsigned char bytes[WD_RENDER_BYTES]={WD_RENDER_PLAY};
+    if (wd_unpack_seek(bytes)!=UINT64_MAX || wd_pack_seek(bytes,WD_DAY) ||
+        wd_pack_seek(bytes,UINT64_MAX)) return 1;
+    for (unsigned i=0;i<WD_DAY;i+=397) {
+        if (!wd_pack_seek(bytes,i) || wd_unpack_seek(bytes)!=i) return 1;
+    }
+    if (!wd_pack_seek(bytes,WD_DAY-1) || wd_unpack_seek(bytes)!=WD_DAY-1) return 1;
+    bytes[0]=WD_RENDER_SEEK|15;
+    if (wd_unpack_seek(bytes)!=UINT64_MAX) return 1;
     if (wd_mpv_level(0,UINT16_MAX) || wd_pack_weight(0) ||
         wd_pack_weight(65536)!=UINT16_MAX) return 1;
     double worst=0;

@@ -26,7 +26,7 @@
 #define X_API(F) F(XInitThreads) F(XOpenDisplay) F(XCloseDisplay) F(XPending) F(XNextEvent) F(XFree) \
     F(XInternAtom) F(XChangeProperty) F(XStoreName) F(XSetWMHints) F(XSelectInput) \
     F(XGetWindowProperty) F(XGetWindowAttributes) F(XTranslateCoordinates) F(XSetErrorHandler) \
-    F(XLowerWindow) F(XMapWindow) F(XRaiseWindow) F(XCreateSimpleWindow) F(XDestroyWindow) \
+    F(XLowerWindow) F(XMapWindow) F(XRaiseWindow) F(XConfigureWindow) F(XCreateSimpleWindow) F(XDestroyWindow) \
     F(XChangeWindowAttributes) F(XMoveResizeWindow) F(XSync) F(XCreatePixmap) F(XFreePixmap) F(XSetWindowBackgroundPixmap) \
     F(XClearWindow) F(XCreateGC) F(XFreeGC) F(XCreateImage) F(XPutImage) F(XGetGeometry) F(XFlush)
 #define SHAPE_API(F) F(XShapeQueryExtension) F(XShapeCombineRectangles)
@@ -50,7 +50,7 @@ static struct {
 } api;
 
 static Display *display;
-static Window desktop,root;
+static Window desktop,root,guard;
 static WdRect bounds;
 static int monitor;
 static bool have_images,have_screens,mapped,obscured;
@@ -404,7 +404,7 @@ void wd_x_close(void)
         api.XCloseDisplay(display);
     }
     display=nullptr;
-    desktop=0;
+    desktop=guard=None;
     active_key=state_key=fullscreen_key=None;
     active=retired=None;
     mapped=obscured=fullscreen=false;
@@ -488,10 +488,35 @@ bool wd_x_video_fit(unsigned long child,int width,int height,WdFit mode)
     return true;
 }
 
+// When the last decoder has been unloaded, mapping its replacement under
+// an empty desktop would reveal preroll and the first, uncorrected seek.
+// Put a plain child underneath the old layers and above new ones until
+// the target frame (or the composed pair) is ready. No pixels are copied.
+void wd_x_stage(void)
+{
+    if (!desktop || guard) return;
+    guard=api.XCreateSimpleWindow(display,desktop,0,0,(unsigned)bounds.w,(unsigned)bounds.h,0,0,0);
+    if (guard) {
+        api.XLowerWindow(display,guard);
+        api.XMapWindow(display,guard);
+    }
+}
+
+void wd_x_present(void)
+{
+    if (!guard || !desktop) return;
+    api.XDestroyWindow(display,guard);
+    guard=None;
+    api.XFlush(display);
+}
+
 void wd_x_raise(unsigned long layer)
 {
     if (desktop && layer) {
-        api.XRaiseWindow(display,layer);
+        if (guard) {
+            XWindowChanges changes={.sibling=guard,.stack_mode=Below};
+            api.XConfigureWindow(display,layer,CWSibling|CWStackMode,&changes);
+        } else api.XRaiseWindow(display,layer);
         end_blend();
         api.XSync(display,False);
     }

@@ -22,7 +22,7 @@ typedef struct {
     int index;
     char *uri;
     bool ready;
-    unsigned duration;
+    unsigned duration,revision;
     uint64_t position,started;
 } Frame;
 
@@ -138,8 +138,8 @@ static int describe(char *text,size_t capacity,const Frame *f)
     uint64_t position=f->duration ? wd_media_after(f->position,elapsed,f->duration) : f->position;
     // uri contains only ASCII unreserved characters, slashes, ':' and %HH.
     return snprintf(text,capacity,"\"id\":%u,\"video\":%d,\"fit\":%d,\"position\":%u,"
-                    "\"playing\":%d,\"url\":\"%s\"",f->id,o->video[f->index],
-                    (int)o->plan.deck.steps[f->index].fit,(unsigned)position,f->started!=0,f->uri);
+                    "\"playing\":%d,\"seek\":%u,\"url\":\"%s\"",f->id,o->video[f->index],
+                    (int)o->plan.deck.steps[f->index].fit,(unsigned)position,f->started!=0,f->revision,f->uri);
 }
 
 static bool snapshot(DBusMessage *m,const char *sender)
@@ -326,6 +326,14 @@ void wd_plasma_clock(unsigned id,uint64_t position,uint64_t started)
     desk.dirty=true;
 }
 
+void wd_plasma_seek(unsigned id,uint64_t position)
+{
+    Frame *f=id==desk.next.id ? &desk.next : &desk.current;
+    if (!id || id!=f->id || position>=WD_DAY) return;
+    ++f->revision;
+    wd_plasma_clock(id,position,0);
+}
+
 // Keep file URLs in private State replies. A transition tick carries just
 // two generation numbers and the same Q16 amount used for audio.
 void wd_plasma_blend(unsigned from,unsigned to,unsigned weight)
@@ -393,6 +401,7 @@ bool wd_plasma_hidden(void) { return false; }
 void wd_plasma_settings(void) {}
 void wd_plasma_set(bool pause,bool manual,int gain) { (void)pause; (void)manual; (void)gain; }
 unsigned wd_plasma_prepare(int index,uint64_t position) { (void)index; (void)position; return 0; }
+void wd_plasma_seek(unsigned id,uint64_t position) { (void)id; (void)position; }
 void wd_plasma_clock(unsigned id,uint64_t position,uint64_t started)
 { (void)id; (void)position; (void)started; }
 void wd_plasma_blend(unsigned from,unsigned to,unsigned weight)

@@ -30,7 +30,10 @@ expect() {
     i=0
     until grep -Fq "$1" "$dir/log"; do
         i=$((i+1))
-        if ! kill -0 "$pid" || [ "$i" -gt "${2:-150}" ]; then fail; fi
+        if ! kill -0 "$pid" || [ "$i" -gt "${2:-150}" ]; then
+            echo "Missing $1" >&2
+            fail
+        fi
         sleep 0.1
     done
 }
@@ -39,6 +42,7 @@ frame() {
     cksum "$dir/grab"
 }
 cover_screen() {
+    : >"$dir/top"
     "$app" --backend x11 --verbose -- "$image" >"$dir/top" 2>&1 &
     cover=$!
     i=0
@@ -47,8 +51,14 @@ cover_screen() {
         if ! kill -0 "$cover" || [ "$i" -gt 100 ]; then cat "$dir/top" >&2; fail; fi
         sleep 0.1
     done
-    id=$(xdotool search --all --pid "$cover" --name '^WallpaperDesk$' | head -n1)
-    test -n "$id" || fail
+    i=0
+    while :; do
+        id=$(xdotool search --all --pid "$cover" --name '^WallpaperDesk$' | head -n1)
+        if [ -n "$id" ]; then break; fi
+        i=$((i+1))
+        if ! kill -0 "$cover" || [ "$i" -gt 20 ]; then cat "$dir/top" >&2; fail; fi
+        sleep .05
+    done
     xdotool windowraise "$id"
 }
 if [ "$#" -gt 2 ]; then
@@ -72,6 +82,7 @@ printf 'WallpaperDesk/1\tloop\n12\t00:00\tcover\tclip.ogv\n12\t00:00\tcontain\tc
 
 for player in ${4:-mpv gstreamer}; do
     echo "Testing transitions with $player"
+    : >"$dir/log"
     "$app" --backend x11 --player "$player" --unload-after 1 --software --verbose --volume 60 \
         --playlist "$dir/show.wdlist" >"$dir/log" 2>&1 &
     pid=$!
@@ -93,11 +104,11 @@ for player in ${4:-mpv gstreamer}; do
     expect 'ready step=2 type=video' 65
     awk '/blend from=1 to=2/ {
         split($4,n,"=")
-        if (n[2]<4750 || n[2]>5000) exit 1
+        if (n[2]<4750 || n[2]>5000) bad=1
         split($6,g,/[,=]/)
         split($7,p,/[,=]/)
         if (g[2]+g[3]>=59 && g[2]+g[3]<=61 && g[2]>24 && g[3]>24 && p[2]>0 && p[3]>0 && p[2]!=p[3]) ok=1
-    } END { exit !ok }' "$dir/log" || fail
+    } END { exit bad || !ok }' "$dir/log" || fail
     expect 'blend from=2 to=3 ' 60
     expect 'ready step=3 type=photo' 45
     expect 'blend from=3 to=4 ' 30
@@ -118,6 +129,7 @@ for player in ${4:-mpv gstreamer}; do
 
     # Release the decoder and cross a 6 s file loop while the desktop is
     # fully covered. At about 9 s the next video should already be visible.
+    : >"$dir/log"
     "$app" --backend x11 --player "$player" --unload-after 1 --software --verbose \
         --playlist "$dir/show.wdlist" >"$dir/log" 2>&1 &
     pid=$!
@@ -144,6 +156,7 @@ for player in ${4:-mpv gstreamer}; do
     grep -E '^(ready|preparing|paused|resumed|restored|follow|released|blend) ' "$dir/log"
     stop
 
+    : >"$dir/log"
     "$app" --backend x11 --player "$player" --unload-after never --software --verbose \
         -- "$dir/clip.ogv" >"$dir/log" 2>&1 &
     pid=$!
@@ -159,9 +172,9 @@ for player in ${4:-mpv gstreamer}; do
         split($4,y,"=")
         if (x[2]>=1000 && y[2]>x[2]+350 && y[2]<x[2]+2000 && $5=="incoming=0") ok=1
     } END { exit !ok }' "$dir/log" || fail
-    if [ "$player" = mpv ]; then
-        test "$(sed -n 's/^ready step=1 .* pid=//p' "$dir/log"|sort -u|wc -l)" -eq 1 || fail
-    fi
+    ids=$(sed -n 's/^ready step=1 .* pid=//p' "$dir/log")
+    test "$(printf '%s\n' "$ids" | wc -l)" -ge 2 || fail
+    test "$(printf '%s\n' "$ids" | sort -u | wc -l)" -eq 1 || fail
     grep -E '^(ready|preparing|paused|resumed|restored|follow|released|blend) ' "$dir/log"
     stop
 done

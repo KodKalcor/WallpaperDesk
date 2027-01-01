@@ -139,6 +139,7 @@ Rectangle {
         else current = layer
         if (s.video) {
             layer.unloadSeconds = 0
+            layer.seekRevision = s.seek || 0
             if (Number.isInteger(s.position) && s.position > 0 && s.position <= 86400000)
                 layer.saved = s.position
         }
@@ -163,6 +164,10 @@ Rectangle {
             }
             if (current?.key !== s.id && !staging) createLayer(s, true)
         }
+        if (current?.movieLayer && front?.id === current.key)
+            current.synchronize(front.seek, front.position)
+        if (staging?.movieLayer && staging.key === s.id)
+            staging.synchronize(s.seek, s.position)
         adjust()
     }
 

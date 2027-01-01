@@ -28,9 +28,16 @@ static bool report(char event,uint64_t value)
     return true;
 }
 
-static bool control(WdLayer *wayland,WdGst *gst,const unsigned char bytes[WD_RENDER_BYTES])
+static bool control(WdLayer *wayland,WdGst *gst,const unsigned char bytes[WD_RENDER_BYTES],bool *ready)
 {
     unsigned command=bytes[0],level=bytes[1],gain=(unsigned)bytes[2]<<8|bytes[3];
+    if ((command&0xf0)==WD_RENDER_SEEK) {
+        uint64_t ms=wd_unpack_seek(bytes);
+        if (!*ready || ms==UINT64_MAX ||
+            !(wayland ? wd_layer_seek(wayland,ms) : wd_gst_seek(gst,ms))) return false;
+        *ready=false;
+        return true;
+    }
     if (command==WD_RENDER_OPACITY) return wd_layer_opacity(wayland,gain);
     if (command==WD_RENDER_GAIN && level<=100) {
         if (wayland) wd_layer_volume(wayland,level,gain);
@@ -79,7 +86,7 @@ static int render(int shell,WdLayer *w,WdGst *gst)
             for (ssize_t i=0;i<count;i++) {
                 message[used++]=commands[i];
                 if (used==sizeof(message)) {
-                    if (!control(w,gst,message)) return 1;
+                    if (!control(w,gst,message,&ready)) return 1;
                     used=0;
                 }
             }

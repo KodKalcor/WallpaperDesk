@@ -286,6 +286,18 @@ void wd_movie_pause(WdMovie *m,bool paused)
     if (m) api.mpv_set_property_string(m->handle,"pause",paused ? "yes" : "no");
 }
 
+bool wd_movie_seek(WdMovie *m,uint64_t position)
+{
+    if (!m || !m->started || !m->loaded || position>=WD_DAY) return false;
+    char time[24];
+    snprintf(time,sizeof(time),"%llu.%03u",(unsigned long long)(position/1000),
+             (unsigned)(position%1000));
+    const char *args[]={"seek",time,"absolute+exact",nullptr};
+    if (api.mpv_command_async(m->handle,2,args)<0) return false;
+    m->started=false;
+    return true;
+}
+
 void wd_movie_volume(WdMovie *m,unsigned level,unsigned gain)
 {
     if (!m) return;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "playlist.h"
 #include <math.h>
 #include <stdint.h>
 
@@ -7,7 +8,27 @@
 // level (0..100) and two big-endian bytes of linear gain or opacity.
 // The renderer replies only on state changes. No frames use this path.
 enum { WD_RENDER_PLAY=1, WD_RENDER_PAUSE, WD_RENDER_GAIN, WD_RENDER_OPACITY };
-enum { WD_RENDER_BYTES=4 };
+enum { WD_RENDER_BYTES=4, WD_RENDER_SEEK=0x80 };
+
+// The high nibble distinguishes a seek from ordinary control messages.
+// The remaining 28 bits hold a whole day's position in milliseconds.
+static inline bool wd_pack_seek(unsigned char *bytes,uint64_t position)
+{
+    if (position>=WD_DAY) return false;
+    bytes[0]=(unsigned char)(WD_RENDER_SEEK|(position>>24));
+    bytes[1]=(unsigned char)(position>>16);
+    bytes[2]=(unsigned char)(position>>8);
+    bytes[3]=(unsigned char)position;
+    return true;
+}
+
+static inline uint64_t wd_unpack_seek(const unsigned char *bytes)
+{
+    if ((bytes[0]&0xf0)!=WD_RENDER_SEEK) return UINT64_MAX;
+    unsigned position=(unsigned)(bytes[0]&15)<<24 | (unsigned)bytes[1]<<16 |
+                      (unsigned)bytes[2]<<8 | bytes[3];
+    return position<WD_DAY ? position : UINT64_MAX;
+}
 
 static inline unsigned wd_pack_weight(unsigned weight)
 {

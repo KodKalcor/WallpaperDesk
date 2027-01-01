@@ -12,6 +12,7 @@ void wd_plasma_settings(void);
 void wd_plasma_set(bool paused,bool manual,int gain);
 unsigned wd_plasma_prepare(int index,uint64_t position);
 void wd_plasma_clock(unsigned id,uint64_t position,uint64_t started);
+void wd_plasma_seek(unsigned id,uint64_t position);
 void wd_plasma_blend(unsigned from,unsigned to,unsigned weight);
 bool wd_plasma_update(unsigned id,bool *ready,uint64_t *duration,uint64_t *deadline,uint64_t now);
 void wd_plasma_activate(unsigned id);
