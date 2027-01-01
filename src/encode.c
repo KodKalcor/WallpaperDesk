@@ -551,7 +551,7 @@ static HRESULT encode(WdEncode *task,WdComparison *pair)
 {
     int w,h;
     if (task->abi!=WD_ENCODE_ABI || task->source.kind!=WD_VIDEO || task->source.id<=0 ||
-        task->source.duration<=0 || task->source.duration>3600*WD_SECOND ||
+        task->source.duration<=0 || task->source.duration>WD_SCALE_MAX_TIME ||
         task->source.path[WD_PATH-1] || task->temporary[WD_PATH-1] ||
         !wd_scale_dimensions(task->source.width,task->source.height,task->target,&w,&h) ||
         (unsigned)task->detail>=WD_DETAIL_COUNT || w!=(int)task->width || h!=(int)task->height ||
@@ -594,7 +594,7 @@ static HRESULT encode(WdEncode *task,WdComparison *pair)
     WD_TRY(IMFSinkWriter_BeginWriting(p.writer));
     if (timing.delay && (p.sample_rate==44100 || p.sample_rate==48000)) {
         int64_t end=task->source.duration+WD_SECOND;
-        if (end>3600*WD_SECOND) end=3600*WD_SECOND;
+        if (end>WD_SCALE_MAX_TIME) end=WD_SCALE_MAX_TIME;
         if (timing.end && timing.end<=task->source.duration+WD_MS_100NS &&
             task->source.duration-timing.end<=WD_SECOND/3) end=timing.end;
         p.limit=(UINT)((end*p.sample_rate+WD_SECOND/2)/WD_SECOND);

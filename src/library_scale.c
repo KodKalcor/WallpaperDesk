@@ -20,17 +20,27 @@ static DWORD WINAPI render(void *data)
     return 0;
 }
 
-static WdScaleTarget initial_target(const WdItem *v,const WdScreen *s)
+WdScaleChoice ui_scale_choice(Library *ui,const WdItem *v)
 {
-    int lines=s ? (s->bounds.w<s->bounds.h ? s->bounds.w : s->bounds.h) : 1080;
-    int x,y;
-    WdScaleTarget choice=WD_SCALE_DOUBLE;
-    for (int i=WD_SCALE_HD;i<WD_SCALE_COUNT;i++) {
-        if (!wd_scale_dimensions(v->width,v->height,(WdScaleTarget)i,&x,&y)) continue;
-        choice=(WdScaleTarget)i;
-        if ((x<y ? x : y)>=lines) break;
+    WdScreen *s=wd_screen(ui);
+    WdRect screens[WD_MAX_OUTPUTS]={};
+    unsigned n=0,mask=0;
+    if (s && s->layout!=WD_SINGLE) {
+        for (int i=0;i<ui->status.count && i<WD_MAX_OUTPUTS;i++)
+            if (s->members&(1u<<i)) screens[n++]=ui->status.screen[i].bounds;
+        if (s->layout==WD_SPAN && n) {
+            screens[0]=wd_layout_bounds(screens,n);
+            n=1;
+        }
     }
-    return choice;
+    if (!n) screens[n++]=s ? s->bounds : (WdRect){0,0,1920,1080};
+    for (int i=0;i<WD_SCALE_COUNT;i++) {
+        int x,y;
+        if (!wd_scale_dimensions(v->width,v->height,(WdScaleTarget)i,&x,&y)) continue;
+        if (wd_scale_reserve(wd_scale_bitrate(x,y,v->fps1000),v->duration)<=WD_SCALE_MAX_BYTES)
+            mask|=1u<<i;
+    }
+    return wd_scale_choice(v->width,v->height,screens,n,ui->scale.fit,mask);
 }
 
 static void release_images(ScalePanel *p)
@@ -87,7 +97,21 @@ void ui_scale_open(Library *ui,WdItem *v)
             return;
         }
         if (v->id!=p->source)
-            *p=(ScalePanel){.source=v->id,.target=initial_target(v,wd_screen(ui)),.detail=WD_DETAIL_BALANCED};
+            *p=(ScalePanel){.source=v->id,.detail=WD_DETAIL_BALANCED};
+        p->fit=from_list ? ui->list.steps[ui->step].fit : ui->fit;
+        if (!p->manual_size && !p->output) {
+            WdScaleChoice choice=ui_scale_choice(ui,v);
+            if (choice.target<WD_SCALE_COUNT) p->target=choice.target;
+            else {
+                // Keep a valid size selected for frame comparison even
+                // when every full export would exceed the file limit.
+                for (int i=0,x,y;i<WD_SCALE_COUNT;i++)
+                    if (wd_scale_dimensions(v->width,v->height,(WdScaleTarget)i,&x,&y)) {
+                        p->target=(WdScaleTarget)i;
+                        break;
+                    }
+            }
+        }
     }
     if (from_list) {
         p->playlist=ui->list.info.id;
@@ -142,6 +166,12 @@ static void start(Library *ui,bool preview,bool save_as)
             release_images(p);
             p->sample_error=WD_E_MOVED;
         }
+        return;
+    }
+    if (v->duration<=0 || v->duration>WD_SCALE_MAX_TIME ||
+        (!preview && wd_scale_reserve(wd_scale_bitrate(w,h,v->fps1000),v->duration)>WD_SCALE_MAX_BYTES)) {
+        if (preview) p->sample_error=WD_E_TOO_BIG;
+        else p->error=WD_E_TOO_BIG;
         return;
     }
     WdScaleWork *work=calloc(1,sizeof(*work));
@@ -286,7 +316,10 @@ void ui_scale_action(Library *ui,int id)
     } else if (id>=UI_SCALE_SIZE && id<UI_SCALE_DETAIL+WD_DETAIL_COUNT) {
         WdScaleTarget target=p->target;
         WdDetail detail=p->detail;
-        if (id<UI_SCALE_DETAIL) target=(WdScaleTarget)(id-UI_SCALE_SIZE);
+        if (id<UI_SCALE_DETAIL) {
+            target=(WdScaleTarget)(id-UI_SCALE_SIZE);
+            p->manual_size=true;
+        }
         else detail=(WdDetail)(id-UI_SCALE_DETAIL);
         if (target!=p->target || detail!=p->detail) {
             p->target=target;

@@ -105,6 +105,8 @@ typedef struct {
     int64_t source,output,playlist,revision;
     int step;
     WdScaleTarget target;
+    WdFit fit;
+    bool manual_size;
     WdDetail detail;
     HANDLE thread;
     WdScaleWork *work;
@@ -210,6 +212,7 @@ void ui_set_volume(Library *ui,int volume);
 void ui_command(Library *ui,WdOperation op);
 void ui_key(Library *ui,WPARAM key);
 void ui_scale_open(Library *ui,WdItem *v);
+WdScaleChoice ui_scale_choice(Library *ui,const WdItem *v);
 void ui_scale_action(Library *ui,int id);
 void ui_scale_tick(Library *ui);
 void ui_scale_leave(Library *ui);

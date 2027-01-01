@@ -487,6 +487,8 @@ public final class MainActivity extends Activity {
         form.addView(name);
         form.addView(gap(), 1, dp(12));
         Show.Step[] selected = {s};
+        Spinner fit = spinner(SCALES);
+        fit.setSelection(s.fit);
         if (s.video) {
             Button export = button("Сохранить MP4 в файлы", false, () -> {
                 exportVideo = selected[0];
@@ -504,7 +506,7 @@ public final class MainActivity extends Activity {
                     export.setVisibility(s.uri.startsWith(ScaleJob.PREFIX) ? View.VISIBLE : View.GONE);
                     return;
                 }
-                upscale(s, result -> {
+                upscale(s, fit.getSelectedItemPosition(), result -> {
                     selected[0] = result;
                     name.setText(result.name);
                     pictures.bind(preview, result, true);
@@ -539,8 +541,6 @@ public final class MainActivity extends Activity {
         form.addView(gap(), 1, dp(12));
         LinearLayout scale = group(true);
         scale.addView(text("Масштаб", 14, DIM, false), weight());
-        Spinner fit = spinner(SCALES);
-        fit.setSelection(s.fit);
         scale.addView(fit);
         form.addView(scale);
         LinearLayout moves = group(true);
@@ -700,8 +700,22 @@ public final class MainActivity extends Activity {
         request.start();
     }
 
-    private void upscale(Show.Step source, java.util.function.Consumer<Show.Step> accept) {
+    @SuppressWarnings("deprecation")
+    private android.graphics.Point wallpaperSize() {
+        // The wallpaper covers the full screen even when the editor runs
+        // in a smaller window or system bars reduce the usable area.
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Rect r = getWindowManager().getMaximumWindowMetrics().getBounds();
+            return new android.graphics.Point(r.width(), r.height());
+        }
+        android.graphics.Point size = new android.graphics.Point();
+        getWindowManager().getDefaultDisplay().getRealSize(size);
+        return size;
+    }
+
+    private void upscale(Show.Step source, int fit, java.util.function.Consumer<Show.Step> accept) {
         if (processing != null) { message("Дождитесь остановки обработки"); return; }
+        android.graphics.Point display = wallpaperSize();
         LinearLayout form = group(false);
         pad(form, 20, 10);
         TextView name = text(source.name, 16, INK, true);
@@ -750,18 +764,22 @@ public final class MainActivity extends Activity {
         });
         new Thread(() -> {
             ArrayList<String> labels = new ArrayList<>();
-            ArrayList<Long> sizes = new ArrayList<>();
+            ArrayList<String> estimates = new ArrayList<>();
             ArrayList<Integer> ids = new ArrayList<>();
+            int preferred = 0;
             String problem = "На устройстве нет подходящего размера для увеличения этого видео.";
             try {
-                ScaleJob.Option[] choices = ScaleJob.options(getApplicationContext(), source);
+                ScaleJob.Option[] choices = ScaleJob.options(getApplicationContext(), source, display.x, display.y, fit);
                 for (int i = 0; i < choices.length; ++i) if (choices[i] != null) {
                     labels.add(choices[i].title);
-                    sizes.add(choices[i].mib);
+                    String tip = choices[i].advice;
+                    if (tip != null) preferred = ids.size();
+                    estimates.add((tip == null ? "Около " : tip + " · около ") + choices[i].mib + " МиБ");
                     ids.add(i);
                 }
             } catch (IOException e) { problem = e.getMessage(); }
             String error = problem;
+            int initial = preferred;
             runOnUiThread(() -> {
                 if (isDestroyed() || !dialog.isShowing()) return;
                 if (ids.isEmpty()) {
@@ -777,12 +795,14 @@ public final class MainActivity extends Activity {
                         android.R.layout.simple_spinner_item, labels);
                 adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
                 target.setAdapter(adapter);
+                target.setSelection(initial);
                 target.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                     @Override public void onItemSelected(AdapterView<?> list, View row, int i, long id) {
-                        if (i < sizes.size()) estimate.setText("Около " + sizes.get(i) + " МиБ");
+                        if (i >= 0 && i < estimates.size()) estimate.setText(estimates.get(i));
                     }
                     @Override public void onNothingSelected(AdapterView<?> list) { estimate.setText(""); }
                 });
+                if (!estimates.isEmpty()) estimate.setText(estimates.get(initial));
                 target.setEnabled(!ids.isEmpty());
                 action.setEnabled(!ids.isEmpty());
                 preview.setEnabled(!ids.isEmpty());

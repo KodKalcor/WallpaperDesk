@@ -10,6 +10,14 @@ unsigned wd_scale_bitrate(int w,int h,int fps1000)
     return bits<2000000 ? 2000000 : bits>60000000 ? 60000000 : (unsigned)bits;
 }
 
+// Keep the size selector, keyboard shortcuts and disk check on the same
+// conservative budget, including the audio allowance and final second.
+uint64_t wd_scale_reserve(unsigned bitrate,int64_t duration)
+{
+    if (duration<=0 || duration>WD_SCALE_MAX_TIME) return UINT64_MAX;
+    return ((uint64_t)bitrate+200000)*(uint64_t)(duration/WD_SECOND+1)/8;
+}
+
 static bool storage(const WCHAR *path)
 {
     if (!CreateDirectoryW(path,nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS) return false;
@@ -68,8 +76,8 @@ static HRESULT prepare_path(WdScaleWork *w,WdEncode *e)
     *file=0;
     ULARGE_INTEGER available;
     if (!GetDiskFreeSpaceExW(e->temporary,&available,nullptr,nullptr)) return WD_E_STORE;
-    uint64_t estimate=((uint64_t)e->bitrate+200000)*(uint64_t)(e->source.duration/WD_SECOND+1)/8;
-    if (estimate>4096ull*1024*1024) return WD_E_TOO_BIG;
+    uint64_t estimate=wd_scale_reserve(e->bitrate,e->source.duration);
+    if (estimate>WD_SCALE_MAX_BYTES) return WD_E_TOO_BIG;
     if (available.QuadPart<estimate+16*1024*1024) return HRESULT_FROM_WIN32(ERROR_DISK_FULL);
     size_t capacity=WD_PATH-(size_t)(file-e->temporary);
     if (capacity<wcslen(token)+WD_LEN(L".wd-.part.mp4")) return E_INVALIDARG;

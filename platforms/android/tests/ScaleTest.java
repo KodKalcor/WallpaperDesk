@@ -38,7 +38,16 @@ final class ScaleTest {
 
     private static void clip(Context app, String name) throws Exception {
         Show.Step source = input(name);
-        check(ScaleJob.options(app, source)[0] != null, "2x encoder missing");
+        boolean vertical = name.equals("rotate");
+        ScaleJob.Option[] available = ScaleJob.options(app, source, vertical ? 360 : 640, vertical ? 640 : 360, 0);
+        check(available[0] != null && "Для экрана".equals(available[0].advice), "2x best fit");
+        for (int i = 1; i < available.length; i++)
+            check(available[i] == null || available[i].advice == null, "multiple preferred sizes");
+        check(Native.scaleChoice(640, 360, 1080, 1920, 0, 31)[0] == 4, "portrait cover");
+        check(Native.scaleChoice(640, 360, 1080, 1920, 1, 31)[0] == 1, "portrait contain");
+        check(Native.scaleChoice(640, 360, 1080, 1920, 0, 5)[0] == 2, "codec mask");
+        check(Native.scaleChoice(640, 360, 1080, 1920, 0, 0)[0] == -1, "no encoder");
+        check(Native.scaleChoice(1920, 1080, 1280, 720, 0, 31)[1] == 1, "original sufficient");
         byte[] before = digest(app, source);
         int original = source.measure(app);
         ScaleJob job = new ScaleJob();

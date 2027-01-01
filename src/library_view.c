@@ -1325,9 +1325,11 @@ static void scale_view(Library *ui,int bottom)
     }
     int w,h;
     bool valid=wd_scale_dimensions(v->width,v->height,page->target,&w,&h);
-    uint64_t bytes=valid ? ((uint64_t)wd_scale_bitrate(w,h,v->fps1000)+200000)*
+    bool duration_ok=v->duration>0 && v->duration<=WD_SCALE_MAX_TIME;
+    unsigned rate=valid ? wd_scale_bitrate(w,h,v->fps1000) : 0;
+    uint64_t bytes=valid && duration_ok ? ((uint64_t)rate+200000)*
         (uint64_t)(v->duration/WD_MS_100NS)/8000 : 0;
-    bool large=bytes>4096ull*1024*1024;
+    bool large=valid && wd_scale_reserve(rate,v->duration)>WD_SCALE_MAX_BYTES;
     int card=dense ? 80 : 132,pad=dense ? 10 : 16;
     int thumb=card-2*pad,pw=thumb*16/9;
     wd_fill(c,BOX(x,y,width,card),13,p.panel);
@@ -1335,7 +1337,7 @@ static void scale_view(Library *ui,int bottom)
     picture(ui,v->id,BOX(x+pad,y+pad,pw,thumb),8);
     int left=x+pad+pw+(dense ? 14 : 21),tw=right-left-pad;
     WCHAR name[WD_TITLE],text[160];
-    bool compare=valid && !v->missing && !page->thread;
+    bool compare=valid && duration_ok && !v->missing && !page->thread;
     int preview_width=narrow ? 117 : 154;
     int room=compare && (dense || !narrow) ? tw-preview_width-10 : tw;
     wd_text(c,BOX(left,y+pad,room,dense ? 26 : 31),wd_title(v,name),dense ? 16 : 19,WD_BOLD,WD_LEFT,p.ink);
@@ -1357,8 +1359,17 @@ static void scale_view(Library *ui,int bottom)
     y+=card+(dense ? 8 : 18);
     int label=dense ? 24 : 32,height=dense ? 38 : 45;
     wd_text(c,BOX(x,y,width,label),L"Размер копии",15,WD_BOLD,WD_LEFT,p.ink);
-    if (!narrow) wd_text(c,BOX(x+190,y,width-190,label),L"Пропорции исходного видео сохранятся",
-                         13,WD_NORMAL,WD_RIGHT,p.muted);
+    WdScaleChoice choice=ui_scale_choice(ui,v);
+    int sx,sy;
+    if (choice.target<WD_SCALE_COUNT && wd_scale_dimensions(v->width,v->height,choice.target,&sx,&sy)) {
+        WdScreen *s=wd_screen(ui);
+        const WCHAR *area=!choice.copy_fits ? L"Максимум" :
+            s && s->layout==WD_SPAN ? L"Для панорамы" :
+            s && s->layout==WD_DUPLICATE ? L"Для экранов" : L"Для экрана";
+        swprintf(text,WD_LEN(text),L"%ls   ·   %d × %d",area,sx,sy);
+        wd_text(c,BOX(x+130,y,width-130,label),choice.original_fits ? L"Исходного размера достаточно" : text,
+                13,WD_NORMAL,WD_RIGHT,p.muted);
+    }
     scale_options(ui,BOX(x,y+label+(dense ? 2 : 5),width,height),v,true);
     y+=label+height+(dense ? 10 : 21);
     wd_text(c,BOX(x,y,width,label),L"Резкость",15,WD_BOLD,WD_LEFT,p.ink);
@@ -1408,7 +1419,8 @@ static void scale_view(Library *ui,int bottom)
         } else if (page->playlist) note=narrow ? L"Проверьте плейлист." : L"Плейлист изменился. Копия доступна в библиотеке.";
         else note=narrow ? L"Видео в библиотеке." : L"Видео можно применить или добавить в плейлист.";
     } else if (v->missing || !valid || large) {
-        title=v->missing ? L"Нет доступа к видео" : large ? L"Копия больше 4 ГБ" : L"Видео уже крупнее";
+        title=v->missing ? L"Нет доступа к видео" : !duration_ok ? L"Нужен ролик до часа" :
+              large ? L"Копия больше 4 ГиБ" : L"Нет размера для увеличения";
         note=v->missing ? L"Проверьте путь к файлу." : L"Выберите другой размер или ролик.";
         ink=p.danger;
     } else if (cancelled) {
@@ -1423,7 +1435,7 @@ static void scale_view(Library *ui,int bottom)
              page->error==WD_E_TOO_BIG ? L"Уменьшите размер видео." : wd_error(page->error);
         ink=p.danger;
     } else {
-        swprintf(text,WD_LEN(text),L"MP4   ·   H.264   ·   около %.1f МБ",bytes/1048576.);
+        swprintf(text,WD_LEN(text),L"MP4   ·   H.264   ·   около %.1f МиБ",bytes/1048576.);
         title=text;
         if (!narrow) note=L"Исходник сохранится. Обработка выполняется один раз.";
     }

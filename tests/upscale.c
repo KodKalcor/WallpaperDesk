@@ -5,6 +5,48 @@
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr,"upscale:%d %s\n",__LINE__,#test); return 1; } } while (0)
 
+static int choices(void)
+{
+    WdRect full={0,0,1920,1080},wide={-1920,0,3840,1080},vertical={0,-1920,1080,1920};
+    WdRect pair[]={{-1920,0,1920,1080},{0,0,2560,1440}};
+    unsigned all=(1u<<WD_SCALE_COUNT)-1;
+    WdScaleChoice c=wd_scale_choice(640,360,&full,1,WD_COVER,all);
+    CHECK(c.target==WD_SCALE_FHD && !c.original_fits && c.copy_fits);
+    CHECK(wd_scale_choice(960,540,&full,1,WD_COVER,all).target==WD_SCALE_FHD);
+    CHECK(wd_scale_choice(640,360,&wide,1,WD_COVER,all).target==WD_SCALE_UHD);
+    CHECK(wd_scale_choice(640,360,&wide,1,WD_CONTAIN,all).target==WD_SCALE_FHD);
+    CHECK(wd_scale_choice(640,360,&wide,1,WD_STRETCH,all).target==WD_SCALE_UHD);
+    CHECK(wd_scale_choice(640,360,pair,2,WD_COVER,all).target==WD_SCALE_QHD);
+    CHECK(wd_scale_choice(640,360,&vertical,1,WD_COVER,all).target==WD_SCALE_UHD);
+    CHECK(wd_scale_choice(640,360,&vertical,1,WD_CONTAIN,all).target==WD_SCALE_HD);
+    CHECK(wd_scale_choice(360,640,&vertical,1,WD_COVER,all).target==WD_SCALE_FHD);
+    CHECK(wd_scale_choice(360,640,&full,1,WD_COVER,all).target==WD_SCALE_UHD);
+    CHECK(wd_scale_choice(640,480,&full,1,WD_COVER,all).target==WD_SCALE_QHD);
+    CHECK(wd_scale_choice(640,480,&full,1,WD_CONTAIN,all).target==WD_SCALE_FHD);
+    CHECK(wd_scale_choice(640,480,&full,1,WD_CENTER,all).original_fits);
+    c=wd_scale_choice(1920,1080,&full,1,WD_COVER,all);
+    CHECK(c.target==WD_SCALE_QHD && c.original_fits && c.copy_fits);
+    // 2x can be smaller than a preset, larger than 4K or the only option.
+    c=wd_scale_choice(1000,600,&full,1,WD_COVER,all);
+    CHECK(c.target==WD_SCALE_DOUBLE && !c.original_fits && c.copy_fits);
+    WdRect large={0,0,4096,2160};
+    c=wd_scale_choice(2048,1080,&large,1,WD_COVER,all);
+    CHECK(c.target==WD_SCALE_DOUBLE && c.copy_fits);
+    c=wd_scale_choice(640,360,&wide,1,WD_COVER,all&~(1u<<WD_SCALE_UHD));
+    CHECK(c.target==WD_SCALE_QHD && !c.original_fits && !c.copy_fits);
+    CHECK(wd_scale_choice(640,360,&full,1,WD_COVER,1).target==WD_SCALE_DOUBLE);
+    CHECK(wd_scale_choice(640,360,&full,1,WD_COVER,0).target==WD_SCALE_COUNT);
+    CHECK(wd_scale_choice(3840,2160,&full,1,WD_COVER,all).target==WD_SCALE_COUNT);
+    CHECK(wd_scale_choice(641,360,&full,1,WD_COVER,all).target==WD_SCALE_COUNT);
+    CHECK(wd_scale_choice(640,360,&full,1,WD_FIT_COUNT,all).target==WD_SCALE_COUNT);
+    CHECK(wd_scale_choice(640,360,nullptr,1,WD_COVER,all).target==WD_SCALE_COUNT);
+    CHECK(wd_scale_choice(640,360,pair,0,WD_COVER,all).target==WD_SCALE_COUNT);
+    CHECK(wd_scale_choice(640,360,pair,WD_MAX_OUTPUTS+1,WD_COVER,all).target==WD_SCALE_COUNT);
+    pair[1].w=0;
+    CHECK(wd_scale_choice(640,360,pair,2,WD_COVER,all).target==WD_SCALE_COUNT);
+    return 0;
+}
+
 // Repeating phases on both sides of the short-row boundary, padded inputs,
 // both chroma channels and all sharpening settings. Fingerprint the entire
 // result so a vectorized path cannot change rounding or read stale edges.
@@ -80,6 +122,7 @@ int main(void)
 {
     int w,h;
     CHECK(!phases(false) && !phases(true) && !tails());
+    CHECK(!choices());
     CHECK(wd_scale_dimensions(640,360,WD_SCALE_FHD,&w,&h) && w==1920 && h==1080);
     CHECK(wd_scale_dimensions(480,640,WD_SCALE_QHD,&w,&h) && w==1440 && h==1920);
     CHECK(wd_scale_dimensions(360,640,WD_SCALE_UHD,&w,&h) && w==2160 && h==3840);

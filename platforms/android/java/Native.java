@@ -31,6 +31,7 @@ final class Native {
     static native byte[][] parse(byte[] source);
     static native String[] catalog(byte[] document, String installed);
     static native int[] scaleSizes(int w, int h);
+    static native int[] scaleChoice(int w, int h, int displayW, int displayH, int fit, int mask);
     static native long scaleOpen(int w, int h, int target, int detail, int[] dimensions);
     static native boolean scaleFrame(long handle, boolean output, java.nio.ByteBuffer y,
             java.nio.ByteBuffer u, java.nio.ByteBuffer v, int[] layout);

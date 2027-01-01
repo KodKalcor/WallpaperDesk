@@ -48,20 +48,31 @@ final class ScaleJob {
     static final class Option {
         final String title;
         final long mib;
+        String advice;
         Option(String title, long bytes) { this.title = title; mib = 1 + (bytes >> 20); }
     }
 
-    static Option[] options(Context app, Show.Step source) throws IOException {
+    static Option[] options(Context app, Show.Step source, int displayW, int displayH, int fit) throws IOException {
         try (AssetFileDescriptor fd = source.descriptor(app); ScaleCodec codec = new ScaleCodec()) {
             codec.read(fd);
             int[] sizes = Native.scaleSizes(codec.w, codec.h);
             Option[] options = new Option[TARGETS.length];
+            int allowed = 0;
+            boolean rotated = codec.rotation % 180 != 0;
             for (int i = 0; i < options.length; ++i) {
                 int x = sizes[2 * i], y = sizes[2 * i + 1];
                 if (i != 0 && x == sizes[0] && y == sizes[1]) continue;
                 if (codec.encoder(x, y) == null) continue;
-                String size = codec.rotation % 180 == 0 ? x + "×" + y : y + "×" + x;
-                options[i] = new Option(TARGETS[i] + " · " + size, codec.estimate(x, y));
+                String size = rotated ? y + "×" + x : x + "×" + y;
+                long estimate = codec.estimate(x, y);
+                options[i] = new Option(TARGETS[i] + " · " + size, estimate);
+                if (estimate <= LIMIT) allowed |= 1 << i;
+            }
+            int[] choice = Native.scaleChoice(rotated ? codec.h : codec.w, rotated ? codec.w : codec.h,
+                                              displayW, displayH, fit, allowed);
+            if (choice[0] >= 0) {
+                options[choice[0]].advice = choice[1] != 0 ? "Исходного размера достаточно" :
+                        choice[2] != 0 ? "Для экрана" : "Максимальный размер";
             }
             return options;
         } catch (RuntimeException e) { throw new IOException("Не удалось проверить форматы устройства", e); }

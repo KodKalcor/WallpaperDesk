@@ -109,6 +109,40 @@ bool wd_scale_dimensions(int w,int h,WdScaleTarget target,int *width,int *height
     return true;
 }
 
+static bool fits_without_enlarging(int w,int h,const WdRect *screens,unsigned count,WdFit fit)
+{
+    // Cover keeps the larger of the two scale factors, contain the smaller.
+    // Stretch requires both dimensions and center displays original pixels.
+    for (unsigned i=0;i<count;i++) {
+        bool small_x=w<screens[i].w,small_y=h<screens[i].h;
+        if (fit==WD_CENTER) continue;
+        if (fit==WD_CONTAIN ? (small_x && small_y) : (small_x || small_y)) return false;
+    }
+    return true;
+}
+
+WdScaleChoice wd_scale_choice(int w,int h,const WdRect *screens,unsigned count,WdFit fit,unsigned mask)
+{
+    WdScaleChoice choice={.target=WD_SCALE_COUNT};
+    if (!valid(w,h) || !screens || !count || count>WD_MAX_OUTPUTS || (unsigned)fit>=WD_FIT_COUNT)
+        return choice;
+    for (unsigned i=0;i<count;i++) if (screens[i].w<=0 || screens[i].h<=0) return choice;
+    choice.original_fits=fits_without_enlarging(w,h,screens,count,fit);
+    int pixels=0;
+    for (int i=0;i<WD_SCALE_COUNT;i++) {
+        int x,y;
+        if (!(mask&(1u<<i)) || !wd_scale_dimensions(w,h,(WdScaleTarget)i,&x,&y)) continue;
+        bool fits=fits_without_enlarging(x,y,screens,count,fit);
+        // Choose the cheapest sufficient option, otherwise the largest.
+        // Named sizes take precedence when "2x" produces the same file.
+        if (choice.copy_fits ? (!fits || x*y>pixels) : (!fits && x*y<pixels)) continue;
+        choice.target=(WdScaleTarget)i;
+        choice.copy_fits=fits;
+        pixels=x*y;
+    }
+    return choice;
+}
+
 static double sinc(double x)
 {
     if (fabs(x)<1e-10) return 1;

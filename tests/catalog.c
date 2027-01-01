@@ -81,12 +81,77 @@ static int queued_start(void)
     return 0;
 }
 
+static int scale_sizes(void)
+{
+    static Library ui;
+    WdItem clip={.id=73,.kind=WD_VIDEO,.width=640,.height=360,.duration=12*WD_SECOND,.fps1000=30000};
+    ui.library=(WdCatalog){.items=&clip,.count=1};
+    ui.fit=WD_COVER;
+    ui.status.count=3;
+    WdScreen *s=ui.status.screen;
+    s[0].bounds=(WdRect){-1920,0,1920,1080};
+    s[1].bounds=(WdRect){0,0,1920,1080};
+    s[2].bounds=(WdRect){1920,0,3840,2160};
+    ui_scale_open(&ui,&clip);
+    CHECK(ui.scale.visible && !ui.scale.thread && ui.scale.target==WD_SCALE_FHD);
+    ui_scale_leave(&ui);
+    s[0].members=3;
+    s[0].layout=WD_SPAN;
+    ui_scale_open(&ui,&clip);
+    CHECK(ui.scale.target==WD_SCALE_UHD);
+    ui_scale_leave(&ui);
+    s[0].layout=WD_DUPLICATE;
+    ui_scale_open(&ui,&clip);
+    CHECK(ui.scale.target==WD_SCALE_FHD);
+    ui_scale_leave(&ui);
+    s[0].members=7;
+    ui_scale_open(&ui,&clip);
+    CHECK(ui.scale.target==WD_SCALE_UHD);
+    ui_scale_leave(&ui);
+    s[0].members=3;
+    s[0].layout=WD_SPAN;
+    ui.playlists=true;
+    ui.list.info=(WdListInfo){.id=7,.revision=2,.count=1};
+    ui.list.steps[0]=(WdStep){clip.id,15,0,WD_CONTAIN};
+    ui_scale_open(&ui,nullptr);
+    CHECK(ui.scale.target==WD_SCALE_FHD && ui.scale.fit==WD_CONTAIN && ui.scale.playlist==7);
+    ui_scale_leave(&ui);
+    clip.duration=1800*WD_SECOND;
+    ui_scale_open(&ui,&clip);
+    CHECK(ui.scale.target==WD_SCALE_QHD && !ui_scale_choice(&ui,&clip).copy_fits);
+    CHECK(!ui.scale.manual_size && !ui.scale.thread && !ui.scale.playlist);
+    ui_scale_action(&ui,UI_SCALE_SIZE+WD_SCALE_UHD);
+    CHECK(ui.scale.manual_size && ui.scale.target==WD_SCALE_UHD);
+    ui_scale_action(&ui,UI_SCALE_SAVE_AS);
+    CHECK(!ui.scale.thread && ui.scale.error==WD_E_TOO_BIG);
+    ui_scale_action(&ui,UI_SCALE_SIZE+WD_SCALE_HD);
+    ui_scale_leave(&ui);
+    ui.index=2;
+    ui_scale_open(&ui,&clip);
+    CHECK(ui.scale.target==WD_SCALE_HD && ui.scale.error==S_OK);
+    ui_scale_leave(&ui);
+    clip.id++;
+    clip.duration=WD_SCALE_MAX_TIME+1;
+    ui_scale_open(&ui,&clip);
+    CHECK(!ui.scale.manual_size && ui_scale_choice(&ui,&clip).target==WD_SCALE_COUNT);
+    ui_scale_action(&ui,UI_SCALE_START);
+    CHECK(!ui.scale.thread && ui.scale.error==WD_E_TOO_BIG);
+    CHECK(wd_scale_reserve(2000000,WD_SCALE_MAX_TIME)==990275000);
+    CHECK(wd_scale_reserve(2000000,0)==UINT64_MAX);
+    CHECK(wd_scale_reserve(60000000,INT64_MAX)==UINT64_MAX);
+    CHECK(wd_scale_reserve(60000000,570*WD_SECOND-1)<=WD_SCALE_MAX_BYTES);
+    CHECK(wd_scale_reserve(60000000,570*WD_SECOND)>WD_SCALE_MAX_BYTES);
+    ui_scale_leave(&ui);
+    return 0;
+}
+
 int wmain(void)
 {
     enum { count=10000,samples=200 };
     static Library ui;
     wd_initialize();
     CHECK(!queued_start());
+    CHECK(!scale_sizes());
     ui.active=-1;
     ui.library.count=count;
     ui.visible=calloc(count,sizeof(*ui.visible));

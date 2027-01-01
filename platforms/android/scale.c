@@ -39,6 +39,19 @@ JNIEXPORT jintArray JNICALL ENTRY(scaleSizes)(JNIEnv *env,jclass self,jint w,jin
     return result;
 }
 
+JNIEXPORT jintArray JNICALL ENTRY(scaleChoice)(JNIEnv *env,jclass self,jint w,jint h,
+                                               jint width,jint height,jint fit,jint mask)
+{
+    (void)self;
+    WdRect screen={0,0,width,height};
+    WdScaleChoice choice=wd_scale_choice(w,h,&screen,1,(WdFit)fit,(unsigned)mask);
+    jint values[]={choice.target==WD_SCALE_COUNT ? -1 : (jint)choice.target,
+                   choice.original_fits,choice.copy_fits};
+    jintArray result=(*env)->NewIntArray(env,3);
+    if (result) (*env)->SetIntArrayRegion(env,result,0,3,values);
+    return result;
+}
+
 JNIEXPORT jlong JNICALL ENTRY(scaleOpen)(JNIEnv *env,jclass self,jint w,jint h,
                                         jint target,jint detail,jintArray dimensions)
 {
