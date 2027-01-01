@@ -15,11 +15,11 @@
 **WallpaperDesk** показывает ваши фотографии и видео на рабочем столе. Соберите плейлист с плавными переходами, настройте звук и расписание. Небольшой ролик можно один раз увеличить на компьютере и использовать готовую копию. В Windows каждому монитору можно назначить свои обои или растянуть панораму на несколько экранов.
 
 <p align="center">
-  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x64.msi"><b>Установить для Windows x64 · 0.6.1</b></a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x64.zip">Windows ZIP</a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-android.apk">Android APK</a>
+  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-windows-x64.msi"><b>Установить для Windows x64 · 0.6.2</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-windows-x64.zip">Windows ZIP</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-android.apk">Android APK</a>
   &nbsp; · &nbsp; <a href="#платформы">Linux, macOS и iOS</a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/SHA256SUMS.txt">SHA-256</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/SHA256SUMS.txt">SHA-256</a>
 </p>
 
 <p align="center"><img src="res/windows-home.png" alt="Библиотека WallpaperDesk с шестью обоями и предпросмотром видео на первом экране" width="900"></p>
@@ -28,15 +28,15 @@
 
 | Система | Загрузка | Как запустить |
 | --- | --- | --- |
-| [Windows](docs/15-windows-builds.md) | x64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x64.zip)<br>x86 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x86.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x86.zip)<br>ARM64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-arm64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-arm64.zip) | Установите MSI или распакуйте ZIP и откройте `WallpaperDesk.exe`. Сборки x64 и x86 проверены на Windows 11 x64 |
-| [Linux](docs/17-unix.md) | [DEB x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-linux-x64.deb) · [DEB ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-linux-arm64.deb) · [TAR x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-linux-x64.tar.gz) · [TAR ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-linux-arm64.tar.gz) | Установите DEB или распакуйте TAR и запустите `./wallpaperdesk --gui`. Поддерживаются X11 и Wayland с wlr-layer-shell. Дополнения для GNOME и KDE приведены ниже |
-| [Android и Android TV](docs/18-android.md) | [APK](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-android.apk) | Добавьте файлы и выберите живые обои в системном окне. На ТВ доступен полноэкранный показ. Тестовая подпись, проверено в эмуляторе |
-| [macOS 11+](docs/19-macos.md) | [Intel и Apple Silicon](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-macos-universal.zip) | Экспериментальная сборка `WallpaperDesk.app`. Подпись ad hoc, без нотариального заверения. Запуск на Mac ещё требует проверки |
-| [iOS и iPadOS 16+](docs/20-ios.md) | [Проект Xcode](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-ios-source.zip) | Соберите и подпишите приложение в Xcode. Плейлист работает в приложении. Сохраните кадр и выберите его в настройках обоев |
+| [Windows](docs/15-windows-builds.md) | x64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-windows-x64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-windows-x64.zip)<br>x86 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-windows-x86.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-windows-x86.zip)<br>ARM64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-windows-arm64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-windows-arm64.zip) | Установите MSI или распакуйте ZIP и откройте `WallpaperDesk.exe`. Сборки x64 и x86 проверены на Windows 11 x64 |
+| [Linux](docs/17-unix.md) | [DEB x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-linux-x64.deb) · [DEB ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-linux-arm64.deb) · [TAR x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-linux-x64.tar.gz) · [TAR ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-linux-arm64.tar.gz) | Установите DEB или распакуйте TAR и запустите `./wallpaperdesk --gui`. Поддерживаются X11 и Wayland с wlr-layer-shell. Дополнения для GNOME и KDE приведены ниже |
+| [Android и Android TV](docs/18-android.md) | [APK](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-android.apk) | Добавьте файлы и выберите живые обои в системном окне. На ТВ доступен полноэкранный показ. Тестовая подпись, проверено в эмуляторе |
+| [macOS 11+](docs/19-macos.md) | [Intel и Apple Silicon](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-macos-universal.zip) | Экспериментальная сборка `WallpaperDesk.app`. Подпись ad hoc, без нотариального заверения. Запуск на Mac ещё требует проверки |
+| [iOS и iPadOS 16+](docs/20-ios.md) | [Проект Xcode](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-ios-source.zip) | Соберите и подпишите приложение в Xcode. Плейлист работает в приложении. Сохраните кадр и выберите его в настройках обоев |
 
-**Дополнения для Linux** · [GNOME Shell 49–51](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-gnome-shell.zip) ([установка](docs/27-gnome.md)) · [KDE Plasma 6](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-plasma6.zip) ([установка](docs/26-plasma.md))
+**Дополнения для Linux** · [GNOME Shell 49–51](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-gnome-shell.zip) ([установка](docs/27-gnome.md)) · [KDE Plasma 6](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-plasma6.zip) ([установка](docs/26-plasma.md))
 
-[Описание выпуска](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.6.1) · [Шесть примеров и два плейлиста](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-examples.zip) · [Результаты проверок и ограничения](docs/36-release.md)
+[Описание выпуска](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.6.2) · [Шесть примеров и два плейлиста](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk-0.6.2-examples.zip) · [Результаты проверок и ограничения](docs/37-release.md)
 
 <details>
 <summary>Посмотреть интерфейс Linux и Android</summary>
@@ -104,6 +104,8 @@
 
 Нажмите **Готово → Создать копию**. Программа обработает видео на компьютере и сохранит отдельный MP4. Обработку можно отменить. Готовый ролик можно открыть в библиотеке или выбрать **Использовать в шаге**. Время и масштаб шага сохранятся. Оригинал останется на диске. При показе обоев повторная обработка не требуется. [Принцип работы, форматы и замеры](docs/33-upscale.md).
 
+Чтобы выбрать папку и имя, нажмите **Сохранить как…** или `Ctrl+Shift+S`. Если уже есть готовое видео, нажмите **Новая копия…**. Программа обработает исходник заново и сохранит MP4 под свободным именем. Существующие файлы останутся на месте.
+
 ## Экраны
 
 Откройте **Экраны** через `Ctrl+M`. Отметьте мониторы, выберите режим и нажмите **Применить**. Для общего видео на двух экранах выберите **Панорама**. Сохраните [раскладку экранов](docs/23-layouts.md), чтобы вернуться к ней одной командой.
@@ -147,6 +149,7 @@
 | `F` / `Delete` | Переключить избранное / убрать запись из библиотеки |
 | `Ctrl+L` | Открыть плейлисты |
 | `Ctrl+U` | Увеличить выбранное видео |
+| `Ctrl+Shift+S` | Выбрать папку и имя новой копии на экране апскейла |
 | `F1` | Открыть раздел «О программе» |
 | `Ctrl+M` | Настроить экраны и сохранить раскладку |
 | `Ctrl+R` / `Ctrl+K` | Открыть правила приложений / горячие клавиши |
@@ -170,7 +173,7 @@
 
 </details>
 
-[Настройки и проверка файлов](docs/34-updates.md) · [Подписанный каталог выпуска](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk.files)
+[Настройки и проверка файлов](docs/34-updates.md) · [Подписанный каталог выпуска](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.2/WallpaperDesk.files)
 
 Разработчик — [KodKalcor](https://github.com/KodKalcor)<br>
 Издатель — [VARNETH INTERACTIVE](https://varneth.ru/)
