@@ -12,9 +12,14 @@ param(
     [switch]$PhotoReturn,
     [switch]$StalledDecoder,
     [switch]$ShortLoop,
+    [switch]$EndReveal,
     [string]$TestApk=(Join-Path $PSScriptRoot '../out/android/SessionTest.apk')
 )
 $ErrorActionPreference='Stop'
+if ($EndReveal) {
+    if ($DelayedDraw -or $DelayedReply -or $StalledDecoder) {throw 'Test the last visible frames separately from other stalls'}
+    $ShortLoop=$true
+}
 if ($StalledDecoder) {$DelayedReply=$true}
 if ($ShortLoop -or $DelayedReply -or $DelayedDraw) {$SyncTest=$true}
 if ($DelayedDraw -and $DelayedReply) {throw 'Select one delay per test run'}
@@ -62,6 +67,7 @@ foreach ($target in $Abi) {
     if ($PhotoReturn) {$extra+=@('--ez','photoReturn','true')}
     if ($StalledDecoder) {$extra+=@('--ez','stallDecoder','true')}
     if ($ShortLoop) {$extra+=@('--ez','loops','true')}
+    if ($EndReveal) {$extra+=@('--ez','endReveal','true')}
     if ($clock -and !$ScaleTest) {$extra+=@('--ez','clock','true')}
     Invoke-DeskTestDevice shell am start -W -S -n "$package/io.github.kodkalcor.wallpaperdesk.SessionTest" @extra
     $process=(Invoke-DeskTestDevice shell pidof $package).Trim()
@@ -74,6 +80,9 @@ foreach ($target in $Abi) {
     }
     $state
     if (!(($state -join ' ') -match 'WdSessionTest: PASS')) {throw "Test failed for $target"}
+    if ($EndReveal -and !($state -match 'PASS faint frame and expired transition')) {
+        throw "Missing end-of-dissolve evidence for $target"
+    }
     if ($PhotoReturn -and !($state -match 'PASS both photo boundaries')) {throw "Missing still frames on $target"}
     if ($DelayedDraw) {
         foreach ($phase in 13,14,16) {

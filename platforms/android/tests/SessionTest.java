@@ -36,12 +36,13 @@ public final class SessionTest extends Activity {
     private long restored;
     private boolean done, changed;
     private boolean clock, longRun, loops, delayedReply;
-    private boolean delayedBlend, stallDecoder, delayedDraw;
+    private boolean delayedBlend, stallDecoder, delayedDraw, endReveal;
     private int drawPhase;
     private MediaPlayer lagging;
     private int positionChecks;
     private long deliveryMs;
     private final int[] levels = new int[20];
+    private final int[] frameTimes = {-1, -1};
     private long againAt;
     private Runnable afterSample;
     private TextView status;
@@ -232,6 +233,11 @@ public final class SessionTest extends Activity {
         delayedReply = getIntent().getBooleanExtra("delayedReply", false);
         delayedDraw = getIntent().getBooleanExtra("delayedDraw", false);
         stallDecoder = getIntent().getBooleanExtra("stallDecoder", false);
+        endReveal = getIntent().getBooleanExtra("endReveal", false);
+        if (endReveal) {
+            check(loops && clock && longRun && !delayedReply && !delayedDraw, "end reveal options");
+            testFaintMarkers();
+        }
         if (longRun) phase = 12;
         if (getIntent().getBooleanExtra("photoReturn", false)) {
             phase = 18;
@@ -253,6 +259,7 @@ public final class SessionTest extends Activity {
     }
 
     private int stallAt() {
+        if (endReveal) return phase == 14 || phase == 15 ? 2 : 0;
         if (!delayedReply) return 0;
         if (phase == 13) return 1;
         return phase == 14 || phase == 16 ? 2 : 0;
@@ -281,6 +288,9 @@ public final class SessionTest extends Activity {
         if (!done && at > 0 && ++positionChecks == at) {
             if ((phase == 13 || phase == 14) && stallDecoder) lagging = player;
             int delay = phase == 16 ? 500 : 380;
+            // Return just before the end of one dissolve, then just after
+            // the end of the same dissolve one complete cycle later.
+            if (endReveal) delay = Math.max(0, (phase == 14 ? 9720 : 22060) - elapsed());
             Log.i(TAG, "Phase " + phase + " delay position reply " + at + " by " + delay + " ms");
             SystemClock.sleep(delay);
         }
@@ -301,10 +311,8 @@ public final class SessionTest extends Activity {
                 // pass/fail decision or subtract a delayed callback.
                 long timestamp = image.getTimestamp(), age = System.nanoTime() - timestamp;
                 deliveryMs = timestamp > 0 && age >= 0 && age < 90000000000L ? age / 1000000 : -1;
-                for (int i = 0; i < 20; ++i) {
-                    int x = 16 + (i % 10) * 32, y = 45 + (i / 10) * 90;
-                    levels[i] = data.get(y * plane.getRowStride() + x * plane.getPixelStride()) & 255;
-                }
+                for (int row = 0; row < 2; ++row)
+                    frameTimes[row] = readClock(data, plane.getRowStride(), plane.getPixelStride(), row);
             }
             int n = 0;
             for (int y = 8; y < 180; y += 14)
@@ -529,6 +537,9 @@ public final class SessionTest extends Activity {
         } else if (phase >= 13 && phase <= 17) {
             if (!checkTimeline()) return;
             if (phase == 13) verifyRunning(() -> skipHidden(14, loops ? 8350 : 8200, false));
+            else if (endReveal && phase == 14) verifyRunning(() -> skipHidden(15, 20350, false));
+            else if (endReveal && phase == 15)
+                verifyRunning(() -> finishTest(true, "faint frame and expired transition"));
             else if (phase == 14) verifyRunning(() -> skipHidden(15, loops ? 14320 : 13400, false));
             // In the delayed case cross the end of the dissolve while
             // waiting for the second reply, including a one-second loop.
@@ -614,8 +625,7 @@ public final class SessionTest extends Activity {
         // A looping MediaPlayer may already report 0 for the next pass.
         // Accept this only if the outgoing pixels still prove that the
         // correct final frame was presented.
-        boolean wrapped = clock && expected >= 9650 && position >= 0 &&
-                position + 10000 - expected <= 350 && Math.abs(frameTime(selected) - expected) <= 320;
+        boolean wrapped = clock && finalPixels(expected, position, frameTimes[selected]);
         boolean good = engine.selected() == selected && (wrapped ||
                 distance(selected, position, expected) <= (phase == 13 || phase == 15 ? 300 : 350));
         if (blending) {
@@ -634,6 +644,7 @@ public final class SessionTest extends Activity {
     private void verifyRunning(Runnable next) {
         if (!clock) { next.run(); return; }
         againAt = LiveSession.now() + 180;
+        if (endReveal && phase == 14) againAt = Math.max(againAt, anchor + 10250);
         afterSample = next;
         if (phase == 13 && stallDecoder) {
             if (lagging == null) { finishTest(false, "single decoder not captured"); return; }
@@ -649,14 +660,59 @@ public final class SessionTest extends Activity {
 
     private int elapsed() { return (int)(LiveSession.now() - anchor); }
 
-    private int frameTime(int row) {
+    private static boolean finalPixels(int expected, int position, int stamp) {
+        return expected >= 9650 && position >= 0 && position + 10000L - expected <= 350 &&
+                Math.abs(stamp - expected) <= 320;
+    }
+
+    // At 4% opacity even a white marker only reaches 10/255. For a dim
+    // row, demand five matching readings of each cell, all within one
+    // level of a black or white reference. Never infer a missing frame
+    // number from the service clock, the other movie or the expected time.
+    private int readClock(ByteBuffer data, int stride, int pixel, int row) {
         int base = 10 * row;
-        if (levels[base + 9] - levels[base] < 20) return -1;
-        int midpoint = (levels[base + 9] + levels[base]) / 2;
+        int center = (45 + row * 90) * stride + 16 * pixel;
+        for (int i = 0; i < 10; ++i)
+            levels[base + i] = data.get(center + i * 32 * pixel) & 255;
+        int black = levels[base], white = levels[base + 9];
+        if (white - black < 4) return -1;
+        int midpoint = (white + black) / 2;
         int frame = 0;
-        for (int bit = 0; bit < 8; ++bit)
-            if (levels[base + 1 + bit] > midpoint) frame |= 1 << bit;
+        for (int i = 0; i < 10; ++i) {
+            int level = levels[base + i];
+            boolean set = level > midpoint;
+            if (i > 0 && i < 9 && set) frame |= 1 << (i - 1);
+            if (white - black >= 20) continue;
+            int want = set ? white : black;
+            if (Math.abs(level - want) > 1) return -1;
+            for (int probe = 0; probe < 4; ++probe) {
+                int x = i * 32 + ((probe & 1) == 0 ? -6 : 6);
+                int y = probe < 2 ? -6 : 6;
+                if (Math.abs((data.get(center + y * stride + x * pixel) & 255) - want) > 1) return -1;
+            }
+        }
         return frame * 40;
+    }
+
+    private void testFaintMarkers() {
+        byte[] image = new byte[320 * 90];
+        ByteBuffer data = ByteBuffer.wrap(image);
+        int frame = 245;
+        for (int y = 0; y < 90; ++y) {
+            for (int bit = 0; bit < 9; ++bit)
+                if (bit == 8 || (frame & (1 << bit)) != 0) {
+                    int start = y * 320 + (bit + 1) * 32;
+                    Arrays.fill(image, start, start + 32, (byte)9);
+                }
+        }
+        check(finalPixels(9856, 7, readClock(data, 320, 1, 0)), "faint final frame");
+        image[(45 - 6) * 320 + (48 + 6)] = 0;
+        check(readClock(data, 320, 1, 0) < 0, "conflicting faint pixel");
+        Arrays.fill(image, (byte)0);
+        check(readClock(data, 320, 1, 0) < 0, "absent faint row");
+        for (int y = 0; y < 90; ++y) Arrays.fill(image, y * 320 + 288, (y + 1) * 320, (byte)9);
+        int first = readClock(data, 320, 1, 0);
+        check(first == 0 && !finalPixels(9856, 7, first), "visible early loop");
     }
 
     private boolean checkPixels(boolean later) {
@@ -668,11 +724,24 @@ public final class SessionTest extends Activity {
             finishTest(false, "missing delayed position reply at phase " + phase);
             return false;
         }
-        int now = elapsed(), top = frameTime(0), bottom = frameTime(1);
+        int now = elapsed(), top = frameTimes[0], bottom = frameTimes[1];
         int span = synced.fadeMs, stride = 10000 - span, cycle = 2 * stride;
         int first = now % cycle, second = (now + stride) % cycle;
         Log.i(TAG, (later ? "Later" : "Visible") + " frame at " + now + " ms: " + top + " / " + bottom +
                 " ms, white levels " + levels[9] + " / " + levels[19] + ", delivery " + deliveryMs + " ms");
+        if (endReveal && phase == 14 && !later) {
+            if (now < 9700 || now >= 10000 || levels[9] >= 20 || distance(0, top, now) > 320) {
+                finishTest(false, "missed faint outgoing frame at " + now);
+                return false;
+            }
+        } else if (endReveal && phase >= 14) {
+            int start = phase == 14 ? 10000 : 22000;
+            if (now < start || now >= start + 1000 || top >= 0 || levels[9] > 1 ||
+                    engine.selected() != 1 || engine.opacity() >= 0) {
+                finishTest(false, "outgoing movie after deadline at " + now);
+                return false;
+            }
+        }
         // The scheduled delay crosses the end of one dissolve. If cold
         // startup also crossed 24 s, another dissolve is due. Validate
         // that pair and its actual opacity below, using the same clock.
@@ -681,8 +750,9 @@ public final class SessionTest extends Activity {
             finishTest(false, "expired layer survived a slow reveal");
             return false;
         }
-        boolean firstDue = first < 9700 && (now < stride || first > 300);
-        boolean secondDue = now > stride + 300 && second > 300 && second < 9700;
+        boolean firstDue = (first < 9700 || (first < 10000 && top >= 0)) && (now < stride || first > 300);
+        boolean secondDue = now > stride + 300 && second > 300 &&
+                (second < 9700 || (second < 10000 && bottom >= 0));
         int mix = now < stride ? 0 : first < stride ? Math.max(0, span - first) : Math.min(span, first - stride);
         int alpha = (mix * 255 + span / 2) / span;
         if (Math.abs(levels[9] - (255 - alpha)) > 30 || Math.abs(levels[19] - alpha) > 30 ||
