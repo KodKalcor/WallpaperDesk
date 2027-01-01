@@ -59,6 +59,13 @@ static int64_t first(WdChild *p)
     return p->shared ? InterlockedCompareExchange64(&p->shared->first_position,0,0)/WD_MS_100NS : -1;
 }
 
+static int64_t first_shown(WdChild *p)
+{
+    if (!p->shared || p->shared->mode!=WD_MODE_TEST) return -1;
+    WdTimings *t=(WdTimings *)(p->shared+1);
+    return InterlockedCompareExchange64(&t->first_shown_ms,0,0);
+}
+
 static int64_t position(WdChild *p)
 {
     return p->shared ? InterlockedCompareExchange64(&p->shared->position,0,0)/WD_MS_100NS : -1;
@@ -110,8 +117,7 @@ static bool seek_latency(int64_t id,unsigned rounds)
         int64_t position=first(&s->player);
         // The playhead advances during the seek. Compare the first
         // presented frame to its actual presentation time, including wraps.
-        WdTimings *t=(WdTimings *)(s->player.shared+1);
-        uint64_t shown=(uint64_t)InterlockedCompareExchange64(&t->first_shown_ms,0,0);
+        uint64_t shown=(uint64_t)first_shown(&s->player);
         if (shown<revealed || shown>wd_clock_ms() || position<0 || (uint64_t)position>=length)
             return false;
         int64_t target=(int64_t)((wanted+shown-revealed)%length);
@@ -271,21 +277,31 @@ static bool repeated_return(int64_t id,unsigned rounds)
     WdChannel *ch=s->player.shared;
     int64_t period=ch->source.duration/WD_MS_100NS;
     CHECK(period>400 && ch->source.fps1000>0);
-    int64_t initial=InterlockedCompareExchange64(&ch->position,0,0)/WD_MS_100NS;
+    int64_t initial=first(&s->player),start=first_shown(&s->player);
+    CHECK(start>0 && initial>=0 && initial<period);
     int64_t frame=1000000/ch->source.fps1000+1;
     uint64_t deadline=s->active ? s->active->timer.deadline : 0;
-    int64_t anchor=wd_clock(),waiting=0,peak=0,late=0,error=0,worst=0;
+    int64_t anchor=start-initial,waiting=0,peak=0,late=0,error=0,worst=0,setup_ms[1000];
+    CHECK(rounds && rounds<=WD_LEN(setup_ms));
     for (unsigned i=0;i<rounds;i++) {
         Sleep(112+(i*29)%110);
         hide(true);
         Sleep(157+(i*43)%137);
         CHECK(s->player.process==resident && s->hidden.running && ch->state==WD_FROZEN);
         int64_t opened=wd_clock();
-        int64_t target=initial+(opened-anchor)/WD_MS_100NS;
         hide(false);
         CHECK(wait_for(id,false) && s->player.process==resident);
         int64_t restored=wd_clock();
-        error=circular_error(first(&s->player),target,period);
+        int64_t shown=first_shown(&s->player),pts=first(&s->player);
+        CHECK(shown>=opened/WD_MS_100NS && shown<=restored/WD_MS_100NS && pts>=0 && pts<period);
+        // Compare every presentation to a single origin. The playhead
+        // continues while the decoder is seeking, including across loops.
+        // A slow observer must not change the expected frame either.
+        int64_t setup=setup_ms[i]=shown-opened/WD_MS_100NS;
+        error=circular_error(pts,shown-anchor,period);
+        if (llabs(error)>frame+50 || setup>frame+50)
+            printf("  return %u after %lld ms, first %lld ms, expected %lld ms at output, error %+lld ms\n",
+                   i+1,setup,pts,(shown-anchor)%period,error);
         if (deadline) {
             CHECK(s->active && s->active->timer.running);
             late=(int64_t)s->active->timer.deadline-(int64_t)deadline;
@@ -297,6 +313,10 @@ static bool repeated_return(int64_t id,unsigned rounds)
             printf("Real resume %u, wall error %lld ms (peak %lld), deadline error %lld ms (peak %lld), waits %.1f ms\n",
                    i+1,error,peak,late,worst,(double)waiting/WD_MS_100NS);
     }
+    qsort(setup_ms,rounds,sizeof(*setup_ms),compare);
+    printf("Wait for first output p50 %lld p95 %lld p99 %lld max %lld ms, frame error limit %lld ms\n",
+           setup_ms[(rounds-1)/2],setup_ms[(rounds*95-1)/100],setup_ms[(rounds*99-1)/100],
+           setup_ms[rounds-1],frame+50);
     CHECK(peak<=frame+50 && worst<=5);
     ok=true;
 done:
