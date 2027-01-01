@@ -439,6 +439,12 @@ target_link_libraries(wdctl PRIVATE wd_ipc wd_child wd_store wd_gpu wd_scale_job
 
 add_library(wd_draw STATIC src/draw.c)
 target_link_libraries(wd_draw PUBLIC wd_image d2d1 dwrite)
+if(BUILD_TESTING)
+    add_executable(wd_canvas_test tests/canvas.c)
+    target_link_libraries(wd_canvas_test PRIVATE wd_draw)
+    add_test(NAME canvas COMMAND wd_canvas_test)
+    set_tests_properties(canvas PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 
 add_library(wd_library STATIC src/library_worker.c src/library_view.c src/library_actions.c src/library_lists.c src/library_layouts.c src/library_controls.c src/library_scale.c)
 target_link_libraries(wd_library PUBLIC wd_draw wd_child wd_ipc wd_store wd_events wd_scale_job shlwapi comctl32 comdlg32)

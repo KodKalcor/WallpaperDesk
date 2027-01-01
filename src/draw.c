@@ -9,6 +9,8 @@ struct WdCanvas {
     ID2D1Factory *factory;
     IDWriteFactory *write;
     ID2D1DCRenderTarget *dc;
+    HDC bound;
+    RECT extent;
     ID2D1RenderTarget *target;
     ID2D1SolidColorBrush *brush;
     ID2D1Layer *layer;
@@ -59,7 +61,17 @@ static D2D1_COLOR_F rgb(unsigned color,float alpha)
 
 bool wd_begin(WdCanvas *c,HDC dc,RECT bounds,float scale,unsigned background)
 {
-    if (FAILED(ID2D1DCRenderTarget_BindDC(c->dc,dc,&bounds))) return false;
+    if (!dc) return false;
+    // BeginPaint returns the same private DC for the library window.
+    // Rebind after a resize or target change. Memory and common DCs
+    // can reuse a handle for different bitmaps, so never cache those.
+    if (dc!=c->bound || !EqualRect(&c->extent,&bounds)) {
+        c->bound=nullptr;
+        if (FAILED(ID2D1DCRenderTarget_BindDC(c->dc,dc,&bounds))) return false;
+        HWND owner=WindowFromDC(dc);
+        if (owner && (GetClassLongPtrW(owner,GCL_STYLE)&CS_OWNDC)) c->bound=dc;
+        c->extent=bounds;
+    }
     ID2D1RenderTarget_SetDpi(c->target,96*scale,96*scale);
     ID2D1RenderTarget_BeginDraw(c->target);
     ID2D1RenderTarget_SetTextAntialiasMode(c->target,D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);

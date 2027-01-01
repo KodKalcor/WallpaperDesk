@@ -807,7 +807,7 @@ static void messages(Library *ui)
 static bool create_window(Library *ui,HINSTANCE instance)
 {
     WNDCLASSEXW wc={.cbSize=sizeof(wc),.lpfnWndProc=window_proc,.hInstance=instance,
-        .lpszClassName=WD_LIBRARY,.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(101)),.style=CS_DBLCLKS,
+        .lpszClassName=WD_LIBRARY,.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(101)),.style=CS_DBLCLKS|CS_OWNDC,
         .hCursor=LoadCursorW(nullptr,IDC_ARROW)};
     if (!RegisterClassExW(&wc)) return false;
     ui->dpi=ui->screenshot ? 96 : (int)GetDpiForSystem();
