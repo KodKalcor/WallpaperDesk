@@ -4,16 +4,24 @@
 [CmdletBinding()]
 param([string]$Build='out\x64',[switch]$Upscale,[switch]$ShortLoop,[switch]$Windows,
       [switch]$Stall,[switch]$PastEnd,[switch]$Resident,[switch]$Preroll,[switch]$Audio,
-      [string]$ExistingBuild,[switch]$Uncued,[switch]$Cadence,[switch]$DelayedSeek,[switch]$LateCadence)
+      [string]$ExistingBuild,[switch]$Uncued,[switch]$Cadence,[switch]$DelayedSeek,[switch]$LateCadence,
+      [ValidateRange(1,10000)][int]$Covers,[switch]$LateReturn,[ValidateSet(1,2)][int]$SkipCycles)
 $ErrorActionPreference='Stop'
 if ($DelayedSeek) { $Resident=$true }
 if ($LateCadence) { $Cadence=$true }
+if ($SkipCycles) { $LateReturn=$true }
+if (($Covers -or $LateReturn) -and ($Cadence -or $Uncued -or $Stall -or $Preroll -or $Resident -or $PastEnd -or
+    ($Covers -and $LateReturn))) {
+    throw 'Use -Covers and -LateReturn as separate scenarios'
+}
 if ($Cadence -and ($Uncued -or $Stall -or $Preroll -or $Resident -or $PastEnd)) {
     throw 'Use -Cadence as a separate scenario'
 }
 if ($Uncued -and ($Stall -or $Preroll -or $Resident -or $PastEnd)) {throw 'Use -Uncued as a separate scenario'}
 if ($ExistingBuild -and !$Upscale) {throw 'Use -ExistingBuild with -Upscale to prepare a previous library'}
-if ($Audio -and !$Resident -and !$Preroll -and !$Cadence) {throw 'Use -Audio with -Resident, -Preroll or -Cadence'}
+if ($Audio -and !$Resident -and !$Preroll -and !$Cadence -and !$Covers -and !$LateReturn) {
+    throw 'Use -Audio with -Resident, -Preroll, -Cadence, -Covers or -LateReturn'
+}
 if (($Stall -and ($PastEnd -or $Preroll)) -or ($Resident -and ($Stall -or $PastEnd -or $Preroll))) {
     throw 'Use -Stall and -Resident separately from -PastEnd and -Preroll'
 }
@@ -53,6 +61,9 @@ try {
     if ($Uncued) { $movies+='--uncued' }
     if ($LateCadence) { $movies+='--late-cadence' }
     elseif ($Cadence) { $movies+='--cadence' }
+    if ($Covers) { $movies+=@('--covers',[string]$Covers) }
+    if ($SkipCycles) { $movies+=@('--skip-cycles',[string]$SkipCycles) }
+    elseif ($LateReturn) { $movies+='--late-return' }
     if ($Audio) { $movies+='--silent-track' }
     if ($Windows) { $movies+='--windows' }
     & $program @movies 2>&1 | Tee-Object -FilePath "$dir/frames.log"

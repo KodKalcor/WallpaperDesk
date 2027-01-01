@@ -366,6 +366,32 @@ static void adopt_companion(Slot *s,WdChild peer)
     else wd_child_close(&peer,false);
 }
 
+// The same asset can occur again with a different media clock. Compare
+// the launch origin with the newly resolved visit once the reader is ready.
+// This also covers a companion that was still loading at adoption.
+static bool align_return(Slot *s,uint64_t now)
+{
+    WdChannel *ch=s->stage.shared;
+    int64_t prior=InterlockedCompareExchange64(&ch->media_origin_ms,0,0);
+    int64_t origin=(int64_t)s->hidden.since-(int64_t)s->seek_ms;
+    if (prior==origin) return true;
+    int64_t duration=ch->source.duration/WD_MS_100NS;
+    if (duration<=0 || now<s->hidden.since) return false;
+    if ((prior-origin)%duration==0) return true;
+    uint64_t position=wd_media_after(s->seek_ms,now-s->hidden.since,(uint64_t)duration);
+    return wd_child_seek(&s->stage,position,(int64_t)now);
+}
+
+static uint64_t stage_deadline(const Slot *s)
+{
+    // Holding a prepared decoder through a complete cycle must not
+    // exhaust the timeout for seeking to the new visit. Preserve the
+    // original launch time for startup measurements and loading timeouts.
+    uint64_t start=s->stage.started;
+    if (s->catching_up && s->stage.prepared && s->hidden.since>start) start=s->hidden.since;
+    return start+WD_READY_MS;
+}
+
 // On a first visit after upgrading, the hidden interval may already have
 // crossed several repetitions of an asset with an inaccurate catalog time.
 // Resolve the original cursor against the corrected list before exposing
@@ -522,6 +548,11 @@ static void reconcile(int i,uint64_t now)
                 correct_return(i,s,now);
                 return;
             }
+            if (s->catching_up && !align_return(s,now)) {
+                wd_child_close(&s->stage,false);
+                s->blend_wake=now;
+                return;
+            }
             wd_show_media(s->queued,&s->stage.shared->source);
         }
         if ((s->pending ? s->next_kind : s->kind)==WD_VIDEO && s->stage.prepared>=s->stage.started)
@@ -534,7 +565,7 @@ static void reconcile(int i,uint64_t now)
         if (now>s->blend.end.deadline) played+=(unsigned)(now-s->blend.end.deadline);
     } else {
         if (wd_failed(&s->stage,&hr)) { failure(s,hr,s->pending); return; }
-        if (now>s->stage.started+WD_READY_MS) { failure(s,WD_E_TIMEOUT,s->pending); return; }
+        if (now>stage_deadline(s)) { failure(s,WD_E_TIMEOUT,s->pending); return; }
         LONG state=s->stage.shared->state;
         if (state==WD_PREPARED || (s->catching_up && state==WD_FROZEN))
             wd_child_route(&s->stage,next_route.run,next_route.retain,fps);
@@ -1519,7 +1550,7 @@ static void loop(void)
                 events[n++]=s->stage.process;
                 events[n++]=s->stage.status;
                 if (!s->transition || s->stage.shared->state==WD_LOADING)
-                    sooner(&deadline,s->stage.started+WD_READY_MS+1);
+                    sooner(&deadline,stage_deadline(s)+1);
             }
             sooner(&deadline,s->blend_wake);
             if (s->active && s->active->timer.running && !s->pending && !s->active->ended &&

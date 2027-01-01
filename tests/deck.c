@@ -63,6 +63,41 @@ static int short_loop(void)
     return 0;
 }
 
+// A pair of six-second steps with a two-second overlap repeats every
+// eight seconds. Media times must be relative to the correct occurrence
+// when one or both decoders are still preparing through a complete cycle.
+static int repeat_visit(void)
+{
+    for (unsigned cycles=1;cycles<=2;cycles++) for (int short_b=0;short_b<2;short_b++) {
+        WdDeck d;
+        WdTransition t={};
+        WdResume r={};
+        WdMoment m;
+        uint64_t media[]={10000,short_b ? 1000 : 10000};
+        wd_deck_reset(&d);
+        CHECK(wd_deck_add(&d,6,0,WD_COVER) && wd_deck_add(&d,6,1,WD_COVER));
+        CHECK(wd_deck_start(&d,WD_LOOP,1,0,0)==0);
+        wd_deck_ready(&d,true,media[0],0,0);
+        wd_transition_tick(&t,&d,810,810,false,2000);
+        wd_resume_hold(&r,810,true);
+        CHECK(wd_resume_step(&r,&t,&d,media,4630,2000,4630,&m));
+        CHECK(wd_current(&m.at)==0 && m.position_ms==4630 && m.left==1370);
+        CHECK(m.incoming==1 && wd_incoming_position(&m,media)==630);
+        wd_transition_ready(&t,&d,4630,true,media[1],false);
+
+        unsigned now=4000+8000*cycles+1320;
+        CHECK(wd_resume_step(&r,&t,&d,media,now,2000,now,&m));
+        CHECK(wd_current(&m.at)==0 && m.position_ms==5320 && m.left==680);
+        CHECK(t.primed && m.incoming==1 && m.intro_ms==1320);
+        CHECK(wd_incoming_position(&m,media)==1320%media[1]);
+        now+=1090;
+        CHECK(wd_resume_step(&r,&t,&d,media,now,2000,now,&m));
+        CHECK(wd_current(&m.at)==1 && m.position_ms==2410%media[1] && m.left==3590);
+        CHECK(!t.active && m.incoming==WD_STAY);
+    }
+    return 0;
+}
+
 static int restore(void)
 {
     WdDeck d;
@@ -367,6 +402,7 @@ int main(void)
     CHECK(wd_transition_follow(&t,&d,media,0,3210,5000,5210,&m));
     CHECK(m.position_ms==3210 && m.incoming==WD_STAY && !m.ended);
     CHECK(short_loop()==0);
+    CHECK(repeat_visit()==0);
     CHECK(delayed_callbacks(4000,true)==0 && delayed_callbacks(4000,false)==0);
     CHECK(delayed_callbacks(500,true)==0 && delayed_callbacks(500,false)==0);
     CHECK(restore()==0);

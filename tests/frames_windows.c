@@ -5,14 +5,17 @@
 #include "clock_events.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"desktop-clock:%d %s (error %lx)\n", \
     __LINE__,#x,(DWORD)s->error); goto done; } } while (0)
 static Slot *const s=&app.slots[0];
 static uint64_t origin;
+static uint64_t return_deadline;
 static int64_t ids[2];
 static bool short_loop,windows,past_end,audio,delayed_seek;
 static unsigned reopened;
+static int defer_until;
 
 static int64_t import(const WCHAR *path)
 {
@@ -35,18 +38,63 @@ static int64_t import(const WCHAR *path)
     return id;
 }
 
+static LONG player_state(const WdChild *child)
+{
+    return child->shared ? child->shared->state : -1;
+}
+
+// Only report the trace on failure. In particular, a missed overlap may be
+// caused by a late decoder crossing the deadline or by a different cursor.
 static bool wait_for(int row,bool overlap)
 {
+    typedef struct {
+        int64_t current,wanted,deadline;
+        LONG state[3],error;
+        bool pending,catching,early,started;
+    } Stage;
+    struct { uint64_t time; Stage view; } changes[64];
+    unsigned n=0;
     uint64_t limit=GetTickCount64()+9000;
     do {
         wd_refresh();
+        if (return_deadline && wd_clock_ms()>=return_deadline) {
+            fprintf(stderr,"Requested overlap ended at %llu ms before the pair was observed\n",
+                    return_deadline-origin);
+            break;
+        }
         if (s->active && s->saved.id==ids[row] && !s->catching_up && !app.change &&
             s->player.shared && s->player.shared->state==WD_PLAYING &&
             (overlap ? s->early && s->blend.started && s->stage.shared &&
              s->stage.shared->state==WD_PLAYING && s->stage.shared->opacity>0 :
              !s->pending || (s->early && !s->blend.started))) return true;
+        const WdTimer *end=s->catching_up && s->queued ? &s->queued->timer :
+                           s->early ? &s->blend.end : s->active ? &s->active->timer : nullptr;
+        Stage view={.current=s->saved.id,.wanted=s->wanted.id,
+            .deadline=end && end->running ? (int64_t)end->deadline : 0,
+            .state={player_state(&s->player),player_state(&s->stage),player_state(&s->companion)},
+            .error=s->error,.pending=s->pending,.catching=s->catching_up,
+            .early=s->early,.started=s->blend.started};
+        const Stage *last=n ? &changes[(n-1)%WD_LEN(changes)].view : nullptr;
+        if (!last || last->current!=view.current || last->wanted!=view.wanted ||
+            last->deadline!=view.deadline || last->error!=view.error ||
+            last->pending!=view.pending || last->catching!=view.catching ||
+            last->early!=view.early || last->started!=view.started ||
+            memcmp(last->state,view.state,sizeof(view.state))) {
+            unsigned index=n++%WD_LEN(changes);
+            changes[index].time=wd_clock_ms();
+            changes[index].view=view;
+        }
         Sleep(3);
     } while (GetTickCount64()<limit);
+    for (unsigned j=n>WD_LEN(changes) ? n-WD_LEN(changes) : 0;j<n;j++) {
+        const Stage *v=&changes[j%WD_LEN(changes)].view;
+        uint64_t at=changes[j%WD_LEN(changes)].time;
+        fprintf(stderr,"  at %lld ms, assets %lld/%lld, player/stage/companion %ld/%ld/%ld, "
+                "pending %d catch-up %d early %d fade %d, deadline in %lld ms, error %#lx\n",
+                (int64_t)(at-origin),v->current,v->wanted,v->state[0],v->state[1],v->state[2],
+                v->pending,v->catching,v->early,v->started,v->deadline ? v->deadline-(int64_t)at : 0,
+                (DWORD)v->error);
+    }
     fprintf(stderr,"Wait ended at %lld ms, requested row %d overlap %d, actual id %lld, "
             "pending %d early %d seeking %d, blend %d, remaining %llu ms\n",
             (long long)(wd_clock_ms()-origin),row,overlap,(long long)s->saved.id,s->pending,
@@ -171,14 +219,20 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     CHECK(wd_clock_ms()<origin+hide);
     until(hide);
     DWORD previous=GetProcessId(s->player.process);
-    DWORD top=resident && s->early && s->stage.process ? GetProcessId(s->stage.process) : 0;
+    DWORD top=(resident || audio || return_deadline) && s->early && s->stage.process ?
+              GetProcessId(s->stage.process) : 0;
     bool started=top && s->blend.started;
     if (windows) { CHECK(wd_clock_change(true)); }
     else app.covered[0]=true;
+    uint64_t notified=wd_clock_ms();
     wd_refresh();
     CHECK(s->hidden.running);
     until(hide+150);
     wd_refresh();
+    if (player_state(&s->player)!=WD_FROZEN ||
+        (top && player_state(&s->stage)!=(started ? WD_FROZEN : WD_PREPARED)))
+        fprintf(stderr,"Cover requested at %d ms, notified at %llu ms, checked at %llu ms, states %ld/%ld\n",
+                hide,notified-origin,wd_clock_ms()-origin,player_state(&s->player),player_state(&s->stage));
     CHECK(s->player.shared && s->player.shared->state==WD_FROZEN);
     uint64_t last=picture(&s->player,false);
     uint64_t other=picture(&s->stage,false);
@@ -194,8 +248,9 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     if (top) CHECK(other==picture(&s->stage,false));
     if (audio) {
         CHECK(!s->player.shared->volume && sent(&s->player)==lower);
-        CHECK(top && !s->stage.shared->volume && sent(&s->stage)==upper);
-        if (!started) {
+        CHECK(!resident || top);
+        if (top) CHECK(!s->stage.shared->volume && sent(&s->stage)==upper);
+        if (top && !started) {
             WdTimings *t=metrics(&s->stage);
             CHECK(t && !upper && !InterlockedCompareExchange64(&t->endpoint_ms,0,0));
             int64_t opened=InterlockedCompareExchange64(&t->decoder_ms,0,0);
@@ -223,15 +278,30 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     printf("Cover %d to %d ms, requested position %llu ms, stored remainder %llu ms\n",
            hide,show,(unsigned long long)s->seek_ms,(unsigned long long)s->hidden_left);
     HANDLE successor=nullptr;
+    if (defer_until) {
+        // Simulate a delayed controller notification after both processes
+        // have launched. Neither layer is allowed to play in the meantime.
+        CHECK(!resident && s->stage.process && s->companion.process && s->queued);
+        CHECK(s->queued->timer.running && s->queued->timer.deadline<origin+defer_until);
+        until(defer_until);
+        CHECK(s->stage.shared->state==WD_PREPARED && s->companion.shared->state==WD_PREPARED);
+        CHECK(!s->stage.shared->frames && !s->companion.shared->frames);
+        CHECK(!sent(&s->stage) && !sent(&s->companion));
+        if (s->companion.shared->source.id==ids[row]) successor=s->companion.process;
+        printf("  Prepared %lld/%lld, dispatch at %llu ms, previous deadline %llu ms\n",
+               s->stage.shared->source.id,s->companion.shared->source.id,
+               wd_clock_ms()-origin,s->queued->timer.deadline-origin);
+    }
     if (show==17980 && s->companion.process && !s->stage.process) {
         successor=s->companion.process;
         CHECK(s->queued && s->blend_wake==s->queued->timer.deadline);
         CHECK(s->companion.shared->source.id==ids[row]);
         puts("Last interval: prepared only the successor");
     }
+    DWORD successor_id=successor ? GetProcessId(successor) : 0;
     CHECK(wait_for(row,overlap));
     printf("Uncovered at %d ms, ready after %lld ms\n",show,(int64_t)wd_clock_ms()-(int64_t)origin-show);
-    if (top) {
+    if (resident && top) {
         DWORD current=GetProcessId(s->player.process);
         DWORD stage=s->stage.process ? GetProcessId(s->stage.process) : 0;
         bool kept=current==previous ? top==stage : current==top;
@@ -239,13 +309,14 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
                kept ? "reused" : "reopened");
         if (!kept) ++reopened;
     } else if (resident) CHECK(previous==GetProcessId(s->player.process));
-    if (successor) CHECK(s->player.process==successor);
+    if (successor) CHECK(successor_id && s->player.process==successor &&
+                         GetProcessId(s->player.process)==successor_id);
     CHECK(check_picture(&s->player,row,start,true));
     int incoming=start+10000-(int)app.prefs.fade_ms;
     if (overlap) CHECK(check_picture(&s->stage,1-row,incoming,true));
     if (audio) {
         int64_t base=GetProcessId(s->player.process)==top ? upper : lower;
-        CHECK(sound_after(show,base,upper,overlap));
+        CHECK(sound_after(show,resident ? base : 0,resident ? upper : 0,overlap));
     } else Sleep(180);
     if (past_end && overlap && !start) until(10100);
     wd_refresh();
@@ -280,7 +351,7 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
         int64_t alpha=s->stage.shared->opacity;
         printf("  Windows opacity %lld/255, expected %lld/255\n",alpha,expected);
         CHECK(llabs(expected-alpha)<12);
-        if (top) {
+        if (top || audio) {
             int64_t at=wd_clock();
             uint64_t a=InterlockedCompareExchange64(&s->player.shared->envelope,0,0);
             uint64_t b=InterlockedCompareExchange64(&s->stage.shared->envelope,0,0);
@@ -303,6 +374,24 @@ int wmain(int argc,WCHAR **argv)
     if (windows) --argc;
     audio=argc>3 && !wcscmp(argv[argc-1],L"--silent-track");
     if (audio) --argc;
+    bool deferred=argc>3 && !wcscmp(argv[argc-1],L"--late-return");
+    if (deferred) --argc;
+    int cycles=0;
+    if (argc>=5 && !wcscmp(argv[argc-2],L"--skip-cycles")) {
+        if (!wcscmp(argv[argc-1],L"1")) cycles=1;
+        else if (!wcscmp(argv[argc-1],L"2")) cycles=2;
+        else return 2;
+        argc-=2;
+        deferred=true;
+    }
+    int covers=0;
+    if (argc>=5 && !wcscmp(argv[argc-2],L"--covers")) {
+        WCHAR *end;
+        long n=wcstol(argv[argc-1],&end,10);
+        if (*end || n<1 || n>10000) return 2;
+        covers=(int)n;
+        argc-=2;
+    }
     bool late_test=argc>3 && !wcscmp(argv[argc-1],L"--late-cadence");
     bool cadence=late_test || (argc>3 && !wcscmp(argv[argc-1],L"--cadence"));
     if (cadence) --argc;
@@ -315,13 +404,15 @@ int wmain(int argc,WCHAR **argv)
     bool resident=argc>3 && !wcscmp(argv[argc-1],L"--resident");
     if (resident) --argc;
     if (delayed_seek && !resident) return 2;
-    if (audio && !resident && !preroll && !cadence) return 2;
+    if (audio && !resident && !preroll && !cadence && !covers && !deferred) return 2;
     past_end=argc>3 && !wcscmp(argv[argc-1],L"--past-end");
     if (past_end) --argc;
     bool stalls=argc>3 && !wcscmp(argv[argc-1],L"--stall");
     if (stalls) --argc;
     short_loop=argc==4 && !wcscmp(argv[3],L"--short-loop");
     if (!short_loop && argc!=3) return 2;
+    if ((covers || deferred) && (resident || preroll || cadence || past_end || uncued || stalls)) return 2;
+    if (deferred && covers) return 2;
     if (windows && !wd_clock_open()) { wd_clock_close(); return 1; }
     if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) {
         if (windows) wd_clock_close();
@@ -336,7 +427,9 @@ int wmain(int argc,WCHAR **argv)
     app.prefs=wd_defaults();
     app.prefs.sound=audio;
     app.prefs.speaker=0;
-    app.prefs.fade_ms=!cadence && (short_loop || resident || preroll || uncued) ? 4000 : 2000;
+    app.prefs.fade_ms=!cadence && (short_loop || resident || preroll || uncued || deferred) ? 4000 : 2000;
+    if (covers) app.prefs.fade_ms=5000;
+    if (cycles) app.prefs.fade_ms=2000;
     app.prefs.unload_seconds=resident || preroll ? 30 : 1;
     app.db=wd_store_open();
     app.job=wd_job();
@@ -348,7 +441,8 @@ int wmain(int argc,WCHAR **argv)
     WdPlaylist plan={.info={.name=L"Видимые кадры",.count=2,.mode=WD_LOOP},
         .steps={{ids[0],0,0,WD_STRETCH},{ids[1],0,0,WD_STRETCH}}};
     if (short_loop) plan.steps[1].seconds=10;
-    if (cadence) plan.steps[0].seconds=plan.steps[1].seconds=6;
+    if (covers || deferred) plan.steps[0].seconds=plan.steps[1].seconds=10;
+    if (cadence || cycles) plan.steps[0].seconds=plan.steps[1].seconds=6;
     CHECK(wd_list_save(app.db,&plan)==S_OK);
     WdStatus status;
     wd_dispatch(&(WdCommand){.op=WD_PLAY_LIST,.asset={.id=plan.info.id}},&status);
@@ -357,6 +451,67 @@ int wmain(int argc,WCHAR **argv)
     CHECK((uint16_t)first==1);
     CHECK(s->active->list.media_ms[0]==10000);
     origin=first>>16;
+    if (cycles) {
+        // The same video returns after 8 s, but the file itself runs for
+        // 10 s. A reused player still needs the origin of its new visit.
+        CHECK(s->active->timer.running);
+        uint64_t deadline=s->active->timer.deadline;
+        int next_start=4000+8000*cycles;
+        defer_until=next_start+2410;
+        CHECK(cover(810,4630,1,next_start,false,false));
+        const WdTimer *timer=s->early ? &s->blend.end : &s->active->timer;
+        CHECK(timer->running && llabs((int64_t)timer->deadline-(int64_t)deadline-next_start)<4);
+        puts("Windows: same asset, new visit after skipped cycles OK");
+        result=0;
+        goto done;
+    }
+    if (deferred) {
+        // The original fade A -> B has ended. Next, miss a promotion
+        // and uncover during the next fade. Finally miss a complete cycle.
+        CHECK(s->active->timer.running);
+        uint64_t deadline=s->active->timer.deadline;
+        defer_until=10450;
+        CHECK(cover(810,7220,1,6000,false,false));
+        const WdTimer *timer=s->early ? &s->blend.end : &s->active->timer;
+        CHECK(timer->running && llabs((int64_t)timer->deadline-(int64_t)deadline-6000)<4);
+        defer_until=19320;
+        CHECK(cover(11300,13230,0,12000,true,false));
+        CHECK(s->blend.end.running && llabs((int64_t)s->blend.end.deadline-(int64_t)deadline-12000)<4);
+        defer_until=37320;
+        CHECK(cover(21200,25160,1,30000,true,false));
+        CHECK(s->blend.end.running && llabs((int64_t)s->blend.end.deadline-(int64_t)deadline-30000)<4);
+        puts("Windows: cold starts crossed deadlines without exposing stale frames");
+        result=0;
+        goto done;
+    }
+    if (covers) {
+        // A 10 s step with a 5 s dissolve advances by 5 s. Keep one
+        // independent time base across every unload, even when skipping
+        // complete cycles. Compare both decoded clocks with that base.
+        static const int phase[]={1340,2310,1920,2570,1470,2130,1730};
+        CHECK(s->active->timer.running);
+        uint64_t deadline=s->active->timer.deadline;
+        int start=0,hide=810;
+        for (int i=0;i<covers;i++) {
+            int show=start+5000+phase[i%WD_LEN(phase)];
+            int row=start/5000%2;
+            printf("Return %d/%d, expected %c -> %c\n",i+1,covers,'A'+row,'B'-row);
+            fflush(stdout);
+            // Waiting for the same pair on the next visit would compare
+            // its marker against the wrong ten-second interval.
+            return_deadline=deadline+start;
+            CHECK(cover(hide,show,row,start,true,false));
+            CHECK(s->early && s->blend.started && s->blend.end.running);
+            int64_t drift=(int64_t)s->blend.end.deadline-(int64_t)deadline-start;
+            printf("  step deadline error %+lld ms\n",drift);
+            CHECK(llabs(drift)<4);
+            hide=(int)(wd_clock_ms()-origin)+280;
+            start+=i%5==4 ? 15000 : 5000;
+        }
+        puts("Windows: repeated cold returns to a five-second dissolve OK");
+        result=0;
+        goto done;
+    }
     if (cadence) {
         // Force a late callback on each prepared layer. Both real decoders
         // and the audio envelopes must start from the planned time. Delay
@@ -422,6 +577,18 @@ int wmain(int argc,WCHAR **argv)
                 printf("  audio %lld/%lld frames, status %ld/%#lx at %llu ms after first picture\n",
                        outgoing,incoming,s->stage.shared->sound,(DWORD)s->stage.shared->sound_error,
                        wd_clock_ms()-(visible>>16));
+                if (!incoming || !outgoing) {
+                    // Keep the original assertion and timestamp. Record whether
+                    // a late endpoint eventually starts before tearing it down.
+                    uint64_t limit=wd_clock_ms()+500;
+                    while ((!sent(&s->stage) || !sent(&s->player)) && wd_clock_ms()<limit) Sleep(3);
+                    int64_t opened=InterlockedCompareExchange64(&sound->endpoint_ms,0,0);
+                    int64_t played=InterlockedCompareExchange64(&sound->first_audio_ms,0,0);
+                    fprintf(stderr,"Late audio: device %+lld, PCM %+lld ms, %lld/%lld frames, status %ld/%#lx\n",
+                            opened ? opened-shown : 0,played ? played-shown : 0,
+                            sent(&s->player),sent(&s->stage),s->stage.shared->sound,
+                            (DWORD)s->stage.shared->sound_error);
+                }
                 CHECK(incoming>0 && outgoing>0);
                 CHECK(decoder && decoder<shown && device>=shown && pcm>=device);
             }
