@@ -320,7 +320,13 @@ static HRESULT iterate(Encoder *p)
         WD_REQUIRE(!InterlockedCompareExchange(&t->cancel,0,0),HRESULT_FROM_WIN32(ERROR_CANCELLED));
         DWORD index,flags;
         LONGLONG pts=0;
-        WD_TRY(IMFSourceReader_ReadSample(p->reader,MF_SOURCE_READER_ANY_STREAM,0,&index,&flags,&pts,&sample));
+        // Changing stream selection at EOF can invalidate the Matroska
+        // reader while it still has a final Opus packet in flight. Leave
+        // both selections alone and explicitly drain the remaining track.
+        DWORD selected=MF_SOURCE_READER_ANY_STREAM;
+        if (!audio) selected=v;
+        else if (!video) selected=a==MAXDWORD ? MF_SOURCE_READER_FIRST_AUDIO_STREAM : a;
+        WD_TRY(IMFSourceReader_ReadSample(p->reader,selected,0,&index,&flags,&pts,&sample));
         WD_REQUIRE(!(flags&MF_SOURCE_READERF_ERROR) && index!=MAXDWORD,WD_E_VIDEO);
         if (index!=v && index!=a) {
             GUID major;
@@ -369,7 +375,6 @@ static HRESULT iterate(Encoder *p)
         if (flags&MF_SOURCE_READERF_ENDOFSTREAM) {
             if (index==v) video=false;
             else audio=false;
-            if (video || audio) WD_TRY(IMFSourceReader_SetStreamSelection(p->reader,index,FALSE));
         }
     }
     WD_REQUIRE(t->frames && (!t->audio || audio_packets),WD_E_MEDIA);
