@@ -61,12 +61,22 @@ static bool matches(Samples s,int ms)
     return true;
 }
 
-static bool uncover(Display *x,Window root,Window cover,int64_t start,int hide,int show)
+static bool uncover(Display *x,Window root,Window cover,int64_t start,int hide,int show,int interrupt)
 {
     if (now()>start+hide) return false;
     wait_until(start+hide);
     XMapRaised(x,cover);
     XSync(x,False);
+    if (interrupt) {
+        // Briefly expose the desktop just before the outgoing movie ends.
+        // Its successor can still be opening when another window covers it.
+        wait_until(start+interrupt);
+        XUnmapWindow(x,cover);
+        XSync(x,False);
+        wait_until(start+interrupt+12);
+        XMapRaised(x,cover);
+        XSync(x,False);
+    }
     wait_until(start+show);
     XUnmapWindow(x,cover);
     XSync(x,False);
@@ -114,11 +124,17 @@ int main(void)
     // Short hold, a released pair inside the blend, a new single scene,
     // an overlap which expires while the players are opening and more
     // than one entire cycle with neither player resident.
-    bool ok=start && uncover(x,root,cover,start,800,1540) &&
-            uncover(x,root,cover,start,3200,8300) &&
-            uncover(x,root,cover,start,10600,13400) &&
-            uncover(x,root,cover,start,15100,17980) &&
-            uncover(x,root,cover,start,19900,40700);
+    bool ok=start && uncover(x,root,cover,start,800,1540,0) &&
+            uncover(x,root,cover,start,3200,8300,0) &&
+            uncover(x,root,cover,start,10600,13400,0) &&
+            uncover(x,root,cover,start,15100,17980,0) &&
+            uncover(x,root,cover,start,19900,40700,0);
+    if (ok && getenv("WD_CLOCK_INTERRUPTS")) {
+        ok=uncover(x,root,cover,start,43000,50360,49972) &&
+           uncover(x,root,cover,start,52300,57974,0) &&
+           uncover(x,root,cover,start,60400,65972,65700) &&
+           uncover(x,root,cover,start,68000,72760,72400);
+    }
     XDestroyWindow(x,cover);
     XCloseDisplay(x);
     if (!ok) fputs("Unexpected timeline on the private Xvfb screen\n",stderr);

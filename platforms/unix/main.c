@@ -150,7 +150,7 @@ typedef struct {
     WdLengths lengths;
     uint64_t media[WD_STEPS];
     unsigned deferred; // one-based so an empty Timing has no deferred layer
-    uint64_t deferred_position;
+    uint64_t deferred_position,boundary;
     bool rebuilding,started,midpoint;
 } Timing;
 
@@ -166,6 +166,14 @@ static void prepare(WdPlayer *p,const WdOptions *o,int index,bool resume,uint64_
 static void restore(WdPlayer *p,const WdOptions *o,int index,uint64_t position,
                     bool initial,bool correct,uint64_t sampled)
 {
+    // A second cover can arrive between launching a renderer and its first
+    // frame. Keep an in-flight request for the right movie. The readiness
+    // callback will sample the timeline again before presenting the layer.
+    if (initial && p->index==index && p->restoring && !p->ready && !p->failed &&
+        p->layer && p->pid>0 && p->socket>=0) {
+        if (o->verbose) fprintf(stderr,"reuse pending step=%d pid=%ld\n",index+1,(long)p->pid);
+        return;
+    }
     // Retiring a different decoder can itself take time. A late seek gets
     // one bounded refinement when even the first correction took >120 ms.
     bool reuse=p->index==index && p->ready && !p->sleeping && !p->failed && index>=0;
@@ -186,9 +194,16 @@ static void restore(WdPlayer *p,const WdOptions *o,int index,uint64_t position,
                 if (p->duration-delta<delta) delta=p->duration-delta;
             }
             if (delta<=(p->corrected ? 120u : 65u)) return;
-            if (p->corrected && p->duration && !p->plasma) {
-                uint64_t lead=delta>200 ? 100 : delta/2;
+            if (p->duration && !p->plasma) {
+                // A slow cold start tends to delay the exact seek as well.
+                // Allow at most a single 25 fps frame on that first retry.
+                // A second retry has a measured seek duration to work with.
+                uint64_t lead=0;
+                if (p->corrected) lead=delta>200 ? 100 : delta/2;
+                else if (p->layer && delta>120) lead=40;
                 if (position+lead<p->duration) position+=lead;
+                if (o->verbose) fprintf(stderr,"resync step=%d delta_ms=%llu seek_ms=%llu\n",
+                    index+1,(unsigned long long)delta,(unsigned long long)position);
             }
         }
         p->corrected=!initial;
@@ -263,6 +278,22 @@ static bool follow(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,
     }
     if (o->backend==WD_X11 && (current->sleeping || current->index!=front)) wd_x_stage();
     timing->deferred=0;
+    timing->boundary=0;
+    timing->rebuilding=true;
+    timing->started=timing->midpoint=false;
+    // At the very end of a fade, opening an unloaded outgoing movie can
+    // cost more than its remaining life. Keep its dormant slot, prepare
+    // only its successor and do not present it before the real deadline.
+    // The full clock is sampled again when the new decoder is ready.
+    if (initial && o->backend==WD_X11 && current->index==front && current->sleeping &&
+        current->activated && current->ready && next->index<0 && at.incoming>=0 &&
+        o->video[at.incoming] && at.left && at.left<=40) {
+        timing->boundary=now+at.left;
+        if (o->verbose) fprintf(stderr,"boundary step=%d remaining_ms=%llu\n",
+                               front+1,(unsigned long long)at.left);
+        prepare(next,o,at.incoming,true,at.intro_ms);
+        return true;
+    }
     if (at.incoming<0) wd_player_close(next);
     else if (ordered && (swapped || current->index!=front || current->sleeping ||
                          (initial && o->backend==WD_PLASMA)))
@@ -270,8 +301,6 @@ static bool follow(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,
     restore(current,o,front,at.position_ms,initial,r->pass!=0,now);
     if (at.incoming>=0 && !timing->deferred)
         restore(next,o,at.incoming,at.intro_ms,initial,r->pass!=0,now);
-    timing->rebuilding=true;
-    timing->started=timing->midpoint=false;
     return initial || timing->deferred || !current->ready ||
            (at.incoming>=0 && (!next->ready || !timing->transition.primed));
 }
@@ -442,10 +471,11 @@ static int display(WdOptions *o,int channel,int x)
         bool follow_enabled=o->sync_hidden && !wd_photo_backend(o->backend) && o->backend!=WD_PREVIEW;
         if (paused) wd_resume_hold(&timing.recovery,now,follow_enabled && hidden && !manual &&
                                    (current.activated || timing.rebuilding));
+        if (!timing.recovery.pass || !mix->active || next.index<0) timing.boundary=0;
         if (!paused && current.activated && !timing.recovery.pass &&
             (timing.recovery.clock.running || timing.recovery.clock.elapsed) &&
             follow(&timing,o,&current,&next,fade)) continue;
-        if (!paused && (current.sleeping || next.sleeping)) {
+        if (!paused && !timing.boundary && (current.sleeping || next.sleeping)) {
             if (current.sleeping && next.index>=0 && (o->backend==WD_SHELL || o->backend==WD_WAYLAND))
                 defer_layer(&timing,&next,next.index,next.position);
             if (current.sleeping) prepare(&current,o,current.index,true,current.position);
@@ -453,7 +483,8 @@ static int display(WdOptions *o,int channel,int x)
             timing.rebuilding=true;
             continue;
         }
-        if (timing.rebuilding && current.ready && (!mix->active || next.ready)) {
+        if (timing.rebuilding && now>=timing.boundary && current.ready && (!mix->active || next.ready)) {
+            timing.boundary=0;
             if (!paused && timing.recovery.pass) {
                 if (follow(&timing,o,&current,&next,fade)) continue;
                 timing.recovery=(WdResume){};
@@ -509,7 +540,7 @@ static int display(WdOptions *o,int channel,int x)
             wd_player_opacity(&current,WD_UNITY);
             wd_player_gain(&current,o,WD_UNITY);
         }
-        if (x>=0 && current.activated && !timing.rebuilding) wd_x_present();
+        if (x>=0 && current.activated && !timing.rebuilding && !current.sleeping) wd_x_present();
         if (current.failed || next.failed) continue;
         struct pollfd work[]={{channel,POLLIN,0},{x,POLLIN,0},
                               {current.socket,POLLIN,0},{next.socket,POLLIN,0},
@@ -521,6 +552,8 @@ static int display(WdOptions *o,int channel,int x)
         now=wd_now_ms();
         int timeout=run ? wd_transition_delay(mix,deck,now,fade) : -1;
         if (weight>=0) sooner(&timeout,16);
+        if (timing.boundary && next.ready)
+            sooner(&timeout,timing.boundary>now ? (int)(timing.boundary-now) : 0);
         if (run && deck->sequence.mode==WD_DAILY && timeout>60000) timeout=60000;
         deadline(&timeout,&current,now);
         deadline(&timeout,&next,now);

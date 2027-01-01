@@ -1,5 +1,6 @@
 #!/bin/sh
 # sh tools/test-clock.sh ./build/wallpaperdesk ./build/wd_frames_x11 [clock directory or -] [./build/wd_compare_posix]
+# Set WD_CLOCK_INTERRUPTS=1 to cover the screen again while decoders are restarting.
 set -eu
 app=$1
 probe=$2
@@ -51,7 +52,7 @@ for player in mpv gstreamer; do
     pid=$!
     if ! "$probe"; then cat "$dir/log"; exit 1; fi
     stop
-    sed -n '/^timeline_ms=/p; /^ready /p; /^follow /p; /^recheck /p; /^released /p' "$dir/log"
+    sed -n '/^timeline_ms=/p; /^ready /p; /^follow /p; /^recheck /p; /^released /p; /^boundary /p; /^resync /p; /^reuse pending /p' "$dir/log"
     ids=$(sed -n 's/^ready step=1 .* pid=//p' "$dir/log" | head -n 2)
     test "$(printf '%s\n' "$ids" | wc -l)" -eq 2
     test "$(printf '%s\n' "$ids" | sort -u | wc -l)" -eq 1
