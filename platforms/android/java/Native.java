@@ -27,7 +27,7 @@ final class Native {
     static native void cancel(long deck);
     static native void length(long deck, int item, int duration);
     static native void hidden(long deck, long now, boolean count);
-    static native int[] follow(long deck, int position, long now, int local, int fade);
+    static native int[] follow(long deck, long now, int local, int fade, boolean hold);
     static native byte[][] parse(byte[] source);
     static native String[] catalog(byte[] document, String installed);
     static native int[] scaleSizes(int w, int h);

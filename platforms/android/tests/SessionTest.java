@@ -32,6 +32,10 @@ public final class SessionTest extends Activity {
     private int frames, first, phase, pausedAt;
     private long restored;
     private boolean done, changed;
+    private boolean clock, longRun;
+    private final int[] levels = new int[20];
+    private long againAt;
+    private Runnable afterSample;
     private TextView status;
 
     @Override public void onCreate(Bundle state) {
@@ -120,9 +124,11 @@ public final class SessionTest extends Activity {
         dissolve.validate();
         synced = new Show();
         synced.fadeMs = 2000;
-        synced.unloadSeconds = 3;
+        synced.unloadSeconds = 2;
+        clock = getIntent().getBooleanExtra("clock", false);
         for (int i : new int[]{1, 3}) {
-            Show.Step step = new Show.Step(tour.steps.get(i));
+            Show.Step step = clock ? new Show.Step("", "clock" + synced.steps.size() + ".mp4", true)
+                    : new Show.Step(tour.steps.get(i));
             step.seconds = 0;
             check(Math.abs(step.measure(this) - 10000) < 120, "movie duration");
             synced.steps.add(step);
@@ -159,7 +165,9 @@ public final class SessionTest extends Activity {
         sink = ImageReader.newInstance(320, 180, PixelFormat.RGBA_8888, 3);
         sink.setOnImageAvailableListener(this::frame, worker);
         engine = new LiveSession(getApplicationContext(), worker, true);
-        engine.configure(demo);
+        longRun = getIntent().getBooleanExtra("sync", false);
+        if (longRun) phase = 12;
+        engine.configure(phase == 12 ? synced : demo);
         engine.attach(sink.getSurface(), 320, 180);
         engine.visible(true);
         worker.postDelayed(() -> finishTest(false, "timeout at phase " + phase), 90000);
@@ -173,6 +181,12 @@ public final class SessionTest extends Activity {
             if (image == null) return;
             Image.Plane plane = image.getPlanes()[0];
             ByteBuffer data = plane.getBuffer();
+            if (clock && phase >= 12) {
+                for (int i = 0; i < 20; ++i) {
+                    int x = 16 + (i % 10) * 32, y = 45 + (i / 10) * 90;
+                    levels[i] = data.get(y * plane.getRowStride() + x * plane.getPixelStride()) & 255;
+                }
+            }
             int n = 0;
             for (int y = 8; y < 180; y += 14)
                 for (int x = 8; x < 320; x += 16) {
@@ -182,6 +196,16 @@ public final class SessionTest extends Activity {
                 }
         }
         ++frames;
+        if (clock && phase >= 13 && phase <= 17) {
+            if (afterSample != null) {
+                if (LiveSession.now() < againAt || !checkPixels(true)) return;
+                Runnable follow = afterSample;
+                afterSample = null;
+                follow.run();
+                return;
+            }
+            if (!checkPixels(false)) return;
+        }
         if (phase == 0) {
             first = hash;
             phase = 1;
@@ -374,39 +398,96 @@ public final class SessionTest extends Activity {
                     engine.visible(true);
                 }, 1100);
             }
-        } else if (phase == 12 && engine.position() >= 700) {
-            anchor = LiveSession.now() - engine.position();
-            skipHidden(13, 2300, true);
-        } else if (phase == 13) {
-            int position = engine.position();
-            logResume(2300, position);
-            if (engine.selected() != 0 || Math.abs(position - 2300) > 550 || engine.opacity() > 0) {
-                finishTest(false, "retained seek " + position); return;
-            }
-            Log.i(TAG, "Synchronized resident video " + position + " ms");
-            anchor = LiveSession.now() - position;
-            skipHidden(14, 9000, false);
-        } else if (phase == 14) {
-            int out = engine.position(), in = engine.incomingPosition(), opacity = engine.opacity();
-            logResume(9000, out);
-            if (engine.selected() != 0 || Math.abs(out - 9000) > 600 ||
-                    Math.abs(in - 1000) > 600 || Math.abs(opacity - 32768) > 16000) {
-                finishTest(false, "overlap seek " + out + " / " + in + " at " + opacity); return;
-            }
-            Log.i(TAG, "Rebuilt two layers " + out + " / " + in + " ms at " + opacity);
-            anchor = LiveSession.now() - out;
-            skipHidden(15, 12700, false);
-        } else if (phase == 15) {
-            int position = engine.position();
-            logResume(4700, position);
-            finishTest(engine.selected() == 1 && Math.abs(position - 4700) < 800 && engine.opacity() < 0,
-                    "hidden boundary, step " + engine.selected() + " at " + position + " ms");
+        } else if (phase == 12) {
+            // One clock for the whole run, including every decoder restart.
+            if (anchor == 0) anchor = LiveSession.now();
+            if (elapsed() >= 700) skipHidden(13, 2300, true);
+        } else if (phase >= 13 && phase <= 17) {
+            if (!checkTimeline()) return;
+            if (phase == 13) verifyRunning(() -> skipHidden(14, 8200, false));
+            else if (phase == 14) verifyRunning(() -> skipHidden(15, 13400, false));
+            // Reveal just before B expires. A cold start may cross the boundary.
+            else if (phase == 15) verifyRunning(() -> skipHidden(16, 17980, false));
+            // Remain covered for more than a full cycle and return halfway
+            // through a new dissolve, with no reset of the time origin.
+            else if (phase == 16 && longRun) verifyRunning(() -> skipHidden(17, 41000, false));
+            else verifyRunning(() -> finishTest(true, "visible timeline, step " + engine.selected()
+                    + " at " + engine.position() + " ms, weight " + engine.opacity()));
         }
+    }
+
+    private boolean checkTimeline() {
+        int position = engine.position(), incoming = engine.incomingPosition(), opacity = engine.opacity();
+        int time = elapsed(), played = time % 8000, latest = (time / 8000) % 2;
+        boolean blending = time >= 8000 && played < 2000;
+        int selected = blending ? 1 - latest : latest;
+        int expected = blending ? 8000 + played : played;
+        logResume(expected, position);
+        // A looping MediaPlayer may already report 0 for the next pass.
+        // Accept this only if the outgoing pixels still prove that the
+        // correct final frame was presented.
+        boolean wrapped = clock && expected >= 9650 && position >= 0 &&
+                position + 10000 - expected <= 350 && Math.abs(frameTime(selected) - expected) <= 320;
+        boolean good = engine.selected() == selected && (wrapped ||
+                Math.abs(position - expected) <= (phase == 13 || phase == 15 ? 300 : 350));
+        if (blending) {
+            good &= incoming >= 0 && Math.abs(incoming - played) <= 350 &&
+                    opacity >= 0 && Math.abs(opacity - played * 65536 / 2000) <= 5000;
+            if (good) Log.i(TAG, "Rebuilt two layers " + position + " / " + incoming + " ms at " + opacity);
+        } else {
+            good &= opacity < 0;
+            if (good && phase == 13) Log.i(TAG, "Synchronized resident video " + position + " ms");
+        }
+        if (!good) finishTest(false, "at " + time + " ms expected step " + selected + ", got "
+                + engine.selected() + " at " + position + " / " + incoming + " ms, weight " + opacity);
+        return good;
+    }
+
+    private void verifyRunning(Runnable next) {
+        if (!clock) { next.run(); return; }
+        againAt = LiveSession.now() + 180;
+        afterSample = next;
+    }
+
+    private int elapsed() { return (int)(LiveSession.now() - anchor); }
+
+    private int frameTime(int row) {
+        int base = 10 * row;
+        if (levels[base + 9] - levels[base] < 20) return -1;
+        int midpoint = (levels[base + 9] + levels[base]) / 2;
+        int frame = 0;
+        for (int bit = 0; bit < 8; ++bit)
+            if (levels[base + 1 + bit] > midpoint) frame |= 1 << bit;
+        return frame * 40;
+    }
+
+    private boolean checkPixels(boolean later) {
+        int now = elapsed(), top = frameTime(0), bottom = frameTime(1);
+        int first = now % 16000, second = (now + 8000) % 16000;
+        Log.i(TAG, (later ? "Later" : "Visible") + " frame at " + now + " ms: " + top + " / " + bottom +
+                " ms, white levels " + levels[9] + " / " + levels[19]);
+        boolean firstDue = first < 9700 && (now < 8000 || first > 300);
+        boolean secondDue = now > 8300 && second > 300 && second < 9700;
+        int mix = now < 8000 ? 0 : first < 8000 ? Math.max(0, 2000 - first) : Math.min(2000, first - 8000);
+        int alpha = (mix * 255 + 1000) / 2000;
+        if (Math.abs(levels[9] - (255 - alpha)) > 30 || Math.abs(levels[19] - alpha) > 30 ||
+                Math.abs(levels[9] + levels[19] - 255) > 10) {
+            finishTest(false, "wrong visible opacity " + levels[9] + " / " + levels[19] + " at " + now);
+            return false;
+        }
+        if ((firstDue && (top < 0 || Math.abs(top - first) > 320)) ||
+                (secondDue && (bottom < 0 || Math.abs(bottom - second) > 320)) ||
+                (first > 10200 && first < 15800 && top >= 0) ||
+                ((now < 7800 || (second > 10200 && second < 15800)) && bottom >= 0)) {
+            finishTest(false, "stale or missing frame " + top + " / " + bottom + " at " + now);
+            return false;
+        }
+        return true;
     }
 
     private void logResume(int planned, int actual) {
         Log.i(TAG, "Resume phase " + phase + ", planned " + planned + " ms, got " + actual
-                + " ms, setup " + (LiveSession.now() - revealed) + " ms");
+                + " ms, error " + (actual - planned) + " ms, setup " + (LiveSession.now() - revealed) + " ms");
     }
 
     private void skipHidden(int target, long point, boolean resident) {
@@ -416,12 +497,16 @@ public final class SessionTest extends Activity {
         worker.postDelayed(() -> {
             if (done) return;
             if (frames > frozen + 1 || engine.resident() != resident) {
-                finishTest(false, "unexpected hidden work before " + target); return;
+                finishTest(false, "before " + target + " extra frames=" + (frames - frozen) +
+                        " resident=" + engine.resident() + " expected=" + resident); return;
             }
             phase = target;
             revealed = LiveSession.now();
             Log.i(TAG, "Show phase " + target + ", scheduler delay " + (revealed - anchor - point) + " ms");
             engine.visible(true);
+            // Hold only the test player's handler after the two asynchronous
+            // opens. The first decoded textures must account for this delay.
+            if (longRun && target == 17) SystemClock.sleep(350);
         }, Math.max(1, anchor + point - LiveSession.now()));
     }
 

@@ -8,10 +8,11 @@ param(
     [string]$Keystore,
     [string]$Alias='wallpaperdesk',
     [switch]$PlayerTest,
+    [switch]$ClockTest,
     [switch]$ScaleTest
 )
 $ErrorActionPreference='Stop'
-if ($ScaleTest) {$PlayerTest=$true}
+if ($ScaleTest -or $ClockTest) {$PlayerTest=$true}
 if (!$IsWindows) {throw 'Use PowerShell on Windows with the Windows NDK tools'}
 $root=Split-Path -Parent $PSScriptRoot
 $source=Join-Path $root 'platforms/android'
@@ -72,6 +73,9 @@ try {
 
     Get-ChildItem "$root/examples" -File | Where-Object Extension -In '.mp4','.png','.wdlist' |
         Copy-Item -Destination "$build/assets/examples"
+    if ($ClockTest) {
+        & "$PSScriptRoot/clock-fixtures.ps1" -Directory "$build/assets/examples"
+    }
     if ($ScaleTest) {
         & ffmpeg -loglevel error -nostdin -f lavfi -i 'testsrc2=size=320x180:rate=24:duration=2' `
             -f lavfi -i 'anullsrc=r=48000:cl=stereo:d=2' -c:a aac -c:v libx264 -pix_fmt yuv420p `
@@ -108,6 +112,11 @@ try {
         # directly and leave video data seekable for AssetManager.openFd().
         foreach ($asset in Get-ChildItem "$build/assets" -File -Recurse) {
             $entries[[IO.Path]::GetRelativePath($build,$asset.FullName).Replace('\','/')]=$asset.FullName
+        }
+        foreach ($row in 0,1) {
+            if ($entries.ContainsKey("assets/examples/clock$row.mp4") -ne [bool]$ClockTest) {
+                throw "Unexpected frame clock assets for this build"
+            }
         }
         foreach ($path in $entries.Keys) {
             $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$entries[$path],$path,'NoCompression')

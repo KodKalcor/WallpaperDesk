@@ -6,9 +6,11 @@ param(
     [string]$Sdk=$env:ANDROID_HOME,
     [int]$Port=5037,
     [switch]$ScaleTest,
+    [switch]$SyncTest,
     [string]$TestApk=(Join-Path $PSScriptRoot '../out/android/SessionTest.apk')
 )
 $ErrorActionPreference='Stop'
+if ($ScaleTest -and $SyncTest) {throw 'Choose either the upscale test or the playback clock test'}
 $adb=Join-Path $Sdk 'platform-tools/adb.exe'
 $package='io.github.kodkalcor.wallpaperdesk.tests'
 function Invoke-DeskTestDevice {
@@ -16,6 +18,13 @@ function Invoke-DeskTestDevice {
     if ($LASTEXITCODE) {throw "adb command failed on $Serial"}
 }
 if (!(Test-Path -LiteralPath $TestApk)) { throw 'First run tools/build-android.ps1 -PlayerTest or -ScaleTest' }
+$archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $TestApk).Path)
+try {
+    $clock=$null -ne $archive.GetEntry('assets/examples/clock0.mp4')
+    if ($clock -ne ($null -ne $archive.GetEntry('assets/examples/clock1.mp4'))) {throw 'Incomplete clock fixtures'}
+} finally { $archive.Dispose() }
+if ($SyncTest -and !$clock) {throw 'Build the test APK with tools/build-android.ps1 -ClockTest to check actual frames'}
+if ($clock -and !$ScaleTest) {Write-Output 'Checking on-screen frame IDs and opacity'}
 if ($ScaleTest) {
     $dir=(New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot "../out/android/scale-$([Guid]::NewGuid())")).FullName
     $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $TestApk).Path)
@@ -34,13 +43,16 @@ if (!$Abi) {$Abi=@($available[0])}
 foreach ($target in $Abi) {
     if ($target -notin $available) {throw "Device does not support $target"}
     Invoke-DeskTestDevice install --no-streaming -r --abi $target $TestApk
-    $extra=if($ScaleTest){@('--ez','scale','true')}else{@()}
+    $extra=@()
+    if ($ScaleTest) {$extra+=@('--ez','scale','true')}
+    if ($SyncTest) {$extra+=@('--ez','sync','true')}
+    if ($clock -and !$ScaleTest) {$extra+=@('--ez','clock','true')}
     Invoke-DeskTestDevice shell am start -W -S -n "$package/io.github.kodkalcor.wallpaperdesk.SessionTest" @extra
     $process=(Invoke-DeskTestDevice shell pidof $package).Trim()
     if ($process -notmatch '^\d+$') {throw 'Expected one test process'}
     $wait=[Diagnostics.Stopwatch]::StartNew()
     while ($wait.Elapsed.TotalSeconds -lt 110) {
-        $state=Invoke-DeskTestDevice shell "logcat -d -t 1800 --pid=$process -s WdSessionTest:I WallpaperDesk:W AndroidRuntime:E | tail -n 16"
+        $state=Invoke-DeskTestDevice shell "logcat -d -t 1800 --pid=$process -s WdSessionTest:I WallpaperDesk:W AndroidRuntime:E | tail -n 60"
         if (($state -join ' ') -match 'WdSessionTest: (PASS|FAIL)|FATAL EXCEPTION') {break}
         Start-Sleep -Seconds 2
     }

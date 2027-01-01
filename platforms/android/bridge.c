@@ -8,7 +8,7 @@
 typedef struct {
     WdDeck deck;
     WdTransition transition;
-    WdHidden hidden;
+    WdResume resume;
     uint64_t media[WD_STEPS];
 } Session;
 #define DECK ((WdDeck *)(intptr_t)handle)
@@ -59,6 +59,7 @@ JNIEXPORT jint JNICALL ENTRY(tick)(JNIEnv *env,jclass type,jlong handle,jlong no
                                    jboolean active,jint fade)
 {
     UNUSED;
+    if (active && DECK) ((Session *)(intptr_t)handle)->resume=(WdResume){};
     return DECK ? wd_transition_tick(MIX,DECK,(uint64_t)now,(unsigned)local,active,(unsigned)fade) : WD_NO_MEDIA;
 }
 
@@ -117,25 +118,24 @@ JNIEXPORT void JNICALL ENTRY(hidden)(JNIEnv *env,jclass type,jlong handle,jlong 
 {
     UNUSED;
     Session *s=(Session *)(intptr_t)handle;
-    if (s) wd_hidden_clock(&s->hidden,(uint64_t)now,count);
+    if (s) wd_resume_hold(&s->resume,(uint64_t)now,count);
 }
 
-JNIEXPORT jintArray JNICALL ENTRY(follow)(JNIEnv *env,jclass type,jlong handle,jint position,
-                                           jlong now,jint local,jint fade)
+JNIEXPORT jintArray JNICALL ENTRY(follow)(JNIEnv *env,jclass type,jlong handle,
+                                           jlong now,jint local,jint fade,jboolean hold)
 {
     (void)type;
     Session *s=(Session *)(intptr_t)handle;
     if (!s) return nullptr;
-    wd_hidden_clock(&s->hidden,(uint64_t)now,false);
-    uint64_t elapsed=s->hidden.elapsed;
-    s->hidden=(WdHidden){};
     WdMoment m;
-    if (!elapsed || !wd_transition_follow(MIX,DECK,s->media,(uint64_t)position,elapsed,
-                                          (unsigned)fade,(unsigned)local,&m)) return nullptr;
+    if (!wd_resume_step(&s->resume,MIX,DECK,s->media,(uint64_t)now,
+                        (unsigned)fade,(unsigned)local,&m)) return nullptr;
+    if (hold) s->resume=(WdResume){};
     int amount=m.incoming>=0 ? (int)wd_blend_weight(&MIX->blend,(uint64_t)now) : WD_STAY;
-    jint values[]={wd_current(&m.at),(jint)m.position_ms,m.incoming,(jint)m.intro_ms,amount};
-    jintArray result=(*env)->NewIntArray(env,5);
-    if (result) (*env)->SetIntArrayRegion(env,result,0,5,values);
+    jint values[]={wd_current(&m.at),(jint)m.position_ms,m.incoming,(jint)m.intro_ms,amount,
+                   (jint)s->resume.pass};
+    jintArray result=(*env)->NewIntArray(env,6);
+    if (result) (*env)->SetIntArrayRegion(env,result,0,6,values);
     return result;
 }
 

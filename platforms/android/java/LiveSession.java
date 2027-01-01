@@ -48,8 +48,8 @@ final class LiveSession {
     private Surface surface;
     private int index = -1, width, height, rate, weight = -1;
     private boolean visible, manual, accepted, shown, closed, granted;
-    private boolean following, measuring;
-    private int measured, hiddenAt;
+    private boolean following, rebuilding, measuring;
+    private int measured;
     private int[] lengths;
     private Layer front, back;
     private AudioFocusRequest focus;
@@ -59,10 +59,14 @@ final class LiveSession {
         final int slot, item;
         final Show.Step step;
         final Runnable timeout = () -> failed(this);
+        final Runnable retry = this::retryResident;
         MediaPlayer player;
         SurfaceTexture texture;
         int w, h, offset;
         boolean loading, prepared, playing, seeking, ready, hasSound, rewind;
+        long offsetAt, seekStarted, textureStamp, updatedAt;
+        int seekCost;
+        boolean corrected, queuedFrame, retained;
         volatile int generation;
 
         Layer(int slot, int item) {
@@ -76,6 +80,15 @@ final class LiveSession {
         void arm() {
             work.removeCallbacks(timeout);
             if (!ready && active()) work.postDelayed(timeout, 15000);
+        }
+
+        void retryResident() {
+            if (!current() || !retained || !rebuilding || ready || !active()) return;
+            // Some codecs acknowledge a seek without ever delivering another
+            // texture. Give this item one fresh decoder on the current clock.
+            retained = false;
+            followTimeline(false);
+            resume();
         }
 
         void load() {
@@ -153,9 +166,32 @@ final class LiveSession {
             try {
                 if (offset > 0 || rewind) {
                     rewind = false;
+                    // A final notification from before the cover can still
+                    // occupy the surface queue. Consume it before seeking and
+                    // never let it turn into the first frame of the reveal.
+                    if (queuedFrame) {
+                        texture.updateTexImage();
+                        queuedFrame = false;
+                    }
                     seeking = true;
+                    if (offsetAt > 0) {
+                        // Charge open/prepare time only when returning from automatic
+                        // occlusion. Manual pause always holds the requested frame.
+                        seekStarted = now();
+                        int duration = lengths[item];
+                        long elapsed = Math.max(0, seekStarted - offsetAt);
+                        if (duration > 0) {
+                            offset = (int)((offset + elapsed) % duration);
+                            // A first seek includes cold startup and can cost
+                            // far more than a second one. A prediction must
+                            // never wrap an outgoing clip ahead of time.
+                            if (corrected) offset = Math.min(duration - 1, offset + seekCost);
+                        }
+                        offsetAt = 0;
+                    }
                     try {
                         player.seekTo((long)offset, MediaPlayer.SEEK_CLOSEST);
+                        if (retained) work.postDelayed(retry, 900);
                         return;
                     } catch (IllegalArgumentException | UnsupportedOperationException unsupported) {
                         seeking = false;
@@ -164,16 +200,44 @@ final class LiveSession {
                 }
                 player.start();
                 playing = true;
+                // A paused seek can deliver its only buffer before the
+                // completion callback. Both run on the EGL owner's looper.
+                if (queuedFrame && !ready) frame(texture);
             } catch (RuntimeException e) { failed(this); }
         }
 
+        int updateTexture(SurfaceTexture input) {
+            input.updateTexImage();
+            queuedFrame = false;
+            if (w <= 0 || h <= 0) return 0;
+            long stamp = input.getTimestamp();
+            if (rebuilding && (stamp != textureStamp || !ready)) {
+                updatedAt = now();
+                textureStamp = stamp;
+            }
+            input.getTransformMatrix(matrix);
+            return Native.frame(graphics, slot, matrix, w, h, step.fit, rate, stamp, !ready);
+        }
+
+        boolean refresh() {
+            if (!playing || !ready || texture == null || now() - updatedAt < 16) return true;
+            // A second decoder can block our looper while the first one
+            // keeps enqueueing buffers. Its player clock is not proof of
+            // which image is actually bound to the external GL texture.
+            try { if (updateTexture(texture) >= 0) return true; }
+            catch (RuntimeException ignored) {}
+            failed(this);
+            return false;
+        }
+
         void frame(SurfaceTexture input) {
-            if (texture != input || !active() || !playing) return;
+            if (texture != input) return;
+            if (!active() || !playing) {
+                queuedFrame = true;
+                return;
+            }
             try {
-                input.updateTexImage();
-                if (w <= 0 || h <= 0) return;
-                input.getTransformMatrix(matrix);
-                int result = Native.frame(graphics, slot, matrix, w, h, step.fit, rate, input.getTimestamp(), !ready);
+                int result = updateTexture(input);
                 if (result < 0) failed(this);
                 else if (result == 1) {
                     if (!ready) available();
@@ -184,17 +248,30 @@ final class LiveSession {
         }
 
         void available() {
+            work.removeCallbacks(retry);
+            retained = false;
             work.removeCallbacks(timeout);
             loading = false;
             ready = true;
+            if (seekStarted > 0) {
+                seekCost = (int)Math.min(120, Math.max(0, now() - seekStarted) / 2);
+                seekStarted = 0;
+            }
             // Keep the first decoded frame in its original external texture.
             // Never play the incoming sound or advance its time in preroll.
-            if (this == back || !visible || (back != null && !shown)) pause();
+            if (!visible || (!rebuilding && (this == back || (back != null && !shown)))) pause();
             if (this == back) Native.stage(deck, step.video, duration(), now(), !front.step.video);
-            if (active()) resume();
+            if (!active()) return;
+            if (rebuilding && back != null && front.ready && back.ready) {
+                // Drain queued callbacks for both layers before the first
+                // swap. The same runnable is cancelled on every new hide.
+                work.removeCallbacks(advance);
+                work.post(advance);
+            } else resume();
         }
 
         void pause() {
+            work.removeCallbacks(retry);
             work.removeCallbacks(timeout);
             if (playing && player != null) {
                 try { player.pause(); } catch (IllegalStateException ignored) {}
@@ -221,8 +298,19 @@ final class LiveSession {
             return offset;
         }
 
+        boolean onTime(int target) {
+            long delta = Math.abs((long)position() - target);
+            int duration = lengths[item];
+            if (duration > 0) {
+                delta %= duration;
+                delta = Math.min(delta, duration - delta);
+            }
+            return delta <= 100;
+        }
+
         void release() {
             ++generation;
+            work.removeCallbacks(retry);
             work.removeCallbacks(timeout);
             offset = position();
             if (player != null) {
@@ -237,6 +325,8 @@ final class LiveSession {
             }
             if (graphics != 0) Native.discard(graphics, slot);
             loading = prepared = seeking = playing = ready = hasSound = rewind = false;
+            offsetAt = seekStarted = textureStamp = updatedAt = 0;
+            corrected = queuedFrame = retained = false;
         }
     }
 
@@ -316,7 +406,7 @@ final class LiveSession {
         Native.dispose(deck);
         show = snapshot;
         deck = show.createDeck();
-        following = measuring = false;
+        following = rebuilding = measuring = false;
         measured = 0;
         lengths = new int[show.steps.size()];
         for (int i = 0; i < lengths.length; ++i) noteLength(i, show.steps.get(i).duration);
@@ -352,21 +442,26 @@ final class LiveSession {
         long time = now();
         Native.tick(deck, time, Show.local(), false, show.fadeMs);
         boolean count = accepted && !manual && show.syncHidden;
-        if (count && !following) {
-            following = true;
-            hiddenAt = position();
-        }
+        following |= count || rebuilding;
+        rebuilding = false;
         Native.hidden(deck, time, count);
     }
 
-    private Layer restore(Layer old, int slot, int target, int offset) {
+    private Layer restore(Layer old, int slot, int target, int offset, long time, boolean initial) {
         if (old != null && old.item == target && old.ready) {
             if (!old.step.video) return old;
             if (old.prepared && !old.seeking) {
+                // One measured correction per player at most. Do not chase
+                // frame quantisation or loop indefinitely on a slow codec.
+                if (!initial && (!rebuilding || old.corrected || old.onTime(offset))) return old;
                 old.pause();
+                old.volume(0);
                 old.ready = false;
                 old.loading = old.rewind = true;
                 old.offset = offset;
+                old.offsetAt = rebuilding ? time : 0;
+                old.corrected = !initial;
+                old.retained = initial && rebuilding;
                 return old;
             }
         }
@@ -374,25 +469,40 @@ final class LiveSession {
         if (target < 0) return null;
         Layer fresh = new Layer(slot, target);
         fresh.offset = offset;
+        if (rebuilding && fresh.step.video) {
+            fresh.rewind = true;
+            fresh.offsetAt = time;
+        }
         return fresh;
     }
 
-    private void followTimeline() {
-        if (!following) return;
+    private long followTimeline(boolean initial) {
         following = false;
-        int[] target = Native.follow(deck, hiddenAt, now(), Show.local(), show.fadeMs);
-        if (target == null) return;
+        long time = now();
+        int[] target = Native.follow(deck, time, Show.local(), show.fadeMs, manual);
+        rebuilding = target != null && target[5] != 0;
+        if (target == null) return 0;
+        // The outgoing video may have expired while both players were
+        // seeking. Reuse its successor, including the already drawn texture.
+        if (back != null && back.item == target[0] && (front == null || front.item != target[0])) {
+            Layer previous = front;
+            front = back;
+            back = previous;
+        }
         int slot = front == null ? 0 : front.slot;
         // Keep a resident decoder when returning to the same movie. No
         // intermediate scenes are opened, even after a long absence.
         boolean unchanged = front != null && front.item == target[0] && !front.step.video &&
                 back == null && target[2] < 0;
         index = target[0];
-        front = restore(front, slot, index, target[1]);
-        back = restore(back, 1 - slot, target[2], target[3]);
+        front = restore(front, slot, index, target[1], time, initial);
+        back = restore(back, 1 - slot, target[2], target[3], time, initial);
+        if (back != null && back.ready)
+            Native.stage(deck, back.step.video, back.duration(), time, !front.step.video);
         weight = target[4];
         if (!unchanged) shown = false;
         nextFrame = 0;
+        return time;
     }
 
     private void setVisibility(boolean active, boolean hold) {
@@ -448,7 +558,12 @@ final class LiveSession {
     void resume() {
         work.removeCallbacks(advance);
         if (!active()) return;
-        followTimeline();
+        long sampledAt = 0;
+        if (following) sampledAt = followTimeline(true);
+        else if (rebuilding && front != null && front.ready && (back == null || back.ready)) {
+            if (back != null && (!front.refresh() || !back.refresh())) return;
+            sampledAt = followTimeline(false);
+        }
         rate = power.isPowerSaveMode() ? 15 : Show.RATES[show.rate];
         if (graphics == 0) graphics = Native.surface(surface);
         if (graphics == 0) {
@@ -467,6 +582,7 @@ final class LiveSession {
             }
             return;
         }
+        rebuilding = false;
         if (!shown) {
             if (!Native.present(graphics, front.slot, Math.max(0, weight))) { failed(front); return; }
             shown = true;
@@ -484,7 +600,11 @@ final class LiveSession {
             if (back != null) back.pause();
             return;
         }
-        int target = Native.tick(deck, now(), Show.local(), true, show.fadeMs);
+        // The restored playhead already includes all time up to the last
+        // sample. A surface's first swap can block the looper for several
+        // vsync intervals. Count those intervals exactly once, including
+        // when they complete a dissolve before the next callback.
+        int target = Native.tick(deck, sampledAt != 0 ? sampledAt : now(), Show.local(), true, show.fadeMs);
         front.play();
         if (front == null) return;
         audio();
@@ -567,6 +687,7 @@ final class LiveSession {
 
     private void failed(Layer bad) {
         if (!bad.current() || closed) return;
+        rebuilding = false;
         Log.w("WallpaperDesk", "Cannot display step " + (bad.item + 1));
         work.removeCallbacks(dissolve);
         if (bad == back) {
