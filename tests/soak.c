@@ -155,18 +155,28 @@ static bool observe_idle(int seconds)
 {
     FILETIME a,b,user,kernel;
     IO_COUNTERS first,last;
-    Usage memory={};
+    Usage baseline={},memory={};
+    ULONG64 cycles_before=0,cycles_after=0;
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION initial,final;
     if (!request((WdCommand){.op=WD_GLOBAL,.manual=WD_UNLOAD})) return false;
     Sleep(2000);
-    if (!quiet() || !GetProcessTimes(controller,&a,&b,&kernel,&user) ||
+    if (!QueryInformationJobObject(job,JobObjectBasicAccountingInformation,&initial,sizeof(initial),nullptr) ||
+        initial.ActiveProcesses!=1 || !usage(&baseline) ||
+        !GetProcessTimes(controller,&a,&b,&kernel,&user) ||
         !GetProcessIoCounters(controller,&first)) return false;
     uint64_t before=(((uint64_t)kernel.dwHighDateTime<<32)|kernel.dwLowDateTime)+
                     (((uint64_t)user.dwHighDateTime<<32)|user.dwLowDateTime);
     int64_t epoch=wd_clock();
+    bool cycles=QueryProcessCycleTime(controller,&cycles_before);
+    // No status queries or polling in this interval. The private job keeps
+    // a cumulative count even if a process starts and exits between samples.
     if (WaitForSingleObject(controller,(DWORD)seconds*1000)!=WAIT_TIMEOUT) return false;
+    cycles=cycles && QueryProcessCycleTime(controller,&cycles_after) && cycles_after>=cycles_before;
     double elapsed=(wd_clock()-epoch)/1e7;
     if (!GetProcessTimes(controller,&a,&b,&kernel,&user) || !GetProcessIoCounters(controller,&last) ||
-        !usage(&memory) || !quiet()) return false;
+        !usage(&memory) ||
+        !QueryInformationJobObject(job,JobObjectBasicAccountingInformation,&final,sizeof(final),nullptr) ||
+        final.ActiveProcesses!=1 || final.TotalProcesses!=initial.TotalProcesses) return false;
     uint64_t after=(((uint64_t)kernel.dwHighDateTime<<32)|kernel.dwLowDateTime)+
                    (((uint64_t)user.dwHighDateTime<<32)|user.dwLowDateTime);
     double cpu=(after-before)/1e7;
@@ -174,6 +184,13 @@ static bool observe_idle(int seconds)
            "read %llu B write %llu B, no playback processes\n",elapsed,cpu*1000,100.*cpu/elapsed,
            memory.memory/1048576.,memory.handles,(unsigned long long)(last.ReadTransferCount-first.ReadTransferCount),
            (unsigned long long)(last.WriteTransferCount-first.WriteTransferCount));
+    if (cycles) printf("Idle CPU cycles %llu\n",(unsigned long long)(cycles_after-cycles_before));
+    printf("Idle operations read %llu write %llu, no new processes, private change %+.3f MiB, "
+           "handles %lu to %lu, GDI %lu to %lu, USER %lu to %lu\n",
+           (unsigned long long)(last.ReadOperationCount-first.ReadOperationCount),
+           (unsigned long long)(last.WriteOperationCount-first.WriteOperationCount),
+           ((double)memory.memory-(double)baseline.memory)/1048576.,
+           baseline.handles,memory.handles,baseline.gdi,memory.gdi,baseline.user,memory.user);
     return request((WdCommand){}) && state.manual==WD_UNLOAD && !state.screen[0].pid && cpu/elapsed<=0.001;
 }
 
@@ -226,6 +243,16 @@ static bool freeze_pair(void)
     return request((WdCommand){.op=WD_GLOBAL,.manual=WD_AUTO});
 }
 
+static void trace_overlap(const char *point,const WdScreen *s)
+{
+    fprintf(stderr,"%s %lld (PID %lu) -> %lld (PID %lu), span %u ms, alpha %u, sound %d, "
+            "frames %lld/%llu, PCM %llu/%llu, gain %u/%u, time %llu/%llu ms, errors %08lx / %08lx\n",
+            point,(long long)s->asset.id,s->pid,(long long)s->incoming,s->incoming_pid,
+            s->overlap_ms,s->opacity,s->sound,(long long)s->frames,(unsigned long long)s->incoming_frames,
+            (unsigned long long)s->audio_frames,(unsigned long long)s->incoming_audio,s->gain,s->incoming_gain,
+            (unsigned long long)s->media_ms,(unsigned long long)s->incoming_ms,(DWORD)s->error,(DWORD)s->sound_error);
+}
+
 // Two real decoders with silent audio, two stills, one spanning desktop.
 // Measure continuous playlist operation without repeated CLI process starts.
 static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
@@ -241,6 +268,8 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
     Usage baseline={},current={};
     uint64_t epoch=GetTickCount64();
     int step=0;
+    WdScreen initial={},last={};
+    unsigned samples=0;
     CHECK(wd_list_save(db,&list)==S_OK);
     CHECK(request((WdCommand){.op=WD_PREFS,.prefs=prefs}));
     CHECK(unload(stopped,&baseline,0,epoch));
@@ -251,8 +280,8 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
     uint64_t max_gap=0,max_prepare=0;
     for (step=0;step<steps;step++) {
         int64_t from=list.steps[step%4].asset,to=list.steps[(step+1)%4].asset;
-        WdScreen initial={},last={};
-        unsigned samples=0;
+        initial=last=(WdScreen){};
+        samples=0;
         bool held=false;
         uint64_t previous=GetTickCount64(),limit=previous+12000,gap=0,ready=0;
         unsigned span=0;
@@ -306,11 +335,17 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
         }
         CHECK(state.screen[0].asset.id==to && samples>=3 && initial.opacity<112 && last.opacity>145 &&
               state.screen[0].pid==initial.incoming_pid);
-        if (from>=3) CHECK(last.frames>initial.frames && last.audio_frames>initial.audio_frames &&
-                           last.gain<initial.gain);
-        if (to>=3) CHECK(last.incoming_frames>initial.incoming_frames &&
-                         last.incoming_audio>initial.incoming_audio && last.incoming_gain>initial.incoming_gain &&
-                         state.screen[0].media_ms>=last.incoming_ms);
+        if (from>=3) {
+            CHECK(last.frames>initial.frames);
+            CHECK(last.audio_frames>initial.audio_frames);
+            CHECK(last.gain<initial.gain);
+        }
+        if (to>=3) {
+            CHECK(last.incoming_frames>initial.incoming_frames);
+            CHECK(last.incoming_audio>initial.incoming_audio);
+            CHECK(last.incoming_gain>initial.incoming_gain);
+            CHECK(state.screen[0].media_ms>=last.incoming_ms);
+        }
         if (initial.overlap_ms<minimum) minimum=initial.overlap_ms;
         if (initial.overlap_ms<1800) shortened++;
         spans->values[spans->count++]=initial.overlap_ms;
@@ -335,10 +370,14 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
     CHECK(!shutdown_overruns);
     return true;
 cleanup:
-    fprintf(stderr,"Step %d, assets %lld -> %lld, overlap %u ms, alpha %u, errors %08lx / %08lx\n",
-            step+1,(long long)state.screen[0].asset.id,(long long)state.screen[0].incoming,
-            state.screen[0].overlap_ms,state.screen[0].opacity,
-            (DWORD)state.screen[0].error,(DWORD)state.screen[0].sound_error);
+    fprintf(stderr,"Step %d, %u overlap samples\n",step+1,samples);
+    // At promotion state.screen already describes the next item. Preserve
+    // both endpoints so a missed gain change differs from a frozen decoder.
+    if (samples) {
+        trace_overlap("first",&initial);
+        trace_overlap("last",&last);
+    }
+    trace_overlap("now",state.screen);
     return false;
 }
 
