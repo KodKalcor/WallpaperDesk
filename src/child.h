@@ -53,7 +53,7 @@ typedef struct {
     WdCodec codec;
     // Private parent/child channel. Only the producer writes each field.
     volatile LONG control, volume, attached;
-    // Queued while frozen, consumed by the next SHOW. Zero holds the old
+    // Queued while frozen or staged, consumed by SHOW. Zero holds the old
     // frame, -1 keeps the original time base, positives request a seek.
     volatile LONG seek_ms_plus_one;
     volatile LONG sound, sound_error;

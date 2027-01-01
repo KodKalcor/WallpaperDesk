@@ -747,13 +747,13 @@ static HRESULT next_daily(int i,unsigned boundary)
     return queue_step(i,next);
 }
 
-// Queue positions while both hosts are still frozen. The ordinary route
+// Queue positions while both hosts are still held. The ordinary route
 // change releases them together after the two gain envelopes have been set.
 static bool seek_layer(WdChild *child,uint64_t at,int64_t clock_ms)
 {
     const WdChannel *ch=child->shared;
-    if (!ch || ch->state!=WD_FROZEN || (ch->control&255)!=WD_FREEZE) return false;
-    if (ch->source.kind==WD_PHOTO) return true;
+    if (!ch) return false;
+    if (ch->source.kind==WD_PHOTO) return ch->state==WD_FROZEN || ch->state==WD_PREPARED;
     int64_t duration=ch->source.duration/WD_MS_100NS;
     return duration>0 && wd_child_seek(child,at%(uint64_t)duration,clock_ms);
 }
@@ -832,16 +832,22 @@ static void follow_time(int i,uint64_t now)
         return;
     }
     uint64_t seek=wd_media_after(s->hidden_position,elapsed,s->hidden_length);
-    bool pair=timed && s->early && s->queued && s->blend.started && !s->blend.end.running &&
+    bool pair=timed && s->early && s->queued && !s->blend.end.running &&
               show->sequence.mode!=WD_DAILY;
     if (pair && elapsed<s->hidden_left) {
         uint64_t left=s->hidden_left-elapsed;
-        // The media cursor loops. The fade itself never wraps. Try the
-        // upper layer first so a fallback can simply discard it.
-        if (left<=s->blend.span && seek_layer(&s->stage,s->blend.span-left,clock_ms) &&
-            seek_layer(&s->player,seek,clock_ms)) {
+        // Keep a prepared but not yet due layer asleep. Once the fade is
+        // due, seek its upper layer first so a fallback can discard it.
+        bool waiting=!s->blend.started && left>=s->blend.span;
+        bool ready=waiting || (left<=s->blend.span && seek_layer(&s->stage,s->blend.span-left,clock_ms));
+        if (ready && seek_layer(&s->player,seek,clock_ms)) {
             wd_timer_set(&s->blend.end,left);
-            s->blend_at=(int64_t)(s->blend.span-left)*WD_MS_100NS;
+            if (!waiting) {
+                // The media cursor loops. The fade itself never wraps.
+                s->blend.started=true;
+                s->blend_at=(int64_t)(s->blend.span-left)*WD_MS_100NS;
+                show->restore_intro=0;
+            }
             *hidden=(WdHidden){};
             return;
         }

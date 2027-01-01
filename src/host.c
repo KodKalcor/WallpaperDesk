@@ -480,20 +480,24 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
         }
 #ifdef WD_VIDEO_HOST
         LONG delayed_seek=0;
-        if (!p->shown && active && p->origin && ch->media_origin_ms) {
-            // A companion may have prepared earlier than the bottom layer.
-            // If that frame is stale, activate it only upon completion of
-            // a new in-place seek. Leave the old pixels and audio untouched.
+        if (!p->shown && active) {
+            // A cover may have crossed the start of a prepared transition,
+            // or a companion may have finished well before the lower layer.
+            // Do not reveal the stale preroll surface or start its audio.
             int64_t instant=wd_clock(),duration=ch->source.duration/WD_MS_100NS;
-            if (duration>0 && instant>p->origin+wd_video_frame_end(p->video)+25*WD_MS_100NS) {
+            if (ch->seek_ms_plus_one>0) delayed_seek=InterlockedExchange(&ch->seek_ms_plus_one,0);
+            else if (p->origin && ch->media_origin_ms && duration>0 &&
+                     instant>p->origin+wd_video_frame_end(p->video)+25*WD_MS_100NS) {
                 int64_t ms=instant/WD_MS_100NS;
                 int64_t target=(ms-ch->media_origin_ms)%duration;
                 if (target>=0 && target<=3600000) {
                     InterlockedExchange64(&ch->media_origin_ms,ms-target);
                     delayed_seek=(LONG)target+1;
-                    p->paused_at=instant;
-                    p->shown=true;
                 }
+            }
+            if (delayed_seek>0) {
+                p->paused_at=instant;
+                p->shown=true;
             }
         }
 #endif

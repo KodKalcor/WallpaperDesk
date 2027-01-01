@@ -127,7 +127,8 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     CHECK(wd_clock_ms()<origin+hide);
     until(hide);
     DWORD previous=GetProcessId(s->player.process);
-    DWORD top=resident && s->early && s->blend.started ? GetProcessId(s->stage.process) : 0;
+    DWORD top=resident && s->early && s->stage.process ? GetProcessId(s->stage.process) : 0;
+    bool started=top && s->blend.started;
     if (windows) { CHECK(wd_clock_change(true)); }
     else app.covered[0]=true;
     wd_refresh();
@@ -137,7 +138,11 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     CHECK(s->player.shared && s->player.shared->state==WD_FROZEN);
     uint64_t last=picture(&s->player,false);
     uint64_t other=picture(&s->stage,false);
-    if (top) CHECK(s->stage.shared->state==WD_FROZEN && other);
+    if (top) {
+        CHECK(s->stage.shared);
+        if (started) CHECK(s->stage.shared->state==WD_FROZEN && other);
+        else CHECK(s->stage.shared->state==WD_PREPARED && !s->stage.shared->frames);
+    }
     until(hide+350);
     wd_refresh();
     CHECK(last==picture(&s->player,false));
@@ -165,7 +170,7 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     if (top) {
         DWORD current=GetProcessId(s->player.process);
         DWORD stage=s->stage.process ? GetProcessId(s->stage.process) : 0;
-        bool kept=overlap ? previous==current && top==stage : top==current;
+        bool kept=current==previous ? top==stage : current==top;
         printf("  Resident players %lu/%lu -> %lu/%lu %s\n",previous,top,current,stage,
                kept ? "reused" : "reopened");
         if (!kept) ++reopened;
@@ -216,6 +221,8 @@ int wmain(int argc,WCHAR **argv)
     if (argc==3 && !wcscmp(argv[1],L"--panels")) return wd_clock_panels(argv[2]);
     windows=argc>3 && !wcscmp(argv[argc-1],L"--windows");
     if (windows) --argc;
+    bool preroll=argc>3 && !wcscmp(argv[argc-1],L"--preroll");
+    if (preroll) --argc;
     bool resident=argc>3 && !wcscmp(argv[argc-1],L"--resident");
     if (resident) --argc;
     past_end=argc>3 && !wcscmp(argv[argc-1],L"--past-end");
@@ -236,8 +243,8 @@ int wmain(int argc,WCHAR **argv)
     app.topology=1;
     for (int i=0;i<2;i++) app.links[i]=(Link){.owner=i,.members=1u<<i};
     app.prefs=wd_defaults();
-    app.prefs.fade_ms=short_loop || resident ? 4000 : 2000;
-    app.prefs.unload_seconds=resident ? 30 : 1;
+    app.prefs.fade_ms=short_loop || resident || preroll ? 4000 : 2000;
+    app.prefs.unload_seconds=resident || preroll ? 30 : 1;
     app.db=wd_store_open();
     app.job=wd_job();
     CHECK(app.db && app.job && app.prefs.sync_hidden);
@@ -255,6 +262,33 @@ int wmain(int argc,WCHAR **argv)
     uint64_t first=picture(&s->player,true);
     CHECK((uint16_t)first==1);
     origin=first>>16;
+    if (preroll) {
+        // Simulate the preparation budget learned from a slow preceding
+        // clip. The incoming host has decoded a frame but has never shown it.
+        s->video_reserve=2400;
+        until(3670);
+        do {
+            wd_refresh();
+            if (s->stage.shared && s->stage.shared->state==WD_PREPARED) break;
+            Sleep(4);
+        } while (wd_clock_ms()<origin+4950);
+        CHECK(s->early && !s->blend.started && s->stage.shared && s->stage.shared->state==WD_PREPARED);
+        uint64_t deadline=s->blend.end.deadline;
+        if (past_end) {
+            CHECK(cover(5100,10580,1,6000,false,true));
+            const WdTimer *timer=s->early ? &s->blend.end : &s->active->timer;
+            CHECK(timer->running && llabs((int64_t)timer->deadline-(int64_t)deadline-6000)<4);
+        } else {
+            CHECK(cover(5040,5470,0,0,false,true));
+            CHECK(s->early && !s->blend.started && !s->stage.shared->frames);
+            CHECK(cover(5860,7240,0,0,true,true));
+            CHECK(s->early && s->blend.started && s->blend.end.deadline==deadline);
+        }
+        CHECK(!reopened);
+        puts("Windows: prepared layer reused without displaying its stale initial frame");
+        result=0;
+        goto done;
+    }
     if (resident) {
         // The second layer is already playing. Resume twice in the same
         // dissolve, then come back after the outgoing movie has ended.

@@ -131,9 +131,12 @@ static void control(WdChild *c,LONG route)
 bool wd_child_seek(WdChild *c,uint64_t milliseconds,int64_t clock_ms)
 {
     WdChannel *ch=c->shared;
-    if (!ch || ch->state!=WD_FROZEN || (ch->control&255)!=WD_FREEZE || ch->source.kind!=WD_VIDEO ||
+    if (!ch || ch->source.kind!=WD_VIDEO ||
         ch->source.duration<=0 || milliseconds>3600000 ||
         milliseconds>=(uint64_t)ch->source.duration/WD_MS_100NS) return false;
+    LONG state=ch->state,command=ch->control&255;
+    if (!(state==WD_FROZEN && command==WD_FREEZE) &&
+        !(state==WD_PREPARED && command==WD_STAGE)) return false;
     // The following route change signals the host, after the volume and
     // requested position have both been written. No extra wake is needed.
     InterlockedExchange64(&ch->media_origin_ms,clock_ms-(int64_t)milliseconds);

@@ -153,6 +153,17 @@
 
 В первой серии второй проигрыватель создавался заново при каждом возврате, поэтому новая проверка сохранения процессов не прошла на 0.6.1. Во второй серии он сохранился во всех 12 случаях. Медиана задержки снизилась с 429,5 до 35 мс. Максимальное отклонение первого кадра от времени плейлиста составило 63 и 61 мс, отклонение прозрачности при втором замере в обеих сериях не превысило 2 уровней из 255. Две небольшие серии под переменной нагрузкой показывают поведение на этом стенде.
 
+### Перекрытие до начала перехода
+
+Иногда следующий файл уже открыт, но его ещё не видно. Для проверки этого случая есть ключ `-Preroll`. Проигрыватель сохраняет подготовленный кадр при возврате до начала перехода. Если время его показа прошло, первый вывод происходит после перемотки. Этот же механизм действует при возврате сразу к следующей сцене.
+
+```powershell
+.\tools\test-desktop-clock.ps1 -Build out/x64 -Windows -Preroll
+.\tools\test-desktop-clock.ps1 -Build out/x64 -Windows -Preroll -PastEnd -ShortLoop
+```
+
+Первая команда проверяет возврат на 5,47 с и 7,24 с. Вторая открывает экран на 10,58 с, когда первый шаг уже закончился. На x64 и x86 в восьми сериях с исходными и увеличенными видео проверены 12 возвратов. Во всех случаях сохранился второй процесс. Медиана задержки составила 42,5 мс, диапазон 20–62 мс. Максимальное отклонение первого кадра от времени плейлиста составило 65 мс, при повторном замере 16 мс.
+
 В [тесте возврата](../tools/test-sync.ps1) с `-Rounds` сравнение идёт с расчётной позицией на момент вывода первого кадра. Для роликов, перешедших через конец, учитывается кратчайшее расстояние по кругу. Задержка до готовности плеера измеряется отдельно от ошибки позиции.
 
 Технические источники — [высокоточное время Windows](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps), [прозрачность окна](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setlayeredwindowattributes), [Android MediaPlayer](https://developer.android.com/reference/android/media/MediaPlayer#SEEK_CLOSEST), [AVPlayerLayer](https://developer.apple.com/documentation/avfoundation/avplayerlayer), [XComposite](https://manpages.debian.org/trixie/libxcomposite-dev/Xcomposite.3.en.html), [Wayland alpha modifier](https://wayland.app/protocols/alpha-modifier-v1), [события mpv](https://github.com/mpv-player/mpv/blob/master/DOCS/man/input.rst#list-of-events), [точная перемотка GStreamer](https://gstreamer.freedesktop.org/documentation/gstreamer/gstsegment.html#GstSeekFlags), [Android SurfaceTexture](https://developer.android.com/reference/android/graphics/SurfaceTexture#getTimestamp()).
