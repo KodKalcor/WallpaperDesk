@@ -160,7 +160,7 @@ HANDLE wd_open_source(const WCHAR *path, WdStamp *out, WCHAR *normal)
     return wd_try_source(path,out,normal,nullptr);
 }
 
-HANDLE wd_try_source(const WCHAR *path, WdStamp *out, WCHAR *normal, bool *busy)
+static HANDLE open_source(const WCHAR *path,WdStamp *out,WCHAR *normal,bool *busy,DWORD sharing)
 {
     if (busy) *busy=false;
     if (!path || !out) return INVALID_HANDLE_VALUE;
@@ -170,7 +170,7 @@ HANDLE wd_try_source(const WCHAR *path, WdStamp *out, WCHAR *normal, bool *busy)
     if (!full) return INVALID_HANDLE_VALUE;
     wcscpy(full,L"\\\\?\\");
     wcscpy(full+4,path);
-    HANDLE file = CreateFileW(full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+    HANDLE file = CreateFileW(full, GENERIC_READ, sharing, nullptr,
                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (file==INVALID_HANDLE_VALUE && busy) {
         DWORD error=GetLastError();
@@ -199,6 +199,24 @@ HANDLE wd_try_source(const WCHAR *path, WdStamp *out, WCHAR *normal, bool *busy)
         }
     }
     free(full);
+    return file;
+}
+
+HANDLE wd_try_source(const WCHAR *path,WdStamp *out,WCHAR *normal,bool *busy)
+{
+    return open_source(path,out,normal,busy,FILE_SHARE_READ|FILE_SHARE_DELETE);
+}
+
+// Keep the verified original readable and at this path until the editor
+// commits the step. Ordinary playback continues to allow file renames.
+HANDLE wd_hold_source(const WdSource *src,bool *busy)
+{
+    WdStamp stamp;
+    HANDLE file=open_source(src->path,&stamp,nullptr,busy,FILE_SHARE_READ);
+    if (file!=INVALID_HANDLE_VALUE && memcmp(&stamp,&src->stamp,sizeof(stamp))) {
+        CloseHandle(file);
+        return INVALID_HANDLE_VALUE;
+    }
     return file;
 }
 

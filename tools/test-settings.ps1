@@ -43,6 +43,13 @@ try {
     Invoke-SettingsCommand playlist add $album $photo 180 cover | Out-Null
     Invoke-SettingsCommand playlist add $album $coast 180 contain | Out-Null
     $from=(Invoke-SettingsCommand start).version
+    $fromNine=$PreviousBuild -and $from -in '0.6.0','0.6.1','0.6.2'
+    $snapshot=$fromNine -or ($PreviousBuild -and $from -in '0.4.0','0.5.0')
+    if ($fromNine) {
+        Invoke-SettingsCommand config sync_hidden off | Out-Null
+        Invoke-SettingsCommand config fade_ms 2750 | Out-Null
+        Invoke-SettingsCommand config updates manual | Out-Null
+    }
     Invoke-SettingsCommand config fps 24 | Out-Null
     Invoke-SettingsCommand config volume 37 | Out-Null
     Invoke-SettingsCommand config speaker 2 | Out-Null
@@ -56,8 +63,14 @@ try {
     $s=Wait-SettingsGroup
     if ($s.fps -ne 24 -or $s.volume -ne 37 -or $s.speaker -ne 2 -or $s.pause_battery -or
         $s.unload_seconds -ne 30 -or $s.screens[1].layout -ne 'span') {throw 'Initial settings lost'}
-    if ($s.fade_ms -ne 5000 -or $s.updates -ne 'ask') {throw 'Unexpected transition or update defaults'}
-    if ($s.sync_hidden -ne 1) {throw 'Elapsed-time synchronization not enabled by default'}
+    if ($fromNine) {
+        if ($s.fade_ms -ne 2750 -or $s.updates -ne 'manual' -or $s.sync_hidden -ne 0) {
+            throw 'Upgrade lost existing transition, update or elapsed-time settings'
+        }
+    } else {
+        if ($s.fade_ms -ne 5000 -or $s.updates -ne 'ask') {throw 'Unexpected transition or update defaults'}
+        if ($s.sync_hidden -ne 1) {throw 'Elapsed-time synchronization not enabled by default'}
+    }
     $s=Invoke-SettingsCommand config sync_hidden off
     if ($s.sync_hidden -ne 0) {throw 'Elapsed-time synchronization not disabled'}
     foreach ($value in 0,500,10000,5000,3500) {
@@ -95,7 +108,9 @@ try {
     if ($s.fade_ms -ne 3500 -or $s.updates -ne 'manual') {throw 'Restart lost transition or update mode'}
     if ($s.sync_hidden -ne 0) {throw 'Restart lost elapsed-time setting'}
     Stop-SettingsController
-    if ($PreviousBuild -and $from -in '0.4.0','0.5.0') {
+    if ($snapshot) {
+        & $original list *> $null
+        if (!$LASTEXITCODE) {throw 'Previous version opened a newer database'}
         $copies=@(Get-ChildItem -LiteralPath "$dir/backup" -File)
         if ($copies.Count -ne 1 -or $copies[0].Name -ne 'library-1.db') {throw 'Unexpected backup'}
         $env:WALLPAPERDESK_TEST_DIR=(New-Item -ItemType Directory -Path "$dir/restore").FullName
@@ -106,6 +121,9 @@ try {
         if ($s.version -ne $from -or $s.fps -ne 24 -or $s.volume -ne 37 -or
             $s.speaker -ne 2 -or $s.pause_battery -or $s.screens[1].layout -ne 'span') {
             throw 'Backup did not restore original state'
+        }
+        if ($fromNine -and ($s.fade_ms -ne 2750 -or $s.updates -ne 'manual' -or $s.sync_hidden -ne 0)) {
+            throw 'Backup did not preserve the previous sync and notification settings'
         }
         Invoke-SettingsCommand profile apply $profile | Out-Null
         $null=Wait-SettingsGroup

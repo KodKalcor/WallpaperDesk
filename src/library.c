@@ -446,7 +446,11 @@ void ui_key(Library *ui,WPARAM key)
         return;
     }
     if (ctrl && key=='R') { ui_activate(ui,UI_RULES); return; }
-    if (ctrl && key=='U') { ui_activate(ui,UI_SCALE); return; }
+    if (ctrl && key=='U') {
+        if (!shift) ui_activate(ui,UI_SCALE);
+        else if (wd_action(ui,UI_LIST_RESTORE)) ui_activate(ui,UI_LIST_RESTORE);
+        return;
+    }
     if (ctrl && key=='K') { ui_activate(ui,UI_KEYS); return; }
     if (ctrl && key=='M') { ui_activate(ui,UI_LAYOUTS); return; }
     if (ctrl && key=='L') { ui_activate(ui,UI_PLAYLISTS); return; }

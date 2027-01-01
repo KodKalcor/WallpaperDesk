@@ -27,6 +27,7 @@ static void submit(Library *ui,JobType kind,int64_t id,const WdPlaylist *list,bo
     job->type=kind;
     job->enabled=choose;
     job->id=id;
+    if (kind==JOB_LIST_RESTORE) job->step=(unsigned)ui->step;
     if (list) *job->list=*list;
     ui->list_busy=wd_submit(&ui->worker,job);
 }
@@ -342,7 +343,13 @@ void ui_lists_received(Library *ui,Task *job)
     }
     if (FAILED(job->result)) {
         ui->play_after_edit=(WdCommand){};
-        ui_toast(ui,wd_error(job->result),true);
+        const WCHAR *text=wd_error(job->result);
+        if (job->type==JOB_LIST_RESTORE) {
+            if (job->result==WD_E_MOVED) text=L"Исходное видео изменено или недоступно. Копия осталась в шаге.";
+            if (job->result==WD_E_BUSY) text=L"Исходное видео занято. Повторите попытку позже.";
+            if (job->result==WD_E_STALE || job->result==WD_E_MOVED) ui_catalog(ui,ui->selected);
+        }
+        ui_toast(ui,text,true);
         ui->add_media=0;
         if (job->result==WD_E_STALE && job->type!=JOB_LIST_OPEN) ui_lists_load(ui,ui->list.info.id);
         return;
@@ -358,7 +365,8 @@ void ui_lists_received(Library *ui,Task *job)
     }
     if (changed) ui->list_scroll=ui->step=0;
     if (ui->step>=(int)ui->list.info.count) ui->step=ui->list.info.count ? (int)ui->list.info.count-1 : 0;
-    if (job->type==JOB_LIST_SAVE) ui->list_reveal=true;
+    if (job->type==JOB_LIST_SAVE || job->type==JOB_LIST_RESTORE) ui->list_reveal=true;
+    if (job->type==JOB_LIST_RESTORE) ui_toast(ui,L"В шаге снова используется исходное видео",false);
     if (mode && ui->list.info.id==target) select_mode(ui,mode);
     play_saved(ui,mode);
     if (ui->add_media && ui->playlists) {
@@ -420,6 +428,12 @@ void ui_lists_action(Library *ui,int id)
         return;
     }
     switch (id) {
+    case UI_LIST_RESTORE: {
+        WdItem *v=valid ? wd_find_item(ui,list.steps[pos].asset) : nullptr;
+        if (v && v->kind==WD_VIDEO && v->original>0 && !ui->scale.visible)
+            submit(ui,JOB_LIST_RESTORE,v->original,&list,false);
+        return;
+    }
     case UI_LIST_CHOOSE: {
         int n=choose_list(ui);
         if (n<0) ui->add_media=0;

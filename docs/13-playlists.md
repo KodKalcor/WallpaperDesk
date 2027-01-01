@@ -75,6 +75,7 @@ $id = (.\wdctl.exe playlist create "Вечер" loop | ConvertFrom-Json).id
 | Добавить шаг | `add ID ASSET [SECONDS [FIT [HH:MM]]]` |
 | Изменить время и масштаб | `edit ID POSITION SECONDS [FIT [HH:MM]]` |
 | Переместить или убрать шаг | `move ID FROM TO`, `remove ID POSITION` |
+| [Вернуть исходник после апскейла](33-upscale.md#как-вернуть-исходное-видео-в-windows) | `restore ID POSITION` |
 | Сменить режим | `mode ID loop`, `mode ID shuffle`, `mode ID once`, `mode ID daily`, `mode ID signin`, `mode ID theme` |
 | Запустить или оставить текущий фон | `play SCREEN ID`, `stop SCREEN` |
 | Удалить остановленный список | `delete ID` |

@@ -369,13 +369,15 @@ static void preview(Library *ui,WdRect r,WdItem *v,WdScreen *s)
     action(ui,UI_PREVIEW,r,L"Увеличить предпросмотр");
 }
 
-static void scale_link(Library *ui,WdRect link)
+static void scale_link(Library *ui,WdRect link,bool restore)
 {
     Palette p=ui->colors;
-    wd_fill(ui->draw,link,7,ui->hot==UI_SCALE ? p.hover : p.tint);
-    wd_glyph(ui->draw,BOX(link.x+10,link.y,20,link.h),FULL,13,p.blue);
-    wd_text(ui->draw,BOX(link.x+35,link.y,104,link.h),L"Апскейл видео",13,WD_BOLD,WD_LEFT,p.blue);
-    action(ui,UI_SCALE,link,L"Апскейл видео");
+    int id=restore ? UI_LIST_RESTORE : UI_SCALE;
+    const WCHAR *label=restore ? L"Вернуть исходник" : L"Апскейл видео";
+    wd_fill(ui->draw,link,7,ui->hot==id ? p.hover : p.tint);
+    wd_glyph(ui->draw,BOX(link.x+10,link.y,20,link.h),restore ? 0xe7a7 : FULL,13,p.blue);
+    wd_text(ui->draw,BOX(link.x+35,link.y,link.w-36,link.h),label,13,WD_BOLD,WD_LEFT,p.blue);
+    action(ui,id,link,label);
 }
 
 static void inspector(Library *ui,int left,int bottom)
@@ -422,7 +424,7 @@ static void inspector(Library *ui,int left,int bottom)
     preview(ui,BOX(x+(w-pw)/2,py,pw,ph),v,s);
     int y=py+ph+(bottom<530 ? 8 : 20);
     wd_text(c,BOX(x,y,w,23),L"Масштаб",14,WD_BOLD,WD_LEFT,p.ink);
-    if (v->kind==WD_VIDEO && !v->missing) scale_link(ui,BOX(x+w-140,y-3,140,28));
+    if (v->kind==WD_VIDEO && !v->missing) scale_link(ui,BOX(x+w-140,y-3,140,28),false);
     dropdown(ui,UI_MODE,BOX(x,y+30,w,39),0,wd_fit_name(ui->fit));
     y+=80;
     wd_text(c,BOX(x,y,w-100,34),L"Цвет полей",14,WD_NORMAL,WD_LEFT,p.muted);
@@ -865,10 +867,12 @@ static void playlist_view(Library *ui,int bottom)
     int scale=0;
     if (compact && ui->step>=0 && ui->step<(int)info->count) {
         WdItem *v=wd_find_item(ui,ui->list.steps[ui->step].asset);
-        if (v && v->kind==WD_VIDEO && !v->missing) {
-            scale=left>=735 ? 151 : 42;
-            if (scale>42) scale_link(ui,BOX(tools-162-scale,192,140,32));
-            else icon(ui,UI_SCALE,BOX(tools-201,190,36,36),FULL,15,L"Апскейл видео",true);
+        if (v && v->kind==WD_VIDEO && (!v->missing || v->original>0)) {
+            bool restore=v->original>0;
+            scale=left>=735 ? (restore ? 171 : 151) : 42;
+            if (scale>42) scale_link(ui,BOX(tools-162-scale,192,scale-11,32),restore);
+            else icon(ui,restore ? UI_LIST_RESTORE : UI_SCALE,BOX(tools-201,190,36,36),
+                      restore ? 0xe7a7 : FULL,15,restore ? L"Вернуть исходник" : L"Апскейл видео",true);
         }
     }
     int space=left-168-scale-(compact ? (small ? 191 : 232) : 150);
@@ -949,9 +953,11 @@ static void playlist_view(Library *ui,int bottom)
     WdItem *item=wd_find_item(ui,selected->asset);
     int cover=panel.h>450 ? 160 : 122;
     swprintf(label,WD_LEN(label),L"Шаг %d из %u",idx+1,info->count);
+    bool restore=item && item->kind==WD_VIDEO && item->original>0;
     bool can_scale=item && item->kind==WD_VIDEO && !item->missing;
-    wd_text(c,BOX(side+18,y+9,can_scale ? 136 : 280,38),label,16,WD_BOLD,WD_LEFT,p.ink);
-    if (can_scale) scale_link(ui,BOX(side+160,y+14,140,28));
+    int link=restore ? 160 : can_scale ? 140 : 0;
+    wd_text(c,BOX(side+18,y+9,link ? 276-link : 280,38),label,16,WD_BOLD,WD_LEFT,p.ink);
+    if (link) scale_link(ui,BOX(side+300-link,y+14,link,28),restore);
     picture(ui,selected->asset,BOX(side+16,y+55,284,cover),10);
     int below=y+cover+66;
     wd_text(c,BOX(side+17,below,283,29),item ? wd_title(item,title) : L"Файл недоступен",

@@ -64,6 +64,24 @@ try {
     if ((Read-ScaleAudio $inputFile) -ne (Read-ScaleAudio $master.path)) {throw 'AAC packets changed'}
     & "$PSScriptRoot/test-aac-packets.ps1" $inputFile $master.path
     $when=(Get-Item -LiteralPath $master.path).LastWriteTimeUtc
+    $item=Invoke-ScaleCommand list | Where-Object id -eq $master.id
+    if ($item.original -ne $id) {throw 'Missing source link'}
+    $list=(Invoke-ScaleCommand playlist create 'Оригинал и копия' daily).id
+    Invoke-ScaleCommand playlist add $list $master.id 5 cover 06:00 | Out-Null
+    $old=Invoke-ScaleCommand playlist add $list $master.id 37 contain 19:45
+    Test-ScaleRefusal playlist restore $list 0
+    Test-ScaleRefusal playlist restore $list 3
+    $reply=Invoke-ScaleCommand playlist restore $list 2
+    if ($reply.asset -ne $id -or $reply.revision -ne $old.revision+1) {throw 'Unexpected restore reply'}
+    Test-ScaleRefusal playlist restore $list 2
+    $check=Invoke-ScaleCommand playlist show $list
+    $step=$check.steps[1]
+    if ($check.steps[0].asset -ne $master.id -or $step.asset -ne $id -or $step.seconds -ne 37 -or
+        $step.at -ne '19:45' -or $step.fit -ne 'contain' -or $check.revision -ne $reply.revision) {
+        throw 'Restore changed a different step or lost its settings'
+    }
+    Invoke-ScaleCommand playlist delete $list | Out-Null
+    Write-Output 'Restore original by playlist position preserves fit, time, duration and other occurrences'
     $cached=Invoke-ScaleCommand upscale $id 720 balanced
     if (!$cached.cached -or $cached.frames -or $cached.id -ne $master.id -or $cached.path -ne $master.path -or
         (Get-Item -LiteralPath $master.path).LastWriteTimeUtc -ne $when) {throw 'Rendered twice'}
@@ -84,6 +102,8 @@ try {
     $master=Invoke-ScaleCommand upscale $id 720
     if (!$master.cached -or $master.frames -or $master.path -ne $cached.path -or
         (Get-Item -LiteralPath $master.path).LastWriteTimeUtc -ne $when) {throw 'Could not re-index MP4'}
+    $item=Invoke-ScaleCommand list | Where-Object id -eq $master.id
+    if (!$item -or $item.original) {throw 'Guessed a source for an unindexed file'}
     Write-Output 'Indexed hit required no decoder, changed file rejected, removed card re-probed'
     Test-ScaleRefusal upscale $id 2x sharp $inputFile
     Test-ScaleRefusal upscale $id 2x sharp $master.path
@@ -94,6 +114,8 @@ try {
     if ($LASTEXITCODE) {throw 'Cannot rotate source'}
     $rotated=(Invoke-ScaleCommand add $portrait).id
     $vertical=Invoke-ScaleCommand upscale $rotated 1080 sharp "$dir/Вертикально.mp4"
+    $item=Invoke-ScaleCommand list | Where-Object id -eq $vertical.id
+    if ($item.original -ne $rotated) {throw 'Missing source for Save As'}
     Test-ScaleVideo $vertical 1080 1920 48 $false
     $compare=& ffmpeg.exe -nostdin -i $vertical.path -i $portrait -filter_complex `
         '[1:v]scale=1080:1920[ref];[0:v][ref]ssim=shortest=1' -f null - 2>&1 | ForEach-Object {"$_"}

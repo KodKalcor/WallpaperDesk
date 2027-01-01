@@ -122,6 +122,20 @@ static const char sync_hidden[]=
     "CHECK(sync_hidden IN (0,1));"
     "PRAGMA user_version=9;";
 
+// A render always refers to an earlier library entry. Clearing its parent
+// must never delete the rendered video or change a playlist assignment.
+static const char renders[]=
+    "ALTER TABLE catalog ADD COLUMN original INTEGER REFERENCES catalog(id) ON DELETE SET NULL "
+    "CHECK(original>0 AND original<id);"
+    "CREATE INDEX catalog_original ON catalog(original) WHERE original IS NOT NULL;"
+    "CREATE TRIGGER forget_render AFTER UPDATE OF identity,size,modified,kind ON catalog "
+    "WHEN OLD.identity<>NEW.identity OR OLD.size<>NEW.size OR OLD.modified<>NEW.modified OR OLD.kind<>NEW.kind "
+    "BEGIN "
+    "UPDATE catalog SET original=NULL WHERE id=NEW.id AND original IS NOT NULL;"
+    "UPDATE catalog SET original=NULL WHERE original=NEW.id;"
+    "END;"
+    "PRAGMA user_version=10;";
+
 static bool exec(WdStore *db,const char *sql)
 {
     return sqlite3_exec(db,sql,nullptr,nullptr,nullptr)==SQLITE_OK;
@@ -160,7 +174,7 @@ static int schema_version(WdStore *db)
     return version;
 }
 
-enum { LATEST_SCHEMA=9 };
+enum { LATEST_SCHEMA=10 };
 
 static bool migrate(WdStore *db,int version,HRESULT *result)
 {
@@ -186,7 +200,7 @@ static bool migrate(WdStore *db,int version,HRESULT *result)
         (version>=3 || exec(db,playlists)) && (version>=4 || exec(db,layouts)) &&
         (version>=5 || exec(db,controls)) && (version>=6 || exec(db,events)) &&
         (version>=7 || exec(db,release_delay)) && (version>=8 || exec(db,transitions)) &&
-        (version>=9 || exec(db,sync_hidden)) &&
+        (version>=9 || exec(db,sync_hidden)) && (version>=10 || exec(db,renders)) &&
         (version==LATEST_SCHEMA || wd_store_check(db,LATEST_SCHEMA)) && exec(db,"COMMIT");
     if (!ok) exec(db,"ROLLBACK");
     return ok;
@@ -251,7 +265,8 @@ HRESULT wd_store_lookup(WdStore *db,const WdStamp *stamp,int64_t *id)
     return hr;
 }
 
-HRESULT wd_store_add(WdStore *db,WdSource *s,const WdPoster *p,int64_t replace)
+static HRESULT add(WdStore *db,WdSource *s,const WdPoster *p,int64_t replace,
+                   int64_t original,const WdStamp *stamp)
 {
     if (!p || !p->size || p->size>WD_POSTER_BYTES || !s->path[0] || !s->stamp.bytes ||
         !wd_valid_bitmap((unsigned)s->width,(unsigned)s->height)) return E_INVALIDARG;
@@ -261,6 +276,9 @@ HRESULT wd_store_add(WdStore *db,WdSource *s,const WdPoster *p,int64_t replace)
     HRESULT hr=WD_E_STORE;
     sqlite3_stmt *q=prepare(db,replace ?
         "UPDATE catalog SET path=?,identity=?,size=?,modified=?,kind=?,width=?,height=?,duration=?,fps=? WHERE id=?" :
+        original ?
+        "INSERT INTO catalog(path,identity,size,modified,kind,width,height,duration,fps,original)"
+        " VALUES(?,?,?,?,?,?,?,?,?,(SELECT id FROM catalog WHERE id=? AND identity=? AND size=? AND modified=? AND kind=1))" :
         "INSERT INTO catalog(path,identity,size,modified,kind,width,height,duration,fps) VALUES(?,?,?,?,?,?,?,?,?)");
     if (!q) goto done;
     sqlite3_bind_text16(q,1,s->path,-1,SQLITE_STATIC);
@@ -273,6 +291,14 @@ HRESULT wd_store_add(WdStore *db,WdSource *s,const WdPoster *p,int64_t replace)
     sqlite3_bind_int64(q,8,s->duration);
     sqlite3_bind_int(q,9,s->fps1000);
     if (replace) sqlite3_bind_int64(q,10,replace);
+    if (original) {
+        // The user can remove or relink the input during a long export.
+        // In that case keep the MP4 but leave its source unset.
+        sqlite3_bind_int64(q,10,original);
+        sqlite3_bind_blob(q,11,stamp,24,SQLITE_STATIC);
+        sqlite3_bind_int64(q,12,(int64_t)stamp->bytes);
+        sqlite3_bind_int64(q,13,(int64_t)stamp->modified);
+    }
     int rc=step(q);
     if (rc==SQLITE_CONSTRAINT) {
         int64_t id=0;
@@ -298,6 +324,18 @@ done:
     return hr;
 }
 
+HRESULT wd_store_add(WdStore *db,WdSource *s,const WdPoster *p,int64_t replace)
+{
+    return add(db,s,p,replace,0,nullptr);
+}
+
+HRESULT wd_store_add_render(WdStore *db,WdSource *copy,const WdPoster *poster,
+                            int64_t original,const WdStamp *stamp)
+{
+    if (original<=0 || !stamp || copy->kind!=WD_VIDEO) return E_INVALIDARG;
+    return add(db,copy,poster,0,original,stamp);
+}
+
 static bool item(sqlite3_stmt *q,WdItem *out)
 {
     const void *key=sqlite3_column_blob(q,2);
@@ -307,14 +345,15 @@ static bool item(sqlite3_stmt *q,WdItem *out)
     *out=(WdItem){.id=sqlite3_column_int64(q,0),.path=_wcsdup(path),
         .kind=(WdKind)sqlite3_column_int(q,5),.width=sqlite3_column_int(q,6),
         .height=sqlite3_column_int(q,7),.duration=sqlite3_column_int64(q,8),
-        .fps1000=sqlite3_column_int(q,9),.favorite=sqlite3_column_int(q,10)!=0};
+        .fps1000=sqlite3_column_int(q,9),.favorite=sqlite3_column_int(q,10)!=0,
+        .original=sqlite3_column_int64(q,11)};
     memcpy(&out->stamp,key,24);
     out->stamp.bytes=(uint64_t)sqlite3_column_int64(q,3);
     out->stamp.modified=(uint64_t)sqlite3_column_int64(q,4);
     return out->path!=nullptr;
 }
 
-#define SELECT_ITEM "SELECT id,path,identity,size,modified,kind,width,height,duration,fps,favorite FROM catalog "
+#define SELECT_ITEM "SELECT id,path,identity,size,modified,kind,width,height,duration,fps,favorite,original FROM catalog "
 HRESULT wd_store_get(WdStore *db,int64_t id,WdSource *s)
 {
     sqlite3_stmt *q=prepare(db,SELECT_ITEM "WHERE id=?");
@@ -336,6 +375,19 @@ HRESULT wd_store_get(WdStore *db,int64_t id,WdSource *s)
     }
     sqlite3_finalize(q);
     return hr;
+}
+
+HRESULT wd_store_original(WdStore *db,int64_t copy,int64_t *original)
+{
+    *original=0;
+    sqlite3_stmt *q=prepare(db,"SELECT original FROM catalog WHERE id=? AND kind=1");
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_int64(q,1,copy);
+    int rc=step(q);
+    if (rc==SQLITE_ROW) *original=sqlite3_column_int64(q,0);
+    sqlite3_finalize(q);
+    if (rc!=SQLITE_ROW && rc!=SQLITE_DONE) return WD_E_STORE;
+    return *original>0 ? S_OK : WD_E_LIST;
 }
 
 HRESULT wd_store_catalog(WdStore *db,WdCatalog *catalog)

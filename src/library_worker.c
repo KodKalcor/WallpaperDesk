@@ -142,6 +142,9 @@ static HRESULT edit_list(WdStore *db,Task *job,HANDLE cancel)
     } else if (job->type==JOB_LIST_SAVE) {
         hr=wd_list_save(db,list);
         if (SUCCEEDED(hr)) id=list->info.id;
+    } else if (job->type==JOB_LIST_RESTORE) {
+        hr=wd_list_restore(db,list,job->step,job->id);
+        id=list->info.id;
     } else if (job->type==JOB_LIST_DELETE) {
         hr=wd_list_delete(db,list->info.id,list->info.revision);
         if (SUCCEEDED(hr)) id=0;

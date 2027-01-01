@@ -10,7 +10,7 @@ typedef struct {
 } WdAssignment;
 
 typedef struct {
-    int64_t id, duration;
+    int64_t id, duration, original;
     WdStamp stamp;
     WCHAR *path;
     WdKind kind;
@@ -72,13 +72,17 @@ HRESULT wd_lists(WdStore *db,WdLists *out);
 void wd_lists_free(WdLists *out);
 HRESULT wd_list_load(WdStore *db,int64_t id,WdPlaylist *list);
 HRESULT wd_list_save(WdStore *db,WdPlaylist *list);
+HRESULT wd_list_restore(WdStore *db,const WdPlaylist *list,unsigned index,int64_t original);
 HRESULT wd_list_delete(WdStore *db,int64_t id,int64_t revision);
 HRESULT wd_list_play(WdStore *db,const WCHAR *key,WdAssignment a,WdPlayback playing);
 WdPlayback wd_list_playing(WdStore *db,const WCHAR *key);
 void wd_store_close(WdStore *db);
 HRESULT wd_store_add(WdStore *db, WdSource *src, const WdPoster *poster, int64_t replace);
+HRESULT wd_store_add_render(WdStore *db,WdSource *copy,const WdPoster *poster,
+                            int64_t original,const WdStamp *stamp);
 HRESULT wd_store_lookup(WdStore *db, const WdStamp *stamp, int64_t *id);
 HRESULT wd_store_get(WdStore *db, int64_t id, WdSource *src);
+HRESULT wd_store_original(WdStore *db,int64_t copy,int64_t *original);
 HRESULT wd_store_poster(WdStore *db, int64_t id, WdImage *image);
 HRESULT wd_store_catalog(WdStore *db, WdCatalog *catalog);
 void wd_catalog_free(WdCatalog *catalog);

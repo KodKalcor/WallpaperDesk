@@ -179,6 +179,59 @@ HRESULT wd_list_save(WdStore *db,WdPlaylist *list)
     return hr;
 }
 
+// The file check can block on storage. Do it on the library worker before
+// taking the write lock, then verify both catalog and step inside the write.
+static HRESULT restore_step(WdStore *db,const WdPlaylist *list,unsigned index,const WdSource *src)
+{
+    sqlite3_stmt *q=prepare(db,"UPDATE step SET asset=?1 WHERE playlist=?2 AND ordinal=?3 AND asset=?4"
+                              " AND EXISTS(SELECT 1 FROM catalog c JOIN catalog o ON c.original=o.id"
+                              " WHERE c.id=?4 AND o.id=?1 AND c.kind=1 AND o.kind=1 AND o.path=?5"
+                              " AND o.identity=?6 AND o.size=?7 AND o.modified=?8)");
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_int64(q,1,src->id);
+    sqlite3_bind_int64(q,2,list->info.id);
+    sqlite3_bind_int(q,3,(int)index);
+    sqlite3_bind_int64(q,4,list->steps[index].asset);
+    sqlite3_bind_text16(q,5,src->path,-1,SQLITE_STATIC);
+    sqlite3_bind_blob(q,6,&src->stamp,24,SQLITE_STATIC);
+    sqlite3_bind_int64(q,7,(int64_t)src->stamp.bytes);
+    sqlite3_bind_int64(q,8,(int64_t)src->stamp.modified);
+    int rc=sqlite3_step(q);
+    sqlite3_finalize(q);
+    if (rc!=SQLITE_DONE) return WD_E_STORE;
+    if (sqlite3_changes(db)!=1) return WD_E_STALE;
+    q=prepare(db,"UPDATE playlist SET revision=revision+1 WHERE id=? AND revision=?");
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_int64(q,1,list->info.id);
+    sqlite3_bind_int64(q,2,list->info.revision);
+    rc=sqlite3_step(q);
+    sqlite3_finalize(q);
+    if (rc!=SQLITE_DONE) return WD_E_STORE;
+    return sqlite3_changes(db)==1 ? S_OK : WD_E_STALE;
+}
+
+HRESULT wd_list_restore(WdStore *db,const WdPlaylist *list,unsigned index,int64_t original)
+{
+    if (original<=0 || !list || list->info.id<=0 || list->info.revision<=0 ||
+        list->info.revision==INT64_MAX || index>=list->info.count || index>=WD_STEPS ||
+        list->steps[index].asset==original) return E_INVALIDARG;
+    WdSource *src=calloc(1,sizeof(*src));
+    if (!src) return E_OUTOFMEMORY;
+    HRESULT hr=wd_store_get(db,original,src);
+    if (SUCCEEDED(hr) && src->kind!=WD_VIDEO) hr=WD_E_STALE;
+    if (SUCCEEDED(hr)) {
+        bool busy=false;
+        HANDLE file=wd_hold_source(src,&busy);
+        if (file==INVALID_HANDLE_VALUE) hr=busy ? WD_E_BUSY : WD_E_MOVED;
+        else {
+            hr=execute(db,"BEGIN IMMEDIATE") ? finish(db,restore_step(db,list,index,src)) : WD_E_STORE;
+            CloseHandle(file);
+        }
+    }
+    free(src);
+    return hr;
+}
+
 HRESULT wd_list_delete(WdStore *db,int64_t id,int64_t revision)
 {
     sqlite3_stmt *q=prepare(db,"DELETE FROM playlist WHERE id=? AND revision=?");

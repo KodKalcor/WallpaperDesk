@@ -30,6 +30,7 @@ static int usage(int error)
           "  wdctl playlist add ID ASSET [SECONDS [FIT [HH:MM]]]\n"
           "  wdctl playlist edit ID POSITION SECONDS [FIT [HH:MM]]\n"
           "  wdctl playlist move ID FROM TO | remove ID POSITION\n"
+          "  wdctl playlist restore ID POSITION\n"
           "  wdctl playlist play SCREEN ID | stop SCREEN\n"
           "  wdctl pause | auto | unload\n"
           "  wdctl gpu [WIDTH HEIGHT] | config gpu display|power|speed\n"
@@ -208,6 +209,7 @@ static int catalog(int argc,WCHAR **args)
                 printf("{\"id\":%lld,\"kind\":\"%s\",\"favorite\":%d,\"name\":",
                        v->id,v->kind==WD_VIDEO ? "video" : "photo",v->favorite);
                 string(wd_basename(v->path));
+                if (v->original>0) printf(",\"original\":%lld",v->original);
                 putchar('}');
             }
             puts("]");
@@ -316,6 +318,16 @@ static int playlist(WdStore *db,int argc,WCHAR **args)
         }
         if (argc<5) return usage(2);
         int64_t n=number(args[4]);
+        if (!wcscmp(op,L"restore") && argc==5 && n>0 && n<=info->count) {
+            int64_t original=0;
+            hr=wd_store_original(db,list.steps[n-1].asset,&original);
+            if (SUCCEEDED(hr)) hr=wd_list_restore(db,&list,(unsigned)n-1,original);
+            if (FAILED(hr)) return error_code(hr);
+            info->revision++;
+            putchar('{'); print_info(info); printf(",\"asset\":%lld}\n",original);
+            wd_call((WdCommand){.op=WD_REFRESH},nullptr);
+            return 0;
+        }
         if (!wcscmp(op,L"rename") && argc==5) {
             if (!wd_copy(info->name,WD_SET_NAME,args[4])) return usage(2);
         } else if (!wcscmp(op,L"mode") && argc==5) {

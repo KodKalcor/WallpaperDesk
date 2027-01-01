@@ -124,6 +124,43 @@ static double cpu(HANDLE p)
             (((uint64_t)kernel.dwHighDateTime<<32)|kernel.dwLowDateTime))/1e4;
 }
 
+static bool attach_library(HANDLE job,HANDLE *ui)
+{
+    window=nullptr;
+    uint64_t deadline=GetTickCount64()+6000;
+    while (GetTickCount64()<deadline) {
+        HWND w=nullptr;
+        while ((w=FindWindowExW(nullptr,w,WD_LIBRARY,nullptr))) {
+            DWORD pid;
+            if (!GetWindowThreadProcessId(w,&pid)) continue;
+            HANDLE candidate=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ|SYNCHRONIZE,FALSE,pid);
+            BOOL ours=FALSE;
+            if (candidate && IsProcessInJob(candidate,job,&ours) && ours) {
+                *ui=candidate;
+                window=w;
+                return true;
+            }
+            if (candidate) CloseHandle(candidate);
+        }
+        Sleep(10);
+    }
+    return false;
+}
+
+static bool reopen(HANDLE job,HANDLE *controller,HANDLE *ui)
+{
+    WdStatus state={};
+    if (!PostMessageW(window,WM_CLOSE,0,0) || WaitForSingleObject(*ui,3000)!=WAIT_OBJECT_0 ||
+        FAILED(wd_call((WdCommand){.op=WD_QUIT},nullptr)) ||
+        WaitForSingleObject(*controller,3000)!=WAIT_OBJECT_0) return false;
+    CloseHandle(*ui);
+    CloseHandle(*controller);
+    *ui=*controller=nullptr;
+    return wd_spawn(L"WallpaperDesk.exe",L"--tray",job,nullptr,0,controller) &&
+        status(&state,0,30,WD_AUTO) && state.pid==GetProcessId(*controller) &&
+        SUCCEEDED(wd_call((WdCommand){.op=WD_OPEN},nullptr)) && attach_library(job,ui);
+}
+
 // The shell dialog can take focus, so run this optional test on a separate
 // desktop. It is never switched to the input desktop.
 static int dialog_desktop(const WCHAR *movie)
@@ -202,6 +239,11 @@ static bool custom_export(const WCHAR *dir,WdStore *db,const WdSource *cached)
     CHECK(invoke(L"Открыть в библиотеке") && wait_button(L"Свежая копия"));
     CHECK(wd_store_get(db,4,result)==S_OK && !wcscmp(path,result->path) &&
           result->width==1280 && result->height==720 && result->kind==WD_VIDEO);
+    WdCatalog catalog={};
+    CHECK(wd_store_catalog(db,&catalog)==S_OK);
+    bool linked=catalog.count==4 && catalog.items[0].id==4 && catalog.items[0].original==2;
+    wd_catalog_free(&catalog);
+    CHECK(linked);
     CHECK(!wd_changed(cached) && !wd_changed(result) && DeleteFileW(path) && RemoveDirectoryW(folder));
     CHECK(wd_store_get(db,2,result)==S_OK && !wd_changed(result));
     puts("Save As dialog: suggested name, cancel, collision, cache and fresh MP4 OK");
@@ -213,7 +255,8 @@ cleanup:
 
 // Optional 640x360 movie. Exercise the real asynchronous encoder through
 // the same button proxies used by keyboard and screen-reader navigation.
-static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE job,bool save_as)
+static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE job,bool save_as,
+                        HANDLE *controller,HANDLE *ui)
 {
     bool ok=false;
     WdSource *src=calloc(1,sizeof(*src)),*out=calloc(1,sizeof(*out));
@@ -292,6 +335,33 @@ static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE jo
           list.steps[1].fit==WD_CONTAIN && list.steps[2].asset==2 && list.steps[2].fit==WD_STRETCH);
     CHECK(status(&state,0,30,WD_AUTO) && invoke(L"Библиотека"));
     puts("A selected playlist step can use the copy and keeps schedule, duration, fit and newer edits");
+    // Both application processes restart. The only persisted association
+    // between the two movie IDs is the one written at render time.
+    CHECK(reopen(job,controller,ui));
+    CHECK(invoke(L"Плейлисты") && invoke(L"Шаг 2. Движение · 1280×720 · чётко") &&
+          wait_button(L"Вернуть исходник"));
+    // A concurrent edit of a different step makes this view obsolete.
+    // Its title becomes a visible barrier for the refreshed revision.
+    list.steps[0].asset=3;
+    list.steps[1].seconds=37;
+    CHECK(wd_list_save(db,&list)==S_OK);
+    int64_t revision=list.info.revision;
+    CHECK(invoke(L"Вернуть исходник") && wait_button(L"Шаг 1. Движение · 1280×720 · чётко"));
+    CHECK(wd_list_load(db,1,&list)==S_OK && list.info.revision==revision && list.steps[1].asset==3);
+    RECT old;
+    CHECK(GetWindowRect(window,&old));
+    UINT flags=SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOZORDER;
+    CHECK(SetWindowPos(window,nullptr,0,0,MulDiv(530,(int)GetDpiForWindow(window),96),old.bottom-old.top,flags));
+    CHECK(invoke(L"Шаг 2. Движение · 1280×720 · чётко") && invoke(L"Вернуть исходник"));
+    CHECK(wait_button(L"Шаг 2. Движение") && wait_button(L"Апскейл видео"));
+    CHECK(wd_list_load(db,1,&list)==S_OK && list.info.revision==revision+1 &&
+          list.info.mode==WD_DAILY && list.info.count==3 && list.steps[0].asset==3 &&
+          list.steps[1].asset==2 && list.steps[1].seconds==37 && list.steps[1].minute==1050 &&
+          list.steps[1].fit==WD_CONTAIN && list.steps[2].asset==2 && list.steps[2].fit==WD_STRETCH);
+    CHECK(SetWindowPos(window,nullptr,0,0,old.right-old.left,old.bottom-old.top,flags));
+    CHECK(!wd_changed(out) && !wd_changed(src) && !button(L"Вернуть исходник"));
+    CHECK(status(&state,0,30,WD_AUTO) && invoke(L"Библиотека"));
+    puts("Restart, stale restore refusal, narrow toolbar, original and both unaffected steps OK");
     size_t n=wcslen(dir);
     CHECK(!wcsncmp(out->path,dir,n) && !wcsncmp(out->path+n,L"\\Upscaled\\v1-",13));
     if (save_as) CHECK(custom_export(dir,db,out));
@@ -358,24 +428,7 @@ int wmain(int argc,WCHAR **argv)
     CHECK(snapshot.manual==WD_PAUSE);
     CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_GLOBAL,.manual=WD_AUTO},&snapshot)));
     CHECK(snapshot.manual==WD_AUTO);
-    uint64_t title_deadline=GetTickCount64()+6000;
-    while (!window && GetTickCount64()<title_deadline) {
-        HWND w=nullptr;
-        while ((w=FindWindowExW(nullptr,w,WD_LIBRARY,nullptr))) {
-            DWORD pid;
-            if (!GetWindowThreadProcessId(w,&pid)) continue;
-            HANDLE candidate=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ|SYNCHRONIZE,FALSE,pid);
-            BOOL ours=FALSE;
-            if (candidate && IsProcessInJob(candidate,job,&ours) && ours) {
-                ui=candidate;
-                window=w;
-                break;
-            }
-            if (candidate) CloseHandle(candidate);
-        }
-        if (!window) Sleep(10);
-    }
-    CHECK(window && ui && wait_button(L"Тихий океан"));
+    CHECK(attach_library(job,&ui) && wait_button(L"Тихий океан"));
     printf("open accepted %.1f ms, open to title %.1f ms\n",accepted,(wd_clock()-start)/1e4);
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION members={};
     CHECK(QueryInformationJobObject(job,JobObjectBasicAccountingInformation,&members,sizeof(members),nullptr));
@@ -542,7 +595,7 @@ int wmain(int argc,WCHAR **argv)
     CHECK(invoke(L"Библиотека") && wait_button(L"Применить к группе"));
     CHECK(invoke(L"Снять обои с группы") && status(&snapshot,0,30,WD_AUTO));
     CHECK(!snapshot.screen[1].asset.id && !snapshot.screen[2].asset.id);
-    if (save_as || argc==2) CHECK(scale_movie(argv[argc-1],dir,db,job,save_as));
+    if (save_as || argc==2) CHECK(scale_movie(argv[argc-1],dir,db,job,save_as,&controller,&ui));
     Sleep(200);
     double start_cpu=cpu(ui);
     Sleep(800);

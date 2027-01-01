@@ -617,6 +617,7 @@ static void key_help(Library *ui)
         .pszMainInstruction=L"Клавиши управления",.pszMainIcon=MAKEINTRESOURCEW(101),
         .pszContent=L"Ctrl+O    Добавить файлы\nCtrl+F    Поиск\nCtrl+L    Плейлисты\nCtrl+M    Экраны\n"
             L"Ctrl+R    Правила приложений\nCtrl+K    Горячие клавиши\nПробел    Предпросмотр\n"
+            L"Ctrl+U    Апскейл видео\nCtrl+Shift+U    Вернуть исходник в шаг\n"
             L"Enter    Применить обои\nF    Избранное\nDel    Убрать из библиотеки\n"
             L"Ctrl+P    Общая пауза\nF1    О программе\nF5    Обновить текущий раздел\n\n"
             L"Закрытие окна оставляет значок в трее.\nДля завершения выберите «Выйти из WallpaperDesk»."};

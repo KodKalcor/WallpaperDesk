@@ -186,6 +186,7 @@ HRESULT wd_scale_run(WdScaleWork *w,WdStore *db)
     hr=prepare_path(w,e);
     if (FAILED(hr)) goto done;
     int64_t duration=e->source.duration;
+    WdStamp original=e->source.stamp;
     if (w->cancel) { hr=HRESULT_FROM_WIN32(ERROR_CANCELLED); goto done; }
     if (w->cached) {
         hr=indexed_copy(db,w->destination,out);
@@ -224,7 +225,10 @@ HRESULT wd_scale_run(WdScaleWork *w,WdStore *db)
         wd_copy(out->path,WD_PATH,w->destination);
         if (wd_changed(out)) { hr=WD_E_MOVED; goto done; }
     }
-    if (!indexed) hr=wd_store_add(db,out,poster,0);
+    // Only attach provenance to a file produced by this job. An unindexed
+    // cache hit could be an older movie or a replacement with the same name.
+    if (!indexed) hr=w->cached ? wd_store_add(db,out,poster,0) :
+        wd_store_add_render(db,out,poster,w->source,&original);
     if (hr==WD_E_DUPLICATE) hr=S_OK;
     if (SUCCEEDED(hr)) {
         w->output=out->id;
