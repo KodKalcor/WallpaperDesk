@@ -2,6 +2,7 @@ package io.github.kodkalcor.wallpaperdesk;
 
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
+import android.graphics.Bitmap;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.system.ErrnoException;
@@ -9,9 +10,14 @@ import android.system.Os;
 import java.io.File;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 // One foreground request. Use a single pinned, seekable descriptor for the
 // fingerprint and both tracks, including the offset of an uncompressed asset.
@@ -21,6 +27,7 @@ final class ScaleJob {
     static final String[] DETAILS = {"Мягко", "Баланс", "Чётко"};
     static final long LIMIT = (1L << 32) - 1;
     private static final AtomicBoolean BUSY = new AtomicBoolean();
+    private static final Pattern PART = Pattern.compile("\\.render--?[0-9]{1,20}\\.part");
     volatile boolean cancelled;
     volatile int progress;
     volatile String stage = "Проверка видео";
@@ -58,6 +65,51 @@ final class ScaleJob {
             }
             return options;
         } catch (RuntimeException e) { throw new IOException("Не удалось проверить форматы устройства", e); }
+    }
+
+    static final class Frame {
+        final Bitmap left, right;
+        final int rotation;
+        final long timeUs;
+
+        Frame(int w, int h, int angle, long timestamp) {
+            left = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            right = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            left.setDensity(Bitmap.DENSITY_NONE);
+            right.setDensity(Bitmap.DENSITY_NONE);
+            rotation = angle;
+            timeUs = timestamp;
+        }
+    }
+
+    // Keep comparison out of the export cache. Opening a frame never needs
+    // a file digest, an encoder, a muxer or a temporary MP4.
+    Frame preview(Context app, Show.Step source, int target, int detail, int sample) throws IOException {
+        if (!source.video || target < 0 || target >= TARGETS.length || detail < 0 ||
+                detail >= DETAILS.length || sample < 0 || sample > 2)
+            throw new IOException("Выберите видео, размер и момент");
+        check();
+        if (!BUSY.compareAndSet(false, true)) throw new IOException("Дождитесь завершения предыдущей обработки");
+        long plan = 0;
+        try (AssetFileDescriptor fd = source.descriptor(app); ScaleCodec codec = new ScaleCodec()) {
+            codec.read(fd);
+            check();
+            int[] size = new int[4];
+            plan = Native.scaleOpen(codec.w, codec.h, target, detail, size);
+            if (plan == 0) throw new IOException("Выберите размер больше исходного в пределах 4K");
+            width = size[0];
+            height = size[1];
+            Frame frame = codec.preview(this, plan, sample, size[2], size[3]);
+            check();
+            return frame;
+        } catch (OutOfMemoryError problem) {
+            throw new IOException("Для сравнения не хватает памяти. Выберите меньший размер.", problem);
+        } catch (RuntimeException problem) {
+            throw new IOException("Не удалось получить кадр из этого видео", problem);
+        } finally {
+            Native.scaleClose(plan);
+            BUSY.set(false);
+        }
     }
 
     private String fingerprint(AssetFileDescriptor fd, int detail) throws IOException, ErrnoException {
@@ -111,6 +163,21 @@ final class ScaleJob {
         } finally { reader.release(); }
     }
 
+    // Only the foreground exporter writes to this app-private directory.
+    // Android can kill the process without running finally. Hold BUSY while
+    // reclaiming earlier work, including any temporary link left after a
+    // successful publish. Never descend into folders or follow symlinks.
+    private void reclaim(File folder) throws IOException {
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(folder.toPath(), ".render-*.part")) {
+            for (Path path : entries) {
+                check();
+                if (PART.matcher(path.getFileName().toString()).matches() &&
+                        Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+                    Files.deleteIfExists(path);
+            }
+        }
+    }
+
     Show.Step run(Context app, Show.Step source, int target, int detail) throws IOException {
         if (!source.video || target < 0 || target >= TARGETS.length || detail < 0 || detail >= DETAILS.length)
             throw new IOException("Выберите видео и настройки");
@@ -131,6 +198,7 @@ final class ScaleJob {
             if (!folder.isDirectory() && !folder.mkdirs() && !folder.isDirectory())
                 throw new IOException("Нет доступа к папке для копий");
             check();
+            reclaim(folder);
             cached = result.exists();
             if (cached) verify(result, codec);
             else {
@@ -161,9 +229,12 @@ final class ScaleJob {
         } catch (ErrnoException | RuntimeException e) {
             throw new IOException("Проверьте доступ к файлу и поддержку кодека на устройстве", e);
         } finally {
-            if (temp != null) temp.delete();
-            Native.scaleClose(plan);
-            BUSY.set(false);
+            try {
+                if (temp != null) Files.deleteIfExists(temp.toPath());
+            } finally {
+                Native.scaleClose(plan);
+                BUSY.set(false);
+            }
         }
     }
 }

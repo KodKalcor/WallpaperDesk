@@ -1,5 +1,7 @@
 #include "upscale.h"
+#include "compare.h"
 #include <jni.h>
+#include <android/bitmap.h>
 #include <stdlib.h>
 
 #define ENTRY(name) Java_io_github_kodkalcor_wallpaperdesk_Native_##name
@@ -42,7 +44,8 @@ JNIEXPORT jlong JNICALL ENTRY(scaleOpen)(JNIEnv *env,jclass self,jint w,jint h,
 {
     (void)self;
     int x,y;
-    if (!dimensions || (*env)->GetArrayLength(env,dimensions)!=2 ||
+    jsize n=dimensions ? (*env)->GetArrayLength(env,dimensions) : 0;
+    if ((n!=2 && n!=4) ||
         !wd_scale_dimensions(w,h,(WdScaleTarget)target,&x,&y)) return 0;
     Scale *s=calloc(1,sizeof(*s));
     if (!s) return 0;
@@ -54,7 +57,8 @@ JNIEXPORT jlong JNICALL ENTRY(scaleOpen)(JNIEnv *env,jclass self,jint w,jint h,
         s->frame[i]=malloc(s->size[i]);
     }
     if (!s->filter || !s->frame[0] || !s->frame[1]) { clear(s); return 0; }
-    (*env)->SetIntArrayRegion(env,dimensions,0,2,(jint[]){x,y});
+    jint size[]={x,y,x<WD_PATCH_WIDTH ? x : WD_PATCH_WIDTH,y<WD_PATCH_HEIGHT ? y : WD_PATCH_HEIGHT};
+    (*env)->SetIntArrayRegion(env,dimensions,0,n,size);
     if ((*env)->ExceptionCheck(env)) { clear(s); return 0; }
     return (jlong)(intptr_t)s;
 }
@@ -89,6 +93,45 @@ JNIEXPORT jboolean JNICALL ENTRY(scaleFrame)(JNIEnv *env,jclass self,jlong handl
                                     s->width[0],s->frame[1],s->size[1])) return JNI_FALSE;
     s->filled=!output;
     return JNI_TRUE;
+}
+
+static bool bitmap(JNIEnv *env,jobject dest,const uint32_t *source,int w,int h)
+{
+    AndroidBitmapInfo info={};
+    void *base=nullptr;
+    if (!dest || AndroidBitmap_getInfo(env,dest,&info)!=ANDROID_BITMAP_RESULT_SUCCESS ||
+        info.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width!=(unsigned)w ||
+        info.height!=(unsigned)h || info.stride<info.width*4 || info.stride%4 ||
+        AndroidBitmap_lockPixels(env,dest,&base)!=ANDROID_BITMAP_RESULT_SUCCESS) return false;
+    if (base) for (int y=0;y<h;y++) {
+        uint32_t *out=(uint32_t *)((uint8_t *)base+(size_t)y*info.stride);
+        for (int x=0;x<w;x++) {
+            uint32_t pixel=*source++;
+            out[x]=(pixel&0xff00ff00u)|((pixel&0xffu)<<16)|((pixel>>16)&0xffu);
+        }
+    }
+    return AndroidBitmap_unlockPixels(env,dest)==ANDROID_BITMAP_RESULT_SUCCESS && base;
+}
+
+// The same decoded input and filtered output used by an export. No bitmap
+// is locked during decoding, scaling or colour conversion.
+JNIEXPORT jboolean JNICALL ENTRY(scaleCompare)(JNIEnv *env,jclass self,jlong handle,
+        jint matrix,jboolean full,jobject left,jobject right)
+{
+    (void)self;
+    Scale *s=(Scale *)(intptr_t)handle;
+    if (!s || !s->filled || (unsigned)matrix>WD_BT2020) return JNI_FALSE;
+    WdPixels views[2];
+    for (int i=0;i<2;i++) {
+        int w=s->width[i],h=s->height[i];
+        views[i]=(WdPixels){s->frame[i],s->frame[i]+w*h,(size_t)w,w,h};
+    }
+    WdComparison *pair=malloc(sizeof(*pair));
+    bool ok=pair && wd_compare_nv12(views,(WdMatrix)matrix,full,pair) &&
+        bitmap(env,left,pair->pixels[0],pair->width,pair->height) &&
+        bitmap(env,right,pair->pixels[1],pair->width,pair->height);
+    free(pair);
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL ENTRY(scaleClose)(JNIEnv *env,jclass self,jlong handle)

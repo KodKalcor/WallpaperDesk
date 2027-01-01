@@ -34,6 +34,8 @@ final class Native {
     static native long scaleOpen(int w, int h, int target, int detail, int[] dimensions);
     static native boolean scaleFrame(long handle, boolean output, java.nio.ByteBuffer y,
             java.nio.ByteBuffer u, java.nio.ByteBuffer v, int[] layout);
+    static native boolean scaleCompare(long handle, int matrix, boolean full,
+                                       android.graphics.Bitmap left, android.graphics.Bitmap right);
     static native void scaleClose(long handle);
 
     // Called only by the C23 catalog parser. Use the platform's RSA provider.

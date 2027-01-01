@@ -24,6 +24,7 @@ try {
     if ($clock -ne ($null -ne $archive.GetEntry('assets/examples/clock1.mp4'))) {throw 'Incomplete clock fixtures'}
 } finally { $archive.Dispose() }
 if ($SyncTest -and !$clock) {throw 'Build the test APK with tools/build-android.ps1 -ClockTest to check actual frames'}
+if ($ScaleTest -and !$clock) {throw 'Rebuild with tools/build-android.ps1 -ScaleTest to include marked preview frames'}
 if ($clock -and !$ScaleTest) {Write-Output 'Checking on-screen frame IDs and opacity'}
 if ($ScaleTest) {
     $dir=(New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot "../out/android/scale-$([Guid]::NewGuid())")).FullName
@@ -59,6 +60,14 @@ foreach ($target in $Abi) {
     $state
     if (!(($state -join ' ') -match 'WdSessionTest: PASS')) {throw "Test failed for $target"}
     if ($ScaleTest) {
+        foreach ($row in 0,1) {
+            $sample=0
+            foreach ($frame in 38,125,213) {
+                $expected="Comparison row $row sample $sample frames $frame / $frame stamp $($frame*40000)"
+                if (!($state -match [regex]::Escape($expected))) {throw "$target preview mismatch $expected"}
+                $sample++
+            }
+        }
         foreach ($name in 'scale','rotate') {
             $copy="$dir/$target-$name.mp4"
             Invoke-DeskTestDevice pull "/sdcard/Android/data/$package/files/$name-copy.mp4" "$copy"
@@ -76,6 +85,6 @@ foreach ($target in $Abi) {
             ffmpeg -v error -xerror -i $copy -f null -
             if ($LASTEXITCODE) {throw "$target $name decode"}
         }
-        Write-Output "$target 2x, 48 frames, zero start, 90 degree rotation, exact AAC, silent track, reuse and cancellation OK"
+        Write-Output "$target 6 marked previews, 2x, 48 frames, zero start, 90 degree rotation, exact AAC, silent track, reuse and cancellation OK"
     }
 }

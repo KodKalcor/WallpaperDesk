@@ -595,6 +595,111 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
+    private void compare(Show.Step source, int size, Spinner original, boolean fixed) {
+        if (processing != null) { message("Дождитесь остановки обработки"); return; }
+        LinearLayout form = group(false);
+        pad(form, 16, 8);
+        LinearLayout titles = group(true);
+        TextView right = text("После фильтра", 14, INK, true);
+        right.setGravity(Gravity.END);
+        actions(titles, text("До фильтра", 14, INK, true), right);
+        form.addView(titles);
+        form.addView(gap(), 1, dp(6));
+        SeekBar boundary = new SeekBar(this);
+        ScaleView picture = new ScaleView(this, boundary);
+        int height = getResources().getConfiguration().screenHeightDp;
+        form.addView(picture, FULL, dp(Math.max(144, Math.min(400, height * 2 / 5))));
+        form.addView(boundary, FULL, dp(44));
+        TextView state = text("Получаем кадр…", 13, DIM, false);
+        android.widget.CheckBox zoom = new android.widget.CheckBox(this);
+        zoom.setText("1:1");
+        zoom.setTextColor(INK);
+        zoom.setContentDescription("Показать фрагмент в натуральную величину");
+        zoom.setOnCheckedChangeListener((box, on) -> picture.naturalSize(on));
+        LinearLayout info = group(true);
+        info.addView(state, weight());
+        info.addView(zoom);
+        form.addView(info);
+        Spinner point = spinner(new String[]{"Начало · 15 %", "Середина · 50 %", "Конец · 85 %"});
+        Spinner detail = spinner(ScaleJob.DETAILS);
+        point.setSelection(1);
+        detail.setSelection(original.getSelectedItemPosition());
+        form.addView(point, FULL, AUTO);
+        form.addView(detail, FULL, AUTO);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Сравнение кадра")
+                .setView(scroll).setNegativeButton("Отмена", null)
+                .setPositiveButton("Готово", (d, i) -> {
+                    if (!fixed) original.setSelection(detail.getSelectedItemPosition());
+                }).create();
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnDismissListener(d -> {
+            if (processing != null) processing.cancelled = true;
+            picture.show(null);
+        });
+        dialog.show();
+        int width = getResources().getConfiguration().screenWidthDp;
+        if (width > 540 && dialog.getWindow() != null)
+            dialog.getWindow().setLayout(dp(Math.min(800, width - 32)), AUTO);
+        Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        class Request implements AdapterView.OnItemSelectedListener {
+            int last = -1, mode = -1;
+            @Override public void onNothingSelected(AdapterView<?> list) {}
+            @Override public void onItemSelected(AdapterView<?> list, View row, int i, long id) { start(); }
+            void start() {
+                int sample = point.getSelectedItemPosition(), sharpness = detail.getSelectedItemPosition();
+                if (processing != null || sample < 0 || sharpness < 0 || !dialog.isShowing() ||
+                        (last == sample && mode == sharpness)) return;
+                last = sample;
+                mode = sharpness;
+                ScaleJob job = new ScaleJob();
+                processing = job;
+                point.setEnabled(false);
+                detail.setEnabled(false);
+                zoom.setEnabled(false);
+                ok.setEnabled(false);
+                picture.show(null);
+                state.setText("Получаем кадр…");
+                state.setTextColor(DIM);
+                new Thread(() -> {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                    ScaleJob.Frame sampleFrame = null;
+                    String problem = null;
+                    try { sampleFrame = job.preview(getApplicationContext(), source, size, sharpness, sample); }
+                    catch (IOException e) { problem = e.getMessage(); }
+                    ScaleJob.Frame frame = sampleFrame;
+                    String error = problem;
+                    runOnUiThread(() -> {
+                        if (processing == job) processing = null;
+                        if (job.cancelled || isDestroyed() || !dialog.isShowing()) return;
+                        point.setEnabled(true);
+                        detail.setEnabled(!fixed);
+                        if (frame == null) {
+                            state.setTextColor(0xff9c302a);
+                            state.setText(error == null ? "Выберите другой момент видео" : error);
+                            return;
+                        }
+                        boolean turn = frame.rotation % 180 != 0;
+                        String wh = turn ? job.height + "×" + job.width : job.width + "×" + job.height;
+                        long seconds = frame.timeUs / 1000000;
+                        String pattern = width < 410 ? "%s  ·  %d:%02d,%03d  ·  До сжатия" :
+                                "%s   ·   %d:%02d,%03d   ·   До сжатия H.264";
+                        state.setText(String.format(java.util.Locale.getDefault(), pattern, wh,
+                                seconds / 60, seconds % 60, frame.timeUs / 1000 % 1000));
+                        picture.show(frame);
+                        zoom.setEnabled(true);
+                        ok.setEnabled(true);
+                    });
+                }, "WallpaperDesk video preview").start();
+            }
+        }
+        Request request = new Request();
+        point.setOnItemSelectedListener(request);
+        detail.setOnItemSelectedListener(request);
+        request.start();
+    }
+
     private void upscale(Show.Step source, java.util.function.Consumer<Show.Step> accept) {
         if (processing != null) { message("Дождитесь остановки обработки"); return; }
         LinearLayout form = group(false);
@@ -623,6 +728,10 @@ public final class MainActivity extends Activity {
         gauge.setVisibility(View.GONE);
         form.addView(gauge, FULL, dp(24));
         form.addView(gap(), 1, dp(10));
+        Button preview = button("Сравнить кадр", false, () -> {});
+        preview.setEnabled(false);
+        form.addView(preview, FULL, AUTO);
+        form.addView(gap(), 1, dp(7));
         Button action = button("Создать копию", true, () -> {});
         action.setEnabled(false);
         form.addView(action, FULL, AUTO);
@@ -634,6 +743,11 @@ public final class MainActivity extends Activity {
         dialog.setOnDismissListener(ignored -> { if (processing != null) processing.cancelled = true; });
         Show.Step[] ready = new Show.Step[1];
         ArrayList<Integer> available = new ArrayList<>();
+        preview.setOnClickListener(v -> {
+            int selection = target.getSelectedItemPosition();
+            if (selection >= 0 && selection < available.size())
+                compare(source, available.get(selection), detail, ready[0] != null);
+        });
         new Thread(() -> {
             ArrayList<String> labels = new ArrayList<>();
             ArrayList<Long> sizes = new ArrayList<>();
@@ -655,6 +769,7 @@ public final class MainActivity extends Activity {
                     note.setTextColor(0xff9c302a);
                     labels.add("Недоступно");
                     detail.setEnabled(false);
+                    preview.setVisibility(View.GONE);
                     action.setVisibility(View.GONE);
                 }
                 available.addAll(ids);
@@ -670,6 +785,7 @@ public final class MainActivity extends Activity {
                 });
                 target.setEnabled(!ids.isEmpty());
                 action.setEnabled(!ids.isEmpty());
+                preview.setEnabled(!ids.isEmpty());
             });
         }, "WallpaperDesk video capabilities").start();
         action.setOnClickListener(v -> {
@@ -678,10 +794,11 @@ public final class MainActivity extends Activity {
                 dialog.dismiss();
                 return;
             }
-            if (processing != null) return;
+            if (processing != null) { message("Дождитесь остановки обработки"); return; }
             int size = available.get(target.getSelectedItemPosition()), sharpness = detail.getSelectedItemPosition();
             ScaleJob job = new ScaleJob();
             processing = job;
+            preview.setEnabled(false);
             target.setEnabled(false);
             detail.setEnabled(false);
             gauge.setVisibility(View.VISIBLE);
@@ -710,6 +827,7 @@ public final class MainActivity extends Activity {
                     if (job.cancelled || isDestroyed() || !dialog.isShowing()) return;
                     gauge.setVisibility(View.GONE);
                     action.setVisibility(View.VISIBLE);
+                    preview.setEnabled(true);
                     if (copy == null) {
                         target.setEnabled(true);
                         detail.setEnabled(true);

@@ -1,6 +1,7 @@
 package io.github.kodkalcor.wallpaperdesk;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.content.res.AssetFileDescriptor;
 import android.media.MediaPlayer;
 import android.os.SystemClock;
@@ -76,8 +77,62 @@ final class ScaleTest {
                 + (SystemClock.elapsedRealtime() - start) + " ms");
     }
 
+    private static int marker(Bitmap frame, int row) {
+        int number = 0;
+        check(frame.getWidth() == 640 && frame.getHeight() == 360, "comparison size");
+        for (int k = 0; k < 10; k++) {
+            int x = k * 64 + 32, y = row == 0 ? 90 : 270;
+            int color = frame.getPixel(x, y), level = (color >> 8) & 255;
+            check((color >>> 24) == 255 && (level < 12 || level > 243), "marker contrast");
+            check((frame.getPixel(x, 359 - y) & 255) < 12, "second row black");
+            if (k == 0) check(level < 12, "black reference");
+            else if (k == 9) check(level > 243, "white reference");
+            else if (level > 243) number |= 1 << (k - 1);
+        }
+        return number;
+    }
+
+    private static void preview(Context app) throws Exception {
+        File folder = new File(app.getFilesDir(), "Upscaled");
+        String[] before = folder.list();
+        int[] expected = {38, 125, 213};
+        for (int row = 0; row < 2; row++) {
+            for (int i = 0; i < 3; i++) {
+                ScaleJob job = new ScaleJob();
+                ScaleJob.Frame frame = job.preview(app, input("clock" + row), 0, i, i);
+                int left = marker(frame.left, row), right = marker(frame.right, row);
+                Log.i("WdSessionTest", "Comparison row " + row + " sample " + i +
+                        " frames " + left + " / " + right + " stamp " + frame.timeUs);
+                check(left == expected[i] && right == left && frame.timeUs == left * 40000L, "preview time");
+                check(!job.cached && job.frames == 0 && !frame.left.sameAs(frame.right), "two different filters");
+            }
+        }
+        ScaleJob.Frame portrait = new ScaleJob().preview(app, input("rotate"), 2, 1, 1);
+        check(portrait.rotation % 180 == 90 && portrait.left.getWidth() == 1152 &&
+                portrait.right.getHeight() == 648 && !portrait.left.sameAs(portrait.right), "portrait crop");
+        ScaleJob cancel = new ScaleJob();
+        cancel.cancelled = true;
+        try {
+            cancel.preview(app, input("scale"), 0, 0, 1);
+            throw new AssertionError("cancelled preview completed");
+        } catch (InterruptedIOException expectedStop) {}
+        check(java.util.Arrays.equals(before, folder.list()), "preview wrote to the cache");
+    }
+
     static void run(Context app) throws Exception {
-        clip(app, "scale");
+        File directory = new File(app.getFilesDir(), "Upscaled");
+        check(directory.isDirectory() || directory.mkdirs(), "create private cache");
+        File abandoned = File.createTempFile(".render-", ".part", directory);
+        File unrelated = File.createTempFile(".render-unrelated-", ".part", directory);
+        try {
+            preview(app);
+            check(abandoned.exists() && unrelated.exists(), "frame comparison changed the cache");
+            clip(app, "scale");
+            check(!abandoned.exists() && unrelated.exists(), "recover only prior temporary exports");
+        } finally {
+            Files.deleteIfExists(abandoned.toPath());
+            Files.deleteIfExists(unrelated.toPath());
+        }
         clip(app, "rotate");
         ScaleJob cancel = new ScaleJob();
         Thread stopper = new Thread(() -> {
@@ -94,7 +149,7 @@ final class ScaleTest {
         } finally { stopper.join(); }
         File[] work = new File(app.getFilesDir(), "Upscaled").listFiles();
         check(work != null, "copy folder");
-        for (File f : work) check(!f.getName().endsWith(".part"), "unfinished file");
+        for (File f : work) check(!f.getName().matches("\\.render--?[0-9]+\\.part"), "unfinished file");
         try {
             ScaleJob.file(app, "upscaled:../wrong");
             throw new AssertionError("private path escaped");

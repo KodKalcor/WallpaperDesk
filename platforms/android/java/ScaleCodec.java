@@ -118,14 +118,18 @@ final class ScaleCodec implements AutoCloseable {
         return null;
     }
 
-    private void configure(ScaleJob job, File file) throws IOException {
-        Choice selected = encoder(job.width, job.height);
-        if (selected == null)
-            throw new IOException("Кодек устройства не поддерживает этот размер или частоту. Выберите меньший размер");
+    private void configureDecoder() throws IOException {
         input.setInteger(MediaFormat.KEY_COLOR_FORMAT, FLEXIBLE);
         input.setInteger(MediaFormat.KEY_ROTATION, 0);
         decoder = MediaCodec.createDecoderByType(input.getString(MediaFormat.KEY_MIME));
         decoder.configure(input, null, null, 0);
+    }
+
+    private void configure(ScaleJob job, File file) throws IOException {
+        Choice selected = encoder(job.width, job.height);
+        if (selected == null)
+            throw new IOException("Кодек устройства не поддерживает этот размер или частоту. Выберите меньший размер");
+        configureDecoder();
         encoder = MediaCodec.createByCodecName(selected.codec);
         encoder.configure(selected.format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         if (audio()) samples = ByteBuffer.allocateDirect(1024 * 1024);
@@ -200,6 +204,51 @@ final class ScaleCodec implements AutoCloseable {
             }
         } finally { decoder.releaseOutputBuffer(n, false); }
         return true;
+    }
+
+    private int color(MediaFormat format, String key) {
+        int value = number(format, key, 0);
+        return value != 0 ? value : number(input, key, 0);
+    }
+
+    ScaleJob.Frame preview(ScaleJob job, long plan, int sample, int patchW, int patchH) throws IOException {
+        // PTS can begin after zero on a file with composition offsets. Seek
+        // back to a sync point and discard earlier frames before scaling.
+        long first = Math.max(0, source.getSampleTime());
+        long target = duration * (15 + 35 * sample) / 100;
+        if (first > Long.MAX_VALUE - duration) throw new IOException("Неверное время начала видео");
+        source.seekTo(first + target, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+        configureDecoder();
+        decoder.start();
+        long started = SystemClock.elapsedRealtime();
+        while (!videoEnd) {
+            job.check();
+            if (SystemClock.elapsedRealtime() - started > 20000)
+                throw new IOException("Не удалось найти кадр. Выберите другой момент");
+            input();
+            int n = decoder.dequeueOutputBuffer(decoded, 5000);
+            if (n < 0) continue;
+            videoEnd = (decoded.flags & EOS) != 0;
+            try {
+                if (decoded.size <= 0 || (decoded.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0 ||
+                        decoded.presentationTimeUs < first + target) continue;
+                long stamp = decoded.presentationTimeUs - first;
+                if (stamp > duration + 334000) break;
+                MediaFormat format = decoder.getOutputFormat(n);
+                int standard = color(format, MediaFormat.KEY_COLOR_STANDARD);
+                int matrix = standard == MediaFormat.COLOR_STANDARD_BT2020 ? 2 :
+                        standard == MediaFormat.COLOR_STANDARD_BT709 ||
+                        (standard == 0 && (w >= 1280 || h > 576)) ? 1 : 0;
+                boolean full = color(format, MediaFormat.KEY_COLOR_RANGE) == MediaFormat.COLOR_RANGE_FULL;
+                transfer(decoder.getOutputImage(n), false, w, h, plan);
+                job.check();
+                ScaleJob.Frame frame = new ScaleJob.Frame(patchW, patchH, rotation, stamp);
+                if (!Native.scaleCompare(plan, matrix, full, frame.left, frame.right))
+                    throw new IOException("Не удалось сравнить кадры");
+                return frame;
+            } finally { decoder.releaseOutputBuffer(n, false); }
+        }
+        throw new IOException("Не удалось получить кадр. Выберите другой момент");
     }
 
     private boolean encode(ScaleJob job, long plan) throws IOException {

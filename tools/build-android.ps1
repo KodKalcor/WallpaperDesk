@@ -12,7 +12,8 @@ param(
     [switch]$ScaleTest
 )
 $ErrorActionPreference='Stop'
-if ($ScaleTest -or $ClockTest) {$PlayerTest=$true}
+if ($ScaleTest) {$ClockTest=$true}
+if ($ClockTest) {$PlayerTest=$true}
 if (!$IsWindows) {throw 'Use PowerShell on Windows with the Windows NDK tools'}
 $root=Split-Path -Parent $PSScriptRoot
 $source=Join-Path $root 'platforms/android'
@@ -56,7 +57,7 @@ try {
             -ffunction-sections -fdata-sections -fvisibility=hidden -Wall -Wextra -Wpedantic -Werror -Isrc `
             '-Wl,--gc-sections,-z,max-page-size=16384,-z,common-page-size=16384,-z,relro,-z,now,--no-undefined' `
             -s -o $shared src/core.c src/playlist.c src/deck.c src/plan.c src/update.c platforms/android/update.c `
-            src/upscale.c platforms/android/scale.c platforms/android/bridge.c platforms/android/render.c `
+            src/upscale.c src/compare.c platforms/android/scale.c platforms/android/bridge.c platforms/android/render.c `
             -landroid -lEGL -lGLESv2 -ljnigraphics -lm
         Confirm-AndroidStep "C23 compilation for $abi"
         $loads=(& "$tools/llvm-readelf.exe" -lW $shared) -match '^\s*LOAD\s+'
