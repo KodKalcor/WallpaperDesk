@@ -1,6 +1,6 @@
 // tools/test-desktop-clock.ps1 supplies synthetic local videos. This uses
 // the controller and two real hosts with a single simulated 640x360 output.
-// Compare encoded row markers with one QPC origin across all four covers.
+// Compare encoded row markers with one QPC origin across all five covers.
 #include "control.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +36,11 @@ static bool wait_for(int row,bool overlap)
              !s->pending || (s->early && !s->blend.started))) return true;
         Sleep(3);
     } while (GetTickCount64()<limit);
+    fprintf(stderr,"Wait ended at %lld ms, requested row %d overlap %d, actual id %lld, "
+            "pending %d early %d seeking %d, blend %d, remaining %llu ms\n",
+            (long long)(wd_clock_ms()-origin),row,overlap,(long long)s->saved.id,s->pending,
+            s->early,s->catching_up,s->blend.started,(unsigned long long)(s->active ?
+            wd_timer_left(s->early ? &s->blend.end : &s->active->timer,wd_clock_ms()) : 0));
     return false;
 }
 
@@ -89,6 +94,8 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     until(show);
     app.covered[0]=false;
     wd_refresh();
+    printf("Cover %d to %d ms, requested position %llu ms, stored remainder %llu ms\n",
+           hide,show,(unsigned long long)s->seek_ms,(unsigned long long)s->hidden_left);
     CHECK(wait_for(row,overlap));
     printf("Uncovered at %d ms, ready after %lld ms\n",show,(int64_t)wd_clock_ms()-(int64_t)origin-show);
     if (resident) CHECK(previous==s->player.process);
@@ -144,7 +151,10 @@ int wmain(int argc,WCHAR **argv)
     // Deliberately leave the end-of-blend callback pending for 600 ms.
     CHECK(cover(10600,13400,1,8000,false,false));
     CHECK(cover(15100,17980,0,16000,false,false));
-    puts("Windows: first and later frames, two layers, opacity, hidden pause and expired overlap OK");
+    // Let more than one whole cycle pass without a decoder. The first
+    // layer is A once again, but its clock started at 32 s.
+    CHECK(cover(19900,40700,0,32000,true,false));
+    puts("Windows: first and later frames, two layers, opacity, full cycles and expired overlap OK");
     result=0;
 done:
     wd_layout_cancel(S_OK);

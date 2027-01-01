@@ -64,6 +64,26 @@ static bool quiet(void)
     return info.ActiveProcesses==1;
 }
 
+// Inspect only this harness's private job. A burst can leave an older
+// renderer draining even when the last assigned one exited promptly.
+static void trace_members(int64_t start,DWORD player)
+{
+    union {
+        JOBOBJECT_BASIC_PROCESS_ID_LIST list;
+        unsigned char space[sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST)+32*sizeof(ULONG_PTR)];
+    } members={};
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info={};
+    if (!QueryInformationJobObject(job,JobObjectBasicAccountingInformation,&info,sizeof(info),nullptr) ||
+        !QueryInformationJobObject(job,JobObjectBasicProcessIdList,&members,sizeof(members),nullptr)) return;
+    fprintf(stderr,"%.1f ms, %lu active processes:",(wd_clock()-start)/10000.,info.ActiveProcesses);
+    for (DWORD k=0;k<members.list.NumberOfProcessIdsInList;k++) {
+        DWORD id=(DWORD)members.list.ProcessIdList[k];
+        const char *role=id==GetProcessId(controller) ? "controller" : id==player ? "last" : "other";
+        fprintf(stderr," %s=%lu",role,id);
+    }
+    fputc('\n',stderr);
+}
+
 static bool trace_failure(const char *phase,int iteration,int64_t started,DWORD player)
 {
     DWORD code=0;
@@ -72,19 +92,8 @@ static bool trace_failure(const char *phase,int iteration,int64_t started,DWORD 
             "previous player %lu, now %lu, error %08lx, reason %u\n", iteration,phase,
             (wd_clock()-started)/10000.,(DWORD)last_reply,GetProcessId(controller),code,
             player,state.screen[0].pid,(DWORD)state.screen[0].error,state.screen[0].reason);
-    // Keep diagnostic sampling out of successful runs. The job includes
-    // only this test's controller and its descendants.
     for (unsigned attempt=0;attempt<2;attempt++) {
-        union {
-            JOBOBJECT_BASIC_PROCESS_ID_LIST list;
-            unsigned char space[sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST)+32*sizeof(ULONG_PTR)];
-        } members={};
-        if (QueryInformationJobObject(job,JobObjectBasicProcessIdList,&members,sizeof(members),nullptr)) {
-            fprintf(stderr,"%.1f ms job processes:",(wd_clock()-started)/10000.);
-            for (DWORD k=0;k<members.list.NumberOfProcessIdsInList;k++)
-                fprintf(stderr," %lu",(DWORD)members.list.ProcessIdList[k]);
-            fputc('\n',stderr);
-        }
+        trace_members(started,player);
         if (!attempt) WaitForSingleObject(controller,1500);
     }
     return false;
@@ -97,19 +106,30 @@ static bool unload(Times *times,Usage *sample,int iteration,uint64_t epoch)
     if (!request((WdCommand){.op=WD_GLOBAL,.manual=WD_UNLOAD}))
         return trace_failure("unload request",iteration,start,player);
     if (state.screen[0].pid) return trace_failure("player retained",iteration,start,player);
-    int64_t reply=wd_clock();
+    int64_t reply=wd_clock(),previous=reply,gap=0;
+    const int checkpoints[]={500,1300,2000,5000,10000};
+    unsigned next=0;
     while (!quiet()) {
-        if (wd_clock()-start>15*WD_SECOND) return trace_failure("job exit",iteration,start,player);
+        int64_t now=wd_clock();
+        if (now-previous>gap) gap=now-previous;
+        previous=now;
+        if (now-start>15*WD_SECOND) return trace_failure("job exit",iteration,start,player);
+        if (next<WD_LEN(checkpoints) && now-start>=checkpoints[next]*WD_MS_100NS) {
+            trace_members(start,player);
+            do ++next; while (next<WD_LEN(checkpoints) && now-start>=checkpoints[next]*WD_MS_100NS);
+        }
         Sleep(5);
     }
-    double latency=(wd_clock()-start)/10000.;
+    int64_t end=wd_clock();
+    if (end-previous>gap) gap=end-previous;
+    double latency=(end-start)/10000.;
     times->values[times->count++]=latency;
     // Keep measuring through individual slow exits. The 2-second bound
     // is still enforced on every checkpoint, including the final one.
     if (latency>2000.) {
         shutdown_overruns++;
-        fprintf(stderr,"Slow process exit at %d: %.1f ms, reply %.1f ms, retired pid %lu\n",
-                iteration,latency,(reply-start)/10000.,player);
+        fprintf(stderr,"Slow process exit at %d: %.1f ms, reply %.1f ms, retired pid %lu, "
+                "longest observer gap %.1f ms\n",iteration,latency,(reply-start)/10000.,player,gap/10000.);
     }
     // Allow the controller's process-wait worker to release its final handle.
     Sleep(180);
