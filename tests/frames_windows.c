@@ -96,6 +96,7 @@ static bool stall(int delay,bool pair)
     } while ((!first || (b && !second)) && wd_clock_ms()-before<(unsigned)delay+1500);
     printf("Player stalled for %d ms on %s\n",delay,pair ? "both layers" : "one layer");
     if ((first>>16)<before+delay || (b && (second>>16)<before+delay)) return false;
+    if (delay<1000 && (!a->expired || (b && !b->expired))) return false;
     int loop=(int)(((first>>16)-origin)/10000)*10000;
     bool ok=check_mark(&s->player,0,loop,first,"recovered");
     int start=10000-(int)app.prefs.fade_ms;

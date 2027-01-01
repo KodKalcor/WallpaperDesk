@@ -68,7 +68,7 @@ static bool run(HANDLE job,const WCHAR *path,WdLayout layout)
         wd_child_route(&c,5,5,30);
         CHECK(wait_drawn(&c,2,still,5));
         CHECK(read_count(&h->displayed[0])>read_count(&h->displayed[2]));
-        CHECK(h->last_pts>0 && read_count(&h->requests)<read_count(&h->frames)+8);
+        CHECK(read_count(&h->last_pts)>0);
     } else {
         Sleep(100);
         CHECK(read_count(&h->frames)==1 && read_count(&h->requests)==0);
@@ -82,6 +82,14 @@ static bool run(HANDLE job,const WCHAR *path,WdLayout layout)
     wd_child_route(&c,0,5,30);
     CHECK(wait_state(&c,WD_FROZEN));
     LONG64 requests=read_count(&h->requests),frames=read_count(&h->frames);
+    if (s->kind==WD_VIDEO) {
+        // Take all three counters while frozen. A late surface consumed
+        // one read, but was intentionally never presented to either panel.
+        const WdTimings *t=(const WdTimings *)(h+1);
+        LONG64 decoded=frames+t->expired;
+        printf("group frozen: %lld presented, %u expired, %lld reads\n",frames,t->expired,requests);
+        CHECK(requests>=decoded && requests<decoded+8);
+    }
     Sleep(200);
     CHECK(read_count(&h->requests)==requests && read_count(&h->frames)==frames);
     wd_child_route(&c,5,5,24);
