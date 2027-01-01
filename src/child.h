@@ -88,6 +88,10 @@ typedef struct {
     // Test path only. Timestamp each shutdown boundary so a slow driver
     // teardown can be distinguished from delayed event delivery.
     int64_t shutdown[8];
+#ifdef WD_CLOCK_TEST
+    // Test binaries only. Pair each visible marker with its own QPC time.
+    alignas(8) volatile LONG64 picture,first_picture;
+#endif
 } WdTimings;
 static_assert(sizeof(WdChannel)%alignof(WdTimings)==0);
 

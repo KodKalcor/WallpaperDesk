@@ -44,7 +44,12 @@ int main(void)
     CHECK(!wd_timer_due(&t,90000,false) && t.left==3000);
     CHECK(!wd_timer_due(&t,92000,true) && t.deadline==95000);
     CHECK(wd_timer_due(&t,96000,true) && wd_timer_left(&t,96000)==0);
-    CHECK(!wd_timer_due(&t,98000,false) && wd_timer_due(&t,100000,true));
+    WdSequence order={.mode=WD_LOOP,.count=2};
+    CHECK(wd_timer_overrun(&t,&order,98000)==3000);
+    CHECK(!wd_timer_due(&t,98000,false) && wd_timer_overrun(&t,&order,100000)==3000);
+    CHECK(wd_timer_due(&t,100000,true) && t.deadline==97000);
+    order.mode=WD_DAILY;
+    CHECK(!wd_timer_overrun(&t,&order,100000));
     wd_timer_set(&t,2);
     CHECK(!wd_timer_due(&t,UINT64_MAX-1,true) && t.deadline==UINT64_MAX);
     CHECK(wd_step_ms(8,true,3500)==8000 && wd_step_ms(0,true,3555)==3555);

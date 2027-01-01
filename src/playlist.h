@@ -24,7 +24,7 @@ typedef struct {
 // Clocks are supplied by the platform. This module never reads a clock, creates
 // a thread, allocates memory or spins while waiting for the next slide.
 typedef struct {
-    uint64_t deadline, left;
+    uint64_t deadline, left, late;
     bool running;
 } WdTimer;
 
@@ -45,6 +45,7 @@ int wd_schedule(const WdStep *steps,unsigned count,unsigned local_ms,unsigned *u
 void wd_timer_set(WdTimer *timer,uint64_t delay);
 bool wd_timer_due(WdTimer *timer,uint64_t now,bool active);
 uint64_t wd_timer_left(const WdTimer *timer,uint64_t now);
+uint64_t wd_timer_overrun(const WdTimer *timer,const WdSequence *cursor,uint64_t now);
 unsigned wd_fade_span(unsigned request_ms,uint64_t outgoing_ms,uint64_t incoming_ms);
 unsigned wd_fade_lead(unsigned request_ms,uint64_t outgoing_ms);
 unsigned wd_preroll_budget(unsigned previous,uint64_t prepared_ms);

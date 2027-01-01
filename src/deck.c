@@ -328,6 +328,10 @@ bool wd_transition_follow(WdTransition *t,WdDeck *d,const uint64_t *media,
     if (current<0 || (unsigned)current>=d->count) return false;
     WdMoment m={.at=*cursor,.duration=d->duration,.incoming=WD_STAY};
     uint64_t left=clock->left;
+    if (!d->themed && (t->active ? t->early : !d->finished)) {
+        uint64_t late=wd_timer_overrun(clock,cursor,0);
+        elapsed_ms=late>UINT64_MAX-elapsed_ms ? UINT64_MAX : elapsed_ms+late;
+    }
     if (t->active && !t->early) {
         // A navigation request takes precedence over the old countdown.
         // Before the new scene is ready the existing request remains pending.

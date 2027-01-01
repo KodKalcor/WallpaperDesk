@@ -99,6 +99,9 @@ HRESULT wd_child_open(WdChild *c,HANDLE job,const WdSource *s,WdLaunch o)
              (unsigned long long)(uintptr_t)c->control,(unsigned long long)(uintptr_t)c->status);
     HANDLE list[]={mapping,c->control,c->status};
     const WCHAR *exe=s->kind==WD_VIDEO ? L"DeskVideo.exe" : L"DeskPhoto.exe";
+#ifdef WD_CLOCK_TEST
+    if (o.mode==WD_MODE_TEST && s->kind==WD_VIDEO) exe=L"wd_clock_host.exe";
+#endif
     if (!wd_spawn(exe,args,job,list,WD_LEN(list),&c->process)) goto fail;
     CloseHandle(mapping);
     return S_OK;

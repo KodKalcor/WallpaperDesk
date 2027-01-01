@@ -48,6 +48,34 @@ static int restore(void)
     wd_transition_commit(&t,&d,21052,21052);
     CHECK(d.timer.deadline==29000 && wd_deck_position(&d,21052)==2052);
 
+    // Cover arrives before the delayed transition callback. Both after a
+    // prepared dissolve and with no cue at all, keep the 603 ms overrun.
+    for (int cue=0;cue<2;cue++) {
+        CHECK(wd_deck_start(&d,WD_LOOP,1,0,0)==0);
+        wd_deck_ready(&d,true,10000,0,0);
+        if (cue) {
+            CHECK(wd_transition_tick(&t,&d,7800,0,true,2000)==1);
+            wd_transition_ready(&t,&d,7990,true,10000,false);
+            CHECK(wd_transition_weight(&t,8000)==0);
+        }
+        wd_transition_tick(&t,&d,10603,0,false,2000);
+        wd_resume_hold(&r,10603,true);
+        wd_transition_tick(&t,&d,11500,0,false,2000);
+        CHECK(wd_resume_step(&r,&t,&d,media,13401,2000,0,&m));
+        CHECK(wd_current(&m.at)==1 && m.position_ms==5401 && m.left==4599);
+        CHECK(wd_resume_step(&r,&t,&d,media,13900,2000,0,&m));
+        CHECK(m.position_ms==5900 && m.left==4100 && !t.active);
+        r=(WdResume){};
+    }
+    // The last item of Once is held. Its own playhead includes that time.
+    CHECK(wd_deck_start(&d,WD_ONCE,1,1,0)==1);
+    wd_deck_ready(&d,true,10000,0,0);
+    wd_transition_tick(&t,&d,10603,0,false,2000);
+    wd_resume_hold(&r,10603,true);
+    CHECK(wd_resume_step(&r,&t,&d,media,13401,2000,0,&m));
+    CHECK(wd_current(&m.at)==1 && m.ended && m.position_ms==3401);
+    r=(WdResume){};
+
     // A one-item deck has no step timer. Thousands of sub-frame pauses
     // must not accumulate the decoder's frame rounding errors.
     wd_deck_reset(&d);

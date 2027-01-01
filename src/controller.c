@@ -772,7 +772,12 @@ static void follow_time(int i,uint64_t now)
                 (uint64_t)(clock_ms-base)%s->hidden_length :
                 (uint64_t)InterlockedCompareExchange64(&ch->position,0,0)/WD_MS_100NS;
         }
-        s->hidden_left=timed ? wd_timer_left(s->early ? &s->blend.end : &show->timer,now) : 0;
+        s->hidden_left=0;
+        if (timed) {
+            const WdTimer *end=s->early ? &s->blend.end : &show->timer;
+            s->hidden_left=wd_timer_left(end,now);
+            hidden->elapsed=wd_timer_overrun(end,&show->sequence,now);
+        }
     }
     wd_hidden_clock(hidden,now,covered);
     if (!route.run || !hidden->elapsed) return;

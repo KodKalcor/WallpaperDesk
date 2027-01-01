@@ -1,0 +1,156 @@
+// tools/test-desktop-clock.ps1 supplies synthetic local videos. This uses
+// the controller and two real hosts with a single simulated 640x360 output.
+// Compare encoded row markers with one QPC origin across all four covers.
+#include "control.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"desktop-clock:%d %s (error %lx)\n", \
+    __LINE__,#x,(DWORD)s->error); goto done; } } while (0)
+static Slot *const s=&app.slots[0];
+static uint64_t origin;
+static int64_t ids[2];
+
+static int64_t import(const WCHAR *path)
+{
+    WdSource *source=calloc(1,sizeof(*source));
+    WdPoster *poster=calloc(1,sizeof(*poster));
+    bool ok=source && poster && GetFullPathNameW(path,WD_PATH,source->path,nullptr) &&
+        wd_probe_source(app.job,source,poster,nullptr)==S_OK &&
+        wd_store_add(app.db,source,poster,0)==S_OK;
+    int64_t id=ok ? source->id : 0;
+    free(source);
+    free(poster);
+    return id;
+}
+
+static bool wait_for(int row,bool overlap)
+{
+    uint64_t limit=GetTickCount64()+9000;
+    do {
+        wd_refresh();
+        if (s->active && s->saved.id==ids[row] && !s->catching_up && !app.change &&
+            s->player.shared && s->player.shared->state==WD_PLAYING &&
+            (overlap ? s->early && s->blend.started && s->stage.shared &&
+             s->stage.shared->state==WD_PLAYING && s->stage.shared->opacity>0 :
+             !s->pending || (s->early && !s->blend.started))) return true;
+        Sleep(3);
+    } while (GetTickCount64()<limit);
+    return false;
+}
+
+static uint64_t picture(WdChild *child,bool first)
+{
+    if (!child->shared) return 0;
+    WdTimings *t=(WdTimings *)(child->shared+1);
+    return (uint64_t)InterlockedCompareExchange64(first ? &t->first_picture : &t->picture,0,0);
+}
+
+static bool check_picture(WdChild *child,int row,int start,bool first)
+{
+    uint64_t mark=picture(child,first);
+    int id=(int)(mark&65535)-1;
+    int64_t ms=(int64_t)(mark>>16)-(int64_t)origin;
+    int64_t frame=(id&255)*40;
+    int64_t error=frame-(ms-start);
+    printf("  %s %c at %lld ms, rendered %lld ms, error %+lld ms\n",
+           first ? "first" : "later",'A'+row,ms,frame,error);
+    return child->shared && child->shared->source.id==ids[row] && id>=0 && id/256==row &&
+           frame<10000 && error>=-135 && error<=70;
+}
+
+static void until(int point)
+{
+    uint64_t now=wd_clock_ms();
+    if (now<origin+point) Sleep((DWORD)(origin+point-now));
+}
+
+static bool cover(int hide,int show,int row,int start,bool overlap,bool resident)
+{
+    bool ok=false;
+    CHECK(wd_clock_ms()<origin+hide);
+    until(hide);
+    HANDLE previous=s->player.process;
+    app.covered[0]=true;
+    wd_refresh();
+    CHECK(s->hidden.running);
+    until(hide+150);
+    wd_refresh();
+    CHECK(s->player.shared && s->player.shared->state==WD_FROZEN);
+    uint64_t last=picture(&s->player,false);
+    until(hide+350);
+    wd_refresh();
+    CHECK(last==picture(&s->player,false));
+    if (!resident) {
+        until(hide+1150);
+        wd_refresh();
+        CHECK(!s->player.process && !s->stage.process && s->hidden.running);
+    }
+    until(show);
+    app.covered[0]=false;
+    wd_refresh();
+    CHECK(wait_for(row,overlap));
+    printf("Uncovered at %d ms, ready after %lld ms\n",show,(int64_t)wd_clock_ms()-(int64_t)origin-show);
+    if (resident) CHECK(previous==s->player.process);
+    CHECK(check_picture(&s->player,row,start,true));
+    if (overlap) CHECK(check_picture(&s->stage,1-row,start+8000,true));
+    Sleep(180);
+    wd_refresh();
+    CHECK(check_picture(&s->player,row,start,false));
+    if (overlap) {
+        CHECK(check_picture(&s->stage,1-row,start+8000,false));
+        int64_t expected=((int64_t)wd_clock_ms()-(int64_t)origin-start-8000)*255/2000;
+        int64_t alpha=s->stage.shared->opacity;
+        printf("  Windows opacity %lld/255, expected %lld/255\n",alpha,expected);
+        CHECK(llabs(expected-alpha)<12);
+    }
+    ok=true;
+done:
+    return ok;
+}
+
+int wmain(int argc,WCHAR **argv)
+{
+    wd_initialize();
+    if (argc!=3 || !GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0) ||
+        FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 2;
+    int result=1;
+    app.headless=true;
+    app.count=app.total=wd_outputs(app.displays);
+    CHECK(app.count==2 && app.displays[0].bounds.w==640 && app.displays[0].bounds.h==360);
+    app.topology=1;
+    for (int i=0;i<2;i++) app.links[i]=(Link){.owner=i,.members=1u<<i};
+    app.prefs=wd_defaults();
+    app.prefs.fade_ms=2000;
+    app.prefs.unload_seconds=1;
+    app.db=wd_store_open();
+    app.job=wd_job();
+    CHECK(app.db && app.job && app.prefs.sync_hidden);
+    for (int i=0;i<2;i++) {
+        ids[i]=import(argv[i+1]);
+        CHECK(ids[i]>0);
+    }
+    WdPlaylist plan={.info={.name=L"Видимые кадры",.count=2,.mode=WD_LOOP},
+        .steps={{ids[0],0,0,WD_STRETCH},{ids[1],0,0,WD_STRETCH}}};
+    CHECK(wd_list_save(app.db,&plan)==S_OK);
+    WdStatus status;
+    wd_dispatch(&(WdCommand){.op=WD_PLAY_LIST,.asset={.id=plan.info.id}},&status);
+    CHECK(SUCCEEDED(status.result) && wait_for(0,false));
+    uint64_t first=picture(&s->player,true);
+    CHECK((uint16_t)first==1);
+    origin=first>>16;
+    CHECK(cover(800,1540,0,0,false,true));
+    CHECK(cover(3200,8300,0,0,true,false));
+    // Deliberately leave the end-of-blend callback pending for 600 ms.
+    CHECK(cover(10600,13400,1,8000,false,false));
+    CHECK(cover(15100,17980,0,16000,false,false));
+    puts("Windows: first and later frames, two layers, opacity, hidden pause and expired overlap OK");
+    result=0;
+done:
+    wd_layout_cancel(S_OK);
+    for (int i=0;i<app.count;i++) wd_reset_slot(&app.slots[i]);
+    if (app.job) CloseHandle(app.job);
+    wd_store_close(app.db);
+    CoUninitialize();
+    return result;
+}

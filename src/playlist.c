@@ -113,9 +113,7 @@ int wd_schedule(const WdStep *steps,unsigned count,unsigned local_ms,unsigned *u
 
 void wd_timer_set(WdTimer *t,uint64_t delay)
 {
-    t->running=false;
-    t->deadline=0;
-    t->left=delay;
+    *t=(WdTimer){.left=delay};
 }
 
 uint64_t wd_timer_left(const WdTimer *t,uint64_t now)
@@ -124,11 +122,28 @@ uint64_t wd_timer_left(const WdTimer *t,uint64_t now)
     return t->deadline>now ? t->deadline-now : 0;
 }
 
+// A cover notification can arrive before a delayed playlist callback.
+// The incoming clip has already been advancing since the old deadline.
+// Civil time and a held final frame already account for that interval.
+uint64_t wd_timer_overrun(const WdTimer *t,const WdSequence *s,uint64_t now)
+{
+    if (s->count<=1 || s->mode==WD_DAILY ||
+        (s->mode==WD_ONCE && s->cursor+1==s->count)) return 0;
+    if (!t->running) return t->late;
+    return now>t->deadline ? now-t->deadline : 0;
+}
+
 bool wd_timer_due(WdTimer *t,uint64_t now,bool active)
 {
-    if (!active && t->running) wd_timer_set(t,wd_timer_left(t,now));
+    if (!active && t->running) {
+        uint64_t late=now>t->deadline ? now-t->deadline : 0;
+        wd_timer_set(t,wd_timer_left(t,now));
+        t->late=late;
+    }
     if (active && !t->running) {
         t->deadline=t->left>UINT64_MAX-now ? UINT64_MAX : now+t->left;
+        if (t->late) t->deadline=now>t->late ? now-t->late : 0;
+        t->late=0;
         t->running=true;
     }
     return active && now>=t->deadline;

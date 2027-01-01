@@ -4,6 +4,9 @@
 #include "video.h"
 #include "audio.h"
 #include "scale_job.h"
+#ifdef WD_CLOCK_TEST
+#include "clock_gfx.h"
+#endif
 #endif
 #include <shellapi.h>
 #include <stdlib.h>
@@ -194,6 +197,9 @@ static HRESULT opacity(Host *p,DWORD *delay)
 
 static void count_frame(Host *p,unsigned mask)
 {
+#ifdef WD_CLOCK_TEST
+    wd_clock_publish(p->timings,!p->shown || p->seeking);
+#endif
     InterlockedIncrement64(&p->ch->frames);
     for (unsigned i=0;mask;i++,mask>>=1) if (mask&1)
         InterlockedIncrement64(&p->ch->displayed[i]);

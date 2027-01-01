@@ -1,6 +1,9 @@
 #include "video.h"
 #include "stream.h"
 #include "com.h"
+#ifdef WD_CLOCK_TEST
+#include "clock_gfx.h"
+#endif
 #include <d3d11_4.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -701,6 +704,9 @@ HRESULT wd_video_present(WdVideo *v,unsigned mask)
             input=nullptr;
         }
         if (screen->swap) {
+#ifdef WD_CLOCK_TEST
+            if (v->cost) wd_clock_capture(v,i);
+#endif
             int64_t before=v->cost ? wd_clock() : 0;
             WD_TRY(IDXGISwapChain_Present(screen->swap,0,0));
             if (v->cost) v->cost->swap+=wd_clock()-before;
