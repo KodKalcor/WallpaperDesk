@@ -8,31 +8,67 @@
 // Repeating phases on both sides of the short-row boundary, padded inputs,
 // both chroma channels and all sharpening settings. Fingerprint the entire
 // result so a vectorized path cannot change rounding or read stale edges.
-static int phases(void)
+static int phases(bool extended)
 {
     uint64_t check=0;
-    uint32_t random=0x5b4aa9d1;
-    uint8_t input[144*36*3/2],output[384*72*3/2];
+    uint32_t random=extended ? 0xf801239a : 0x5b4aa9d1;
+    uint8_t input[144*36*3/2],storage[512*144*3/2+2];
+    // Preserve the original fingerprint. Exercise additional sizes with
+    // both exact and padded strides and watch both ends of the output.
+    static const int ratios[2][3][2]={{{2,1},{3,1},{3,2}},{{4,1},{4,3},{3,1}}};
     for (int ratio=0;ratio<3;ratio++) for (int w=2;w<=128;w+=2) {
-        if (ratio==2 && (w%4)) continue;
-        int target=ratio==0 ? 2*w : ratio==1 ? 3*w : 3*w/2;
-        int h=2+2*(w%18),stride=w+11;
-        size_t length=(size_t)target*(2*h)*3/2;
+        int mul=ratios[extended][ratio][0],div=ratios[extended][ratio][1];
+        if (w*mul%(2*div)) continue;
+        int target=w*mul/div;
+        int h=extended ? 6+6*((w/2)%6) : 2+2*(w%18);
+        int lines=extended ? h*mul/div : 2*h;
+        size_t length=(size_t)target*lines*3/2;
         for (int mode=0;mode<WD_DETAIL_COUNT;mode++) {
-            WdUpscale *p=wd_upscale_new(w,h,target,2*h,(WdDetail)mode);
+            WdUpscale *p=wd_upscale_new(w,h,target,lines,(WdDetail)mode);
             CHECK(p);
             for (int turn=0;turn<2;turn++) {
+                int stride=extended && !turn ? w : w+11;
                 for (int i=0;i<stride*h*3/2;i++) {
                     random=random*1664525u+1013904223u;
                     input[i]=(uint8_t)(random>>24);
                 }
-                CHECK(wd_upscale_nv12(p,input,input+stride*h,stride,output,length));
-                for (size_t i=0;i<length;i++) check=check*257+output[i];
+                storage[0]=storage[length+1]=0x57;
+                CHECK(wd_upscale_nv12(p,input,input+stride*h,stride,storage+1,length));
+                CHECK(storage[0]==0x57 && storage[length+1]==0x57);
+                for (size_t i=1;i<=length;i++) check=check*257+storage[i];
             }
             wd_upscale_free(p);
         }
     }
-    CHECK(check==UINT64_C(0xdaa9ee3a4ae9b36a));
+    CHECK(check==(extended ? UINT64_C(0x61f1f0b07b06cb4a) : UINT64_C(0xdaa9ee3a4ae9b36a)));
+    return 0;
+}
+
+// Every even tail length of the eight- and sixteen-component kernels.
+// Allocate the exact planes so a sanitizer sees overreads of the last row.
+static int tails(void)
+{
+    uint64_t check=0;
+    uint32_t random=0xf537b08c;
+    for (int w=8;w<=64;w+=2) for (int extra=2;extra<=32;extra+=2) {
+        int h=6+extra,width=w+extra,height=h+8;
+        size_t src=(size_t)w*h,dst=(size_t)width*height*3/2;
+        uint8_t *y=malloc(src),*uv=malloc(src/2),*out=malloc(dst);
+        WdUpscale *p=wd_upscale_new(w,h,width,height,(WdDetail)((w+extra)%WD_DETAIL_COUNT));
+        CHECK(y && uv && out && p);
+        for (size_t i=0;i<src;i++) {
+            random=random*1664525u+1013904223u;
+            y[i]=(uint8_t)(random>>24);
+            if (i<src/2) uv[i]=(uint8_t)(random>>16);
+        }
+        CHECK(wd_upscale_nv12(p,y,uv,w,out,dst));
+        for (size_t i=0;i<dst;i++) check=check*257+out[i];
+        wd_upscale_free(p);
+        free(out);
+        free(uv);
+        free(y);
+    }
+    CHECK(check==UINT64_C(0x942fccfc50e22cec));
     return 0;
 }
 
@@ -43,7 +79,7 @@ int main(void)
 #endif
 {
     int w,h;
-    CHECK(!phases());
+    CHECK(!phases(false) && !phases(true) && !tails());
     CHECK(wd_scale_dimensions(640,360,WD_SCALE_FHD,&w,&h) && w==1920 && h==1080);
     CHECK(wd_scale_dimensions(480,640,WD_SCALE_QHD,&w,&h) && w==1440 && h==1920);
     CHECK(wd_scale_dimensions(360,640,WD_SCALE_UHD,&w,&h) && w==2160 && h==3840);
@@ -123,6 +159,6 @@ int main(void)
         free(input);
         free(out);
     }
-    puts("NV12 dimensions, planar and interleaved YUV, rotation, 960 phase checks, 399 padded frames and edges OK");
+    puts("NV12 dimensions, planar and interleaved YUV, rotation, 1854 phase checks, 464 tail checks, 399 padded frames and edges OK");
     return 0;
 }

@@ -20,7 +20,7 @@ sources = {
 }
 code = [f"{folder}/{name}.c" for folder, names in sources.items() for name in names.split()]
 headers = [p[:-1] + "h" for p in code if (root / (p[:-1] + "h")).exists()]
-headers += ["src/update_public.h", "platforms/ios/mobile.h", "platforms/ios/Build.h"]
+headers += ["src/update_public.h", "src/upscale_x86.h", "platforms/ios/mobile.h", "platforms/ios/Build.h"]
 data = examples() | files(*code, *headers[:-1], privacy, "LICENSE", assets + "/Contents.json",
                           icon + "/Contents.json", icon + "/AppIcon.png")
 data[info] = (root / (info + ".in")).read_bytes().replace(b"@PROJECT_VERSION@", version.encode())

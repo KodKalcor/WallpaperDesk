@@ -68,8 +68,11 @@ int main(void)
 {
     return measure(320,180,640,360,WD_DETAIL_BALANCED) &&
            measure(640,360,1280,720,WD_DETAIL_BALANCED) &&
+           measure(480,270,1920,1080,WD_DETAIL_BALANCED) &&
            measure(640,360,1920,1080,WD_DETAIL_BALANCED) &&
            measure(1280,720,1920,1080,WD_DETAIL_BALANCED) &&
+           measure(1920,1080,2560,1440,WD_DETAIL_BALANCED) &&
+           measure(960,540,3840,2160,WD_DETAIL_BALANCED) &&
            measure(720,480,1620,1080,WD_DETAIL_SOFT) &&
            measure(1080,1920,2160,3840,WD_DETAIL_SHARP) &&
            measure(1920,1080,3840,2160,WD_DETAIL_BALANCED) ? 0 : 1;

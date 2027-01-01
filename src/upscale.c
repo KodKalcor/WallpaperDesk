@@ -7,22 +7,8 @@
 // supply a permanently empty __cpu_model, even on an AVX2 machine.
 // Check the local CPU and the OS save mask once when creating the plan.
 #if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__)) && !defined(WD_BASELINE_SCALE)
-#include <cpuid.h>
 #define WD_VECTOR_SCALE 1
 #define KERNEL [[gnu::always_inline]] static inline
-
-[[gnu::target("xsave")]] static bool ymm_enabled(void)
-{
-    return (__builtin_ia32_xgetbv(0)&6)==6;
-}
-
-static bool avx2_available(void)
-{
-    unsigned a,b,c,d;
-    const unsigned state=bit_XSAVE|bit_OSXSAVE|bit_AVX;
-    return __get_cpuid(1,&a,&b,&c,&d) && (c&state)==state &&
-           __get_cpuid_count(7,0,&a,&b,&c,&d) && (b&bit_AVX2) && ymm_enabled();
-}
 #else
 #define KERNEL static inline
 #endif
@@ -42,7 +28,14 @@ typedef struct {
 
 typedef struct { uint8_t low,high; } Bounds;
 
+#ifdef WD_VECTOR_SCALE
+#include "upscale_x86.h"
+#endif
+
 struct WdUpscale {
+#ifdef WD_VECTOR_SCALE
+    PackedKernel *packed[2];
+#endif
     Filter luma,chroma;
     int16_t *rows;
     uint8_t *lines;
@@ -157,6 +150,10 @@ void wd_upscale_free(WdUpscale *p)
     free(p->luma.vertical);
     free(p->chroma.horizontal);
     free(p->chroma.vertical);
+#ifdef WD_VECTOR_SCALE
+    free(p->packed[0]);
+    free(p->packed[1]);
+#endif
     free(p->rows);
     free(p->lines);
     free(p->index);
@@ -194,6 +191,14 @@ WdUpscale *wd_upscale_new(int w,int h,int width,int height,WdDetail detail)
         const uint16_t *at=p->luma.horizontal[x].at;
         p->index[x]=at[2]==at[3] && at[2] ? (uint16_t)w : at[3];
     }
+#ifdef WD_VECTOR_SCALE
+    // Packing is optional. Small inputs and allocation failures keep
+    // the same horizontal filter, using the portable kernels below.
+    if (p->avx2) {
+        p->packed[0]=pack_avx2(p->luma.horizontal,w,width,1);
+        p->packed[1]=pack_avx2(p->chroma.horizontal,w,width,2);
+    }
+#endif
     return p;
 }
 
@@ -259,15 +264,16 @@ KERNEL void triple_phase(const Kernel *f,const uint8_t *restrict src,int16_t *re
             int16_t *dst=row+18+i*6;
             dst[0]=convolve(a,s,2);
             dst[1]=convolve(a,s+1,2);
-            dst[2]=convolve(b,s+2,2);
-            dst[3]=convolve(b,s+3,2);
+            // The middle phase at 3x lands on an exact source pixel.
+            dst[2]=step==1 ? (int16_t)(s[6]<<4) : convolve(b,s+2,2);
+            dst[3]=step==1 ? (int16_t)(s[7]<<4) : convolve(b,s+3,2);
             dst[4]=convolve(c,s+2*step,2);
             dst[5]=convolve(c,s+2*step+1,2);
         }
     } else if (step==1) {
         for (int i=0;i<width/3-6;i++) {
             row[9+i*3]=convolve(a,src+i,1);
-            row[10+i*3]=convolve(b,src+i+1,1);
+            row[10+i*3]=(int16_t)(src[i+3]<<4);
             row[11+i*3]=convolve(c,src+i+1,1);
         }
     } else for (int i=0;i<width/3-6;i++) {
@@ -278,10 +284,56 @@ KERNEL void triple_phase(const Kernel *f,const uint8_t *restrict src,int16_t *re
     horizontal(f+n-9,src,row+width-9*channels,9*channels,channels);
 }
 
-KERNEL void vertical(const int16_t *const rows[TAPS],const int16_t k[TAPS],
-                     uint8_t *restrict dst,int width)
+// Four output phases repeat at 4x and at 4/3 (1080p to 1440p). At
+// 4x phases 0/1 and 2/3 share their six source samples. At 4/3 the
+// four windows begin at four successive pixels. Clamp both ends with
+// the generic filter and use contiguous taps for the interior only.
+KERNEL void quad_phase(const Kernel *f,const uint8_t *restrict src,int16_t *restrict row,
+                       int width,int step,int channels)
 {
-    for (int x=0;x<width;x++) {
+    int n=width/channels;
+    horizontal(f,src,row,12*channels,channels);
+    const int16_t *a=f[12].coefficient,*b=f[13].coefficient;
+    const int16_t *c=f[14].coefficient,*d=f[15].coefficient;
+    int second=step==1 ? 0 : 1,third=step==1 ? 1 : 2;
+    if (channels==1) {
+        for (int i=0;i<width/4-6;i++) {
+            const uint8_t *s=src+(i+3)*step-3;
+            int16_t *dst=row+12+4*i;
+            dst[0]=convolve(a,s,1);
+            dst[1]=convolve(b,s+second,1);
+            dst[2]=convolve(c,s+third,1);
+            dst[3]=convolve(d,s+step,1);
+        }
+    } else for (int i=0;i<n/4-6;i++) {
+        const uint8_t *s=src+2*((i+3)*step-3);
+        int16_t *dst=row+24+8*i;
+        dst[0]=convolve(a,s,2);
+        dst[1]=convolve(a,s+1,2);
+        dst[2]=convolve(b,s+2*second,2);
+        dst[3]=convolve(b,s+2*second+1,2);
+        dst[4]=convolve(c,s+2*third,2);
+        dst[5]=convolve(c,s+2*third+1,2);
+        dst[6]=convolve(d,s+2*step,2);
+        dst[7]=convolve(d,s+2*step+1,2);
+    }
+    horizontal(f+n-12,src,row+width-12*channels,12*channels,channels);
+}
+
+KERNEL void vertical(const WdUpscale *p,const int16_t *const rows[TAPS],const int16_t k[TAPS],
+                     uint8_t *restrict dst)
+{
+    int width=p->width;
+    if (k[2]==ONE && !k[0] && !k[1] && !k[3] && !k[4] && !k[5]) {
+        // Exact source rows occur once every three lines at 3x.
+        for (int x=0;x<width;x++) dst[x]=clamp((rows[2][x]+8)>>4);
+        return;
+    }
+    int x=0;
+#ifdef WD_VECTOR_SCALE
+    if (p->avx2) x=vertical_avx2(rows,k,dst,width);
+#endif
+    for (;x<width;x++) {
         int v=k[0]*rows[0][x]+k[1]*rows[1][x]+k[2]*rows[2][x]+
               k[3]*rows[3][x]+k[4]*rows[4][x]+k[5]*rows[5][x];
         dst[x]=clamp((v+32768)>>16);
@@ -314,21 +366,71 @@ KERNEL void expand(Bounds *restrict cells,Bounds *restrict bounds,const uint16_t
         bounds[width-1]=limits(a[source-1],a[source-1],b[source-1],b[source-1]);
         return;
     }
+    if (width==source*3 || width==source*4) {
+        // With pixel-centre alignment, 3x starts with one clipped
+        // sample, 4x with two. Both end with two.
+        Bounds first=limits(a[0],a[0],b[0],b[0]);
+        bounds[0]=first;
+        if (width==source*3) {
+            for (int x=1;x<source;x++) {
+                Bounds p=limits(a[x-1],a[x],b[x-1],b[x]);
+                bounds[3*x-2]=bounds[3*x-1]=bounds[3*x]=p;
+            }
+        } else {
+            bounds[1]=first;
+            for (int x=1;x<source;x++) {
+                Bounds p=limits(a[x-1],a[x],b[x-1],b[x]);
+                bounds[4*x-2]=bounds[4*x-1]=bounds[4*x]=bounds[4*x+1]=p;
+            }
+        }
+        bounds[width-2]=bounds[width-1]=limits(a[source-1],a[source-1],b[source-1],b[source-1]);
+        return;
+    }
+    if (width*2==source*3 || width*3==source*4) {
+        // At 3/2 and 4/3, pairs of adjacent output samples straddle
+        // every second or third cell. The two edges each own one sample.
+        bounds[0]=limits(a[0],a[0],b[0],b[0]);
+        if (width*2==source*3) {
+            for (int i=0;i<source/2-1;i++) {
+                int x=2*i;
+                bounds[3*i+1]=limits(a[x],a[x+1],b[x],b[x+1]);
+                bounds[3*i+2]=bounds[3*i+3]=limits(a[x+1],a[x+2],b[x+1],b[x+2]);
+            }
+        } else {
+            for (int i=0;i<source/3-1;i++) {
+                int x=3*i;
+                bounds[4*i+1]=limits(a[x],a[x+1],b[x],b[x+1]);
+                bounds[4*i+2]=limits(a[x+1],a[x+2],b[x+1],b[x+2]);
+                bounds[4*i+3]=bounds[4*i+4]=limits(a[x+2],a[x+3],b[x+2],b[x+3]);
+            }
+            int x=source-3;
+            bounds[width-3]=limits(a[x],a[x+1],b[x],b[x+1]);
+        }
+        int x=source-2;
+        bounds[width-2]=limits(a[x],a[x+1],b[x],b[x+1]);
+        bounds[width-1]=limits(a[x+1],a[x+1],b[x+1],b[x+1]);
+        return;
+    }
     cells[0]=limits(a[0],a[0],b[0],b[0]);
     for (int x=1;x<source;x++) cells[x]=limits(a[x-1],a[x],b[x-1],b[x]);
     cells[source]=limits(a[source-1],a[source-1],b[source-1],b[source-1]);
     for (int x=0;x<width;x++) bounds[x]=cells[index[x]];
 }
 
-KERNEL void enhance(const Bounds *bounds,const uint8_t *row,const uint8_t *above,const uint8_t *below,
-                    int w,int strength,uint8_t *restrict dst)
+KERNEL void enhance(const WdUpscale *p,const uint8_t *row,const uint8_t *above,
+                    const uint8_t *below,uint8_t *restrict dst)
 {
+    const Bounds *bounds=p->bounds;
+    int x=0,w=p->width,strength=(int)p->detail;
+#ifdef WD_VECTOR_SCALE
+    if (p->avx2) x=enhance_avx2(bounds,row,above,below,w,strength,dst);
+#endif
     if (!strength) {
-        for (int x=0;x<w;x++)
+        for (;x<w;x++)
             dst[x]=(uint8_t)least(bounds[x].high,most(bounds[x].low,row[x]));
         return;
     }
-    for (int x=0;x<w;x++) {
+    for (;x<w;x++) {
         int value=row[x];
         int laplace=4*value-above[x]-below[x]-row[x-1]-row[x+1];
         int detail=least(12,most(0,abs(laplace)-5)*strength/8);
@@ -350,8 +452,29 @@ KERNEL void finish(const WdUpscale *p,int y,const uint8_t *in,size_t stride,uint
     uint8_t *row=line(p,y);
     row[-1]=row[0];
     row[p->width]=row[p->width-1];
-    enhance(p->bounds,row,y ? line(p,y-1) : row,y+1<p->height ? line(p,y+1) : row,
-            p->width,(int)p->detail,dst);
+    enhance(p,row,y ? line(p,y-1) : row,y+1<p->height ? line(p,y+1) : row,dst);
+}
+
+KERNEL void filter_row(const WdUpscale *p,const Kernel *f,const uint8_t *in,
+                       int16_t *row,bool chroma)
+{
+    int width=p->width,c=chroma ? 2 : 1;
+#ifdef WD_VECTOR_SCALE
+    if (p->packed[chroma]) {
+        int x=horizontal_avx2(p->packed[chroma],in,row,width);
+        if (x<width) horizontal(f+x/c,in,row+x,width-x,c);
+        return;
+    }
+#endif
+    if (width==p->w*2 && width>=32)
+        double_row(f,in,row,width,c);
+    else if (width>=36 && (width==p->w*3 || width*2==p->w*3))
+        triple_phase(f,in,row,width,width==p->w*3 ? 1 : 2,c);
+    else if (width>=48 && width==p->w*4)
+        quad_phase(f,in,row,width,1,c);
+    else if (width>=48 && width*3==p->w*4)
+        quad_phase(f,in,row,width,3,c);
+    else horizontal(f,in,row,width,c);
 }
 
 KERNEL void plane(WdUpscale *p,const uint8_t *in,size_t stride,uint8_t *out,bool chroma)
@@ -366,16 +489,12 @@ KERNEL void plane(WdUpscale *p,const uint8_t *in,size_t stride,uint8_t *out,bool
             int source=k->at[j],slot=source%TAPS;
             int16_t *row=p->rows+slot*width;
             if (cache[slot]!=source) {
-                if (width==p->w*2 && width>=32)
-                    double_row(f->horizontal,in+source*stride,row,width,chroma ? 2 : 1);
-                else if (width>=36 && (width==p->w*3 || width*2==p->w*3))
-                    triple_phase(f->horizontal,in+source*stride,row,width,width==p->w*3 ? 1 : 2,chroma ? 2 : 1);
-                else horizontal(f->horizontal,in+source*stride,row,width,chroma ? 2 : 1);
+                filter_row(p,f->horizontal,in+source*stride,row,chroma);
                 cache[slot]=source;
             }
             rows[j]=row;
         }
-        vertical(rows,k->coefficient,chroma ? out+y*width : line(p,y),width);
+        vertical(p,rows,k->coefficient,chroma ? out+y*width : line(p,y));
         if (!chroma && y) finish(p,y-1,in,stride,out+(y-1)*width);
     }
     if (!chroma) finish(p,height-1,in,stride,out+(height-1)*width);
