@@ -461,7 +461,9 @@ int wmain(int argc,WCHAR **argv)
     CHECK(!s->player.process && s->hidden.running && s->hidden_left>1000);
     revealed=absence(s->hidden_left-5);
     hide(false);
-    CHECK(s->companion.process && !s->player.process);
+    CHECK(s->companion.process && !s->player.process && !s->stage.process);
+    CHECK(s->queued && s->blend_wake==s->queued->timer.deadline && s->blend_wake==revealed+5);
+    CHECK(s->companion.shared->source.id==b && s->companion.shared->volume==0);
     HANDLE successor=s->companion.process;
     Sleep(85);
     wd_refresh();

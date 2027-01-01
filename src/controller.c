@@ -432,6 +432,21 @@ static void reconcile(int i,uint64_t now)
     }
     if (!s->stage.process) {
         s->retry_at=0;
+        // Less than one output frame remains in the previous movie.
+        // Do not open a second decoder solely to retire it at the next
+        // refresh. Prepare the successor now and keep it silent until the
+        // real deadline. wd_refresh then resolves the clock and adopts it.
+        const Show *queued=s->queued;
+        if (s->catching_up && !s->player.process && s->next_kind==WD_VIDEO &&
+            queued && queued->restore_intro && queued->timer.running &&
+            wd_timer_left(&queued->timer,now)<1000u/(unsigned)fps) {
+            prepare_companion(i,s,next_route.run);
+            if (s->companion.process) {
+                s->decision.reason=WD_STARTING;
+                s->blend_wake=queued->timer.deadline;
+                return;
+            }
+        }
         int reserve=(int)reserve_for(s,s->next_kind);
         if (s->early && wd_blend_wait(&s->blend,now)>reserve) {
             // Metadata can reveal a shorter incoming step. Do not retain a

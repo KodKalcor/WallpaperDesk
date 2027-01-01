@@ -96,9 +96,17 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     wd_refresh();
     printf("Cover %d to %d ms, requested position %llu ms, stored remainder %llu ms\n",
            hide,show,(unsigned long long)s->seek_ms,(unsigned long long)s->hidden_left);
+    HANDLE successor=nullptr;
+    if (show==17980 && s->companion.process && !s->stage.process) {
+        successor=s->companion.process;
+        CHECK(s->queued && s->blend_wake==s->queued->timer.deadline);
+        CHECK(s->companion.shared->source.id==ids[row]);
+        puts("Last interval: prepared only the successor");
+    }
     CHECK(wait_for(row,overlap));
     printf("Uncovered at %d ms, ready after %lld ms\n",show,(int64_t)wd_clock_ms()-(int64_t)origin-show);
     if (resident) CHECK(previous==s->player.process);
+    if (successor) CHECK(s->player.process==successor);
     CHECK(check_picture(&s->player,row,start,true));
     if (overlap) CHECK(check_picture(&s->stage,1-row,start+8000,true));
     Sleep(180);
