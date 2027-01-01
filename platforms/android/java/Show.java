@@ -2,6 +2,7 @@ package io.github.kodkalcor.wallpaperdesk;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.content.res.AssetFileDescriptor;
@@ -255,8 +256,9 @@ final class Show {
         ContentResolver resolver = context.getContentResolver();
         for (UriPermission old : resolver.getPersistedUriPermissions()) {
             if (!keep.contains(old.getUri().toString())) {
+                // Include any write mode offered by the picker in an older version.
                 try { resolver.releasePersistableUriPermission(old.getUri(),
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); }
                 catch (SecurityException ignored) {}
             }
         }
@@ -273,7 +275,11 @@ final class Show {
         String mime = resolver.getType(uri);
         if (mime == null || (!mime.startsWith("image/") && !mime.startsWith("video/")))
             throw new IOException("Нужно выбрать фото или видео");
-        resolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        // On Android 9 an offered persistable mode can remain active even
+        // without a persisted grant. Keep only the read access we requested.
+        try { resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION); }
+        catch (SecurityException ignored) {}
         Step step = new Step(uri.toString(), name, mime.startsWith("video/"));
         step.duration = step.measure(context);
         return step;
