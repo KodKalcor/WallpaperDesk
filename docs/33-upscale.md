@@ -190,4 +190,19 @@ cmake --build out/x64 --target wd_scale_speed
 
 Сценарий измерения по умолчанию использует «Закат в пустыне». Укажите `-File` и `-Target` для другого ролика. Параметр `-Baseline` принимает путь к каталогу второй сборки. Каждый запуск получает отдельную папку в `out`. Сценарий выводит её путь, сохраняет MP4 и `timings.csv`. Для Linux доступен [тест FFmpeg](../tools/test-upscale.sh), для Android — [проверка MediaCodec](../platforms/android/tests/ScaleTest.java). Сценарии проверяют размеры, ориентацию, отмену и повторное использование результата.
 
+### Как измерить затраты на создание копии
+
+В сборке Windows с `BUILD_TESTING=ON` можно запустить [измерение](../tools/measure-upscale.ps1) с параметрами `-Resources` и `-InspectStreams`. В каталогах `out/x64` и `out/previous` должны лежать исполняемые файлы двух сравниваемых версий. Для измерения одной версии уберите `-Baseline out/previous`.
+
+```powershell
+cmake --build out/x64 --target wd_export_cost
+.\tools\measure-upscale.ps1 -Build out/x64 -Baseline out/previous -Target 1080 -Rounds 4 -Resources -InspectStreams
+```
+
+Сценарий чередует порядок версий. При каждом запуске он добавляет оригинал в отдельную библиотеку, создаёт MP4 и тут же повторяет запрос. Время импорта и проверки результата исключено. [Вспомогательная программа](../tests/export_cost.c) запускает `wdctl` внутри отдельного [объекта задания Windows](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects), чтобы учесть также короткоживущие процессы обработки видео. В поставку эта программа не входит.
+
+В `timings.csv` поля `render_*` относятся к созданию копии, `reuse_*` к повторному запросу. Сложите `user_ms` и `kernel_ms`, чтобы узнать суммарное время CPU. При параллельной работе нескольких ядер оно может превышать время по часам. `peak_bytes` показывает пиковый объём памяти, выделенной процессам задания с обязательством предоставить место. Это не показатель занятой видеопамяти. `read_bytes` и `write_bytes` относятся ко всем операциям ввода и вывода процессов. `processes` при повторном обращении должен равняться единице. Проверка также требует, чтобы путь, номер записи и время изменения MP4 остались прежними.
+
+При `-InspectStreams` установленный в системе FFmpeg после измерения вычисляет SHA-256 отдельно для пакетов видео и звука. Пустое поле звука означает отсутствие дорожки. Совпадение этих сумм позволяет сверить потоки без учёта даты создания MP4. У разных кодировщиков суммы могут различаться даже при одинаковом входном изображении. Длительность и метки времени проверяются [отдельно](28-media.md).
+
 Технические источники — [проверка доступности AVX2, раздел 14.7.1](https://cdrdv2-public.intel.com/843827/253665-sdm-vol-1-dec-24.pdf#page=359), [Media Foundation Sink Writer](https://learn.microsoft.com/en-us/windows/win32/medfound/tutorial--using-the-sink-writer-to-encode-video), [аппаратные преобразователи](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-readwrite-enable-hardware-transforms), [MediaCodec](https://developer.android.com/reference/android/media/MediaCodec), [MediaMuxer](https://developer.android.com/reference/android/media/MediaMuxer), [AVAssetReader](https://developer.apple.com/documentation/avfoundation/avassetreader), [AVAssetWriter](https://developer.apple.com/documentation/avfoundation/avassetwriter), [масштабирование FFmpeg](https://ffmpeg.org/ffmpeg-scaler.html), [фильтры FFmpeg](https://ffmpeg.org/ffmpeg-filters.html#unsharp).

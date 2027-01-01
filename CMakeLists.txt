@@ -447,6 +447,8 @@ add_executable(wd_motion EXCLUDE_FROM_ALL tools/motion.c)
 target_link_libraries(wd_motion PRIVATE wd_options)
 
 if(BUILD_TESTING)
+    add_executable(wd_export_cost tests/export_cost.c)
+    target_link_libraries(wd_export_cost PRIVATE wd_options)
     add_executable(wd_control_test tests/control.c ${WD_CONTROL})
     target_link_libraries(wd_control_test PRIVATE wd_child wd_desktop wd_ipc wd_store wd_events)
     add_dependencies(wd_control_test DeskVideo DeskPhoto)
