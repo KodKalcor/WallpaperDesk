@@ -63,15 +63,23 @@ final class Show {
     static final class Step {
         final String uri, name;
         final boolean video;
+        // Only the private playlist knows where the unscaled file came from.
+        // Never derive it from a display name or send it in a .wdlist.
+        private final String sourceUri, sourceName;
         int seconds, minute, fit, duration;
 
         Step(String location, String display, boolean movie) {
+            this(location, display, movie, null, null);
+        }
+        private Step(String location, String display, boolean movie, String source, String label) {
             uri = location;
             name = display;
             video = movie;
+            sourceUri = source;
+            sourceName = label;
         }
         Step(Step other) {
-            this(other.uri, other.name, other.video);
+            this(other.uri, other.name, other.video, other.sourceUri, other.sourceName);
             seconds = other.seconds;
             minute = other.minute;
             fit = other.fit;
@@ -115,6 +123,39 @@ final class Show {
             next.seconds = seconds;
             return next;
         }
+
+        Step rendered(String location, String display, int length) {
+            Step copy = new Step(location, display, true, hasSource() ? sourceUri : uri,
+                    hasSource() ? sourceName : name);
+            copy.duration = length;
+            return withVideo(copy);
+        }
+
+        boolean hasSource() { return sourceUri != null; }
+
+        // File worker only. A document can be replaced, moved or revoked while
+        // the cached MP4 remains playable. Leave that MP4 selected on failure.
+        Step restore(Context context) {
+            if (!hasSource()) return null;
+            Step original = withVideo(new Step(sourceUri, sourceName, true));
+            original.duration = original.measure(context);
+            return original.duration > 0 ? original : null;
+        }
+
+        private static Step read(JSONArray row) throws JSONException {
+            String uri = row.getString(0), name = row.getString(1);
+            boolean video = row.getBoolean(2);
+            JSONArray origin = row.optJSONArray(7);
+            if (video && uri.startsWith(ScaleJob.PREFIX) && origin != null &&
+                    origin.opt(0) instanceof String && origin.opt(1) instanceof String) {
+                String source = origin.getString(0), label = origin.getString(1);
+                boolean example = source.isEmpty() && !label.contains("/") && !label.contains("\\");
+                if (!label.isEmpty() && !uri.equals(source) && (example ||
+                        source.startsWith("content://") || source.startsWith(ScaleJob.PREFIX)))
+                    return new Step(uri, name, true, source, label);
+            }
+            return new Step(uri, name, video);
+        }
     }
 
     static int local() {
@@ -152,8 +193,10 @@ final class Show {
     String serialize() throws JSONException {
         JSONArray data = new JSONArray();
         for (Step s : steps) {
-            data.put(new JSONArray().put(s.uri).put(s.name).put(s.video)
-                    .put(s.seconds).put(s.minute).put(s.fit).put(s.duration));
+            JSONArray row = new JSONArray().put(s.uri).put(s.name).put(s.video)
+                    .put(s.seconds).put(s.minute).put(s.fit).put(s.duration);
+            if (s.hasSource()) row.put(new JSONArray().put(s.sourceUri).put(s.sourceName));
+            data.put(row);
         }
         return new JSONObject().put("steps", data).put("mode", mode).put("volume", volume)
                 .put("rate", rate).put("gestures", gestures).put("unloadSeconds", unloadSeconds)
@@ -181,7 +224,7 @@ final class Show {
                 if (data.length() > LIMIT) throw new JSONException("size");
                 for (int i = 0; i < data.length(); ++i) {
                     JSONArray row = data.getJSONArray(i);
-                    Step s = new Step(row.getString(0), row.getString(1), row.getBoolean(2));
+                    Step s = Step.read(row);
                     s.seconds = row.getInt(3);
                     s.minute = row.getInt(4);
                     s.fit = row.getInt(5);
@@ -198,9 +241,17 @@ final class Show {
         return result;
     }
 
-    void releaseUnused(Context context) {
+    HashSet<String> documents() {
         HashSet<String> keep = new HashSet<>();
-        for (Step step : steps) keep.add(step.uri);
+        for (Step step : steps) {
+            if (step.uri.startsWith("content://")) keep.add(step.uri);
+            if (step.hasSource() && step.sourceUri.startsWith("content://")) keep.add(step.sourceUri);
+        }
+        return keep;
+    }
+
+    void releaseUnused(Context context) {
+        HashSet<String> keep = documents();
         ContentResolver resolver = context.getContentResolver();
         for (UriPermission old : resolver.getPersistedUriPermissions()) {
             if (!keep.contains(old.getUri().toString())) {

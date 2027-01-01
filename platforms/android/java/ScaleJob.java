@@ -234,9 +234,8 @@ final class ScaleJob {
             int dot = name.lastIndexOf('.');
             if (dot > 0) name = name.substring(0, dot);
             String dimensions = codec.rotation % 180 == 0 ? width + "×" + height : height + "×" + width;
-            Show.Step copy = new Show.Step(uri, name + " · " + dimensions + " · " + DETAILS[detail] + ".mp4", true);
-            copy.duration = (int)((codec.duration + 500) / 1000);
-            return source.withVideo(copy);
+            return source.rendered(uri, name + " · " + dimensions + " · " + DETAILS[detail] + ".mp4",
+                    (int)((codec.duration + 500) / 1000));
         } catch (ErrnoException | RuntimeException e) {
             throw new IOException("Проверьте доступ к файлу и поддержку кодека на устройстве", e);
         } finally {

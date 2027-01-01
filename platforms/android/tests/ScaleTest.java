@@ -68,9 +68,22 @@ final class ScaleTest {
         list.steps.add(source);
         Show saved = Show.load(app, list.serialize());
         check(saved.samePlaylist(list), "copy persistence");
+        Show.Step reopened = new Show.Step(saved.steps.get(0));
+        reopened.fit = 1;
+        reopened.seconds = 37;
+        reopened.minute = 400;
+        Show.Step restored = reopened.restore(app);
+        check(restored != null && !restored.hasSource() && restored.uri.isEmpty() &&
+                source.name.equals(restored.name) && restored.duration == original &&
+                restored.fit == 1 && restored.seconds == 37 && restored.minute == 400 &&
+                java.util.Arrays.equals(digest(app, restored), before), "restore after restart and editing");
+        check(saved.steps.get(0).hasSource() && saved.steps.get(0).seconds == 53 &&
+                !saved.steps.get(1).hasSource(), "editor modified original list");
         ScaleJob reuse = new ScaleJob();
-        check(reuse.run(app, source, 0, 1).uri.equals(result.uri) && reuse.cached && reuse.frames == 0,
-                "same request should use the existing file");
+        Show.Step again = reuse.run(app, restored, 0, 1);
+        check(again.uri.equals(result.uri) && again.hasSource() && again.seconds == 37 &&
+                reuse.cached && reuse.frames == 0, "reuse after restore should keep the edited step");
+        sourceLinks(app, result);
         MediaPlayer player = new MediaPlayer();
         try (AssetFileDescriptor fd = saved.steps.get(0).descriptor(app)) {
             player.setVolume(0, 0);
@@ -84,6 +97,40 @@ final class ScaleTest {
         }
         Log.i("WdSessionTest", result.name + " " + job.frames + " frames, cached and playable in "
                 + (SystemClock.elapsedRealtime() - start) + " ms");
+    }
+
+    private static void sourceLinks(Context app, Show.Step result) throws Exception {
+        String uri = "content://example.invalid/document/42";
+        Show.Step document = new Show.Step(uri, "Private title.mp4", true);
+        Show list = new Show();
+        list.steps.add(document.rendered(result.uri, result.name, result.duration));
+        list.steps.add(new Show.Step(list.steps.get(0)));
+        list = Show.load(app, list.serialize());
+        check(list.documents().size() == 1 && list.documents().contains(uri), "retain source permission");
+        byte[] portable = list.export();
+        String text = new String(portable, java.nio.charset.StandardCharsets.UTF_8);
+        check(text.contains(result.name) && !text.contains("Private title") && !text.contains(uri) &&
+                !text.contains(ScaleJob.PREFIX), "private source in .wdlist");
+        list.read(app, new java.io.ByteArrayInputStream(portable), false);
+        list.steps.remove(0);
+        check(list.documents().contains(uri), "release while a duplicate still needs the file");
+        list.steps.clear();
+        check(list.documents().isEmpty(), "unused source permission");
+
+        Show.Step missing = new Show.Step("", "missing-original.mp4", true);
+        list.steps.add(missing.rendered(result.uri, result.name, result.duration));
+        Show.Step kept = Show.load(app, list.serialize()).steps.get(0);
+        check(kept.hasSource() && kept.restore(app) == null && kept.uri.equals(result.uri) &&
+                java.util.Arrays.equals(digest(app, result), digest(app, kept)), "lost source must keep the copy");
+
+        org.json.JSONObject data = new org.json.JSONObject(list.serialize());
+        org.json.JSONArray row = data.getJSONArray("steps").getJSONArray(0);
+        row.remove(7);
+        Show older = Show.load(app, data.toString());
+        check(older.samePlaylist(list) && !older.steps.get(0).hasSource(), "legacy seven-field step");
+        row.put(new org.json.JSONArray().put("file:///wrong").put("untrusted.mp4"));
+        Show damaged = Show.load(app, data.toString());
+        check(damaged.samePlaylist(list) && !damaged.steps.get(0).hasSource(), "invalid optional source");
     }
 
     private static int marker(Bitmap frame, int row) {

@@ -476,6 +476,11 @@ public final class MainActivity extends Activity {
         Show.Step s = new Show.Step(show.steps.get(index));
         if (hero != null) pictures.bind(hero, s, true);
         LinearLayout form = group(false);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Настройка шага")
+                .setView(scroll).setNegativeButton("Отмена", null)
+                .setPositiveButton("Готово", null).create();
         pad(form, 20, 7);
         ImageView preview = picture(12);
         form.addView(preview, FULL, dp(132));
@@ -495,24 +500,41 @@ public final class MainActivity extends Activity {
                 choose(VIDEO);
             });
             export.setVisibility(s.uri.startsWith(ScaleJob.PREFIX) ? View.VISIBLE : View.GONE);
-            Button enlarge = button("Апскейл видео", false, () -> {});
+            String scaleLabel = "Апскейл видео", restoreLabel = "Вернуть исходное видео";
+            Button enlarge = button(s.hasSource() ? restoreLabel : scaleLabel, false, () -> {});
+            java.util.function.Consumer<Show.Step> select = result -> {
+                selected[0] = result;
+                name.setText(result.name);
+                pictures.bind(preview, result, true);
+                enlarge.setText(result.hasSource() ? restoreLabel : scaleLabel);
+                export.setVisibility(result.uri.startsWith(ScaleJob.PREFIX) ? View.VISIBLE : View.GONE);
+            };
             enlarge.setOnClickListener(v -> {
                 if (busy) return;
-                if (selected[0] != s) {
-                    selected[0] = s;
-                    name.setText(s.name);
-                    pictures.bind(preview, s, true);
-                    enlarge.setText("Апскейл видео");
-                    export.setVisibility(s.uri.startsWith(ScaleJob.PREFIX) ? View.VISIBLE : View.GONE);
+                Show.Step current = selected[0];
+                if (!current.hasSource()) {
+                    upscale(current, fit.getSelectedItemPosition(), select);
                     return;
                 }
-                upscale(s, fit.getSelectedItemPosition(), result -> {
-                    selected[0] = result;
-                    name.setText(result.name);
-                    pictures.bind(preview, result, true);
-                    enlarge.setText("Вернуть исходное видео");
-                    export.setVisibility(View.VISIBLE);
-                });
+                Button done = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                done.setEnabled(false);
+                enlarge.setEnabled(false);
+                enlarge.setText("Проверка исходника…");
+                export.setEnabled(false);
+                new Thread(() -> {
+                    Show.Step original = current.restore(getApplicationContext());
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || !dialog.isShowing()) return;
+                        done.setEnabled(true);
+                        enlarge.setEnabled(true);
+                        export.setEnabled(true);
+                        if (original != null) select.accept(original);
+                        else {
+                            enlarge.setText(restoreLabel);
+                            message("Не удалось открыть исходное видео. В шаге осталась копия.");
+                        }
+                    });
+                }, "WallpaperDesk video source").start();
             });
             form.addView(enlarge, FULL, AUTO);
             form.addView(export, FULL, AUTO);
@@ -559,11 +581,6 @@ public final class MainActivity extends Activity {
         form.addView(position);
         form.addView(gap(), 1, dp(10));
         form.addView(moves);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.addView(form);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Настройка шага")
-                .setView(scroll).setNegativeButton("Отмена", null)
-                .setPositiveButton("Готово", null).create();
         actions(moves, button("Повторить", false, () -> {
             if (show.steps.size() >= Show.LIMIT) { message("В списке уже 512 шагов"); return; }
             Show.Step copy = new Show.Step(show.steps.get(index));
