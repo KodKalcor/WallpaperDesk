@@ -190,13 +190,25 @@ void wd_blend_limit(WdBlend *mix,uint64_t incoming_ms)
     if (!mix->started && mix->span>incoming_ms/2) mix->span=(unsigned)(incoming_ms/2);
 }
 
+// A slightly late wake-up is already part of the dissolve. Moving its
+// origin forward by even one millisecond on every scene slowly shifts the
+// entire playlist. Permit at most one frame of our 15 fps profile, and
+// always leave at least three quarters of a short blend visible.
+static bool near_start(const WdBlend *mix,uint64_t left)
+{
+    if (!left || left>mix->span) return false;
+    uint64_t late=mix->span-left;
+    return late<=67 && late<=mix->span/4;
+}
+
 void wd_blend_allow_late(WdBlend *mix,uint64_t now,bool outgoing_photo)
 {
     // Relative playlists only. A still can wait for the full dissolve. If
     // a decoder misses almost an entire movie transition, keep a visible
     // ramp instead of squeezing both streams into the last few frames.
     unsigned floor_ms=outgoing_photo || mix->span<1000 ? mix->span : 1000;
-    if (mix->started || wd_timer_left(&mix->end,now)>=floor_ms) return;
+    uint64_t left=wd_timer_left(&mix->end,now);
+    if (mix->started || left>=floor_ms || near_start(mix,left)) return;
     bool running=mix->end.running;
     wd_timer_set(&mix->end,floor_ms);
     wd_timer_due(&mix->end,now,running);
@@ -214,6 +226,10 @@ bool wd_blend_start(WdBlend *mix,uint64_t now)
 {
     if (mix->started || wd_blend_wait(mix,now)!=0) return false;
     uint64_t left=wd_timer_left(&mix->end,now);
+    if (near_start(mix,left)) {
+        mix->started=true;
+        return true;
+    }
     // A very slow decoder can miss the intended start. Prefer a brief
     // dissolve to a flash, while staying inside both clips' limits.
     unsigned minimum=mix->span<WD_FADE_MANUAL ? mix->span : WD_FADE_MANUAL;

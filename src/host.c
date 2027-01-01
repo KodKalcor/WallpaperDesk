@@ -509,6 +509,14 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             if (FAILED(hr)) return hr;
             p->paused_at=wd_clock();
             int64_t latest=p->paused_at-p->pts;
+            if (!p->origin && p->pts==0) {
+                // A prepared incoming layer was held at frame zero. Its
+                // motion, opacity and sound share the scheduled origin,
+                // including the short delay before the first presentation.
+                uint64_t env=(uint64_t)InterlockedCompareExchange64(&ch->envelope,0,0);
+                if ((env&(WD_GAIN_IN|WD_GAIN_HOLD))==WD_GAIN_IN)
+                    p->origin=(int64_t)(env>>16)*1000;
+            }
             if (!p->origin || p->origin>latest || latest-p->origin>WD_SECOND/4)
                 p->origin=latest;
             ch->first_position=wd_video_position(p->video);

@@ -265,13 +265,15 @@ int wmain(int argc,WCHAR **argv)
     if (windows) --argc;
     audio=argc>3 && !wcscmp(argv[argc-1],L"--silent-track");
     if (audio) --argc;
+    bool cadence=argc>3 && !wcscmp(argv[argc-1],L"--cadence");
+    if (cadence) --argc;
     bool uncued=argc>3 && !wcscmp(argv[argc-1],L"--uncued");
     if (uncued) --argc;
     bool preroll=argc>3 && !wcscmp(argv[argc-1],L"--preroll");
     if (preroll) --argc;
     bool resident=argc>3 && !wcscmp(argv[argc-1],L"--resident");
     if (resident) --argc;
-    if (audio && !resident && !preroll) return 2;
+    if (audio && !resident && !preroll && !cadence) return 2;
     past_end=argc>3 && !wcscmp(argv[argc-1],L"--past-end");
     if (past_end) --argc;
     bool stalls=argc>3 && !wcscmp(argv[argc-1],L"--stall");
@@ -292,7 +294,7 @@ int wmain(int argc,WCHAR **argv)
     app.prefs=wd_defaults();
     app.prefs.sound=audio;
     app.prefs.speaker=0;
-    app.prefs.fade_ms=short_loop || resident || preroll || uncued ? 4000 : 2000;
+    app.prefs.fade_ms=!cadence && (short_loop || resident || preroll || uncued) ? 4000 : 2000;
     app.prefs.unload_seconds=resident || preroll ? 30 : 1;
     app.db=wd_store_open();
     app.job=wd_job();
@@ -304,6 +306,7 @@ int wmain(int argc,WCHAR **argv)
     WdPlaylist plan={.info={.name=L"Видимые кадры",.count=2,.mode=WD_LOOP},
         .steps={{ids[0],0,0,WD_STRETCH},{ids[1],0,0,WD_STRETCH}}};
     if (short_loop) plan.steps[1].seconds=10;
+    if (cadence) plan.steps[0].seconds=plan.steps[1].seconds=6;
     CHECK(wd_list_save(app.db,&plan)==S_OK);
     WdStatus status;
     wd_dispatch(&(WdCommand){.op=WD_PLAY_LIST,.asset={.id=plan.info.id}},&status);
@@ -312,6 +315,49 @@ int wmain(int argc,WCHAR **argv)
     CHECK((uint16_t)first==1);
     CHECK(s->active->list.media_ms[0]==10000);
     origin=first>>16;
+    if (cadence) {
+        // Force a late callback on each prepared layer. Both real decoders
+        // and the audio envelopes must start from the planned time. Delay
+        // the completion callback as well, as a busy compositor would.
+        static const int lag[]={3,9,17,25,33,41,5,11,23,29,39,7};
+        uint64_t deadline=s->active->timer.deadline;
+        CHECK(s->active->timer.running);
+        for (int i=0;i<(int)WD_LEN(lag);i++) {
+            int row=i%2;
+            uint64_t start=deadline-2000;
+            int edge=(int)(start-origin);
+            s->video_reserve=2000;
+            until(edge-1900);
+            wd_refresh();
+            until(edge-180);
+            wd_refresh();
+            CHECK(s->early && s->stage.shared && s->stage.shared->state==WD_PREPARED);
+            CHECK(!s->blend.started && s->blend.end.deadline==deadline);
+            until(edge+lag[i]);
+            uint64_t delayed=wd_clock_ms()-start;
+            CHECK(wait_for(row,true));
+            CHECK(check_picture(&s->stage,1-row,edge,true));
+            until(edge+300);
+            wd_refresh();
+            CHECK(s->early && s->stage.shared && s->blend.started);
+            CHECK(check_picture(&s->stage,1-row,edge,false));
+            if (audio) CHECK(sent(&s->stage)>0 && sent(&s->player)>0);
+            int64_t actual=InterlockedCompareExchange64(&s->stage.shared->media_origin_ms,0,0);
+            int64_t intro=s->blend_at/WD_MS_100NS-(int64_t)start;
+            int64_t error=actual-(int64_t)start;
+            until(edge+2000+lag[(i+3)%WD_LEN(lag)]);
+            CHECK(wait_for(1-row,false));
+            deadline+=4000;
+            const WdTimer *timer=s->early ? &s->blend.end : &s->active->timer;
+            int64_t drift=(int64_t)timer->deadline-(int64_t)deadline;
+            printf("  callback +%llu ms, ramp error %+lld ms, origin error %+lld ms, deadline error %+lld ms\n",
+                   delayed,intro,error,drift);
+            CHECK(timer->running && !drift && !intro && llabs(error)<=2);
+        }
+        puts("Windows: scheduled origins across 12 delayed transitions OK");
+        result=0;
+        goto done;
+    }
     if (uncued) {
         // The next asset has never been opened by the new player. Its
         // stored duration can include AAC padding from a previous import.

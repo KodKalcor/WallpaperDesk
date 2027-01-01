@@ -166,4 +166,20 @@
 
 В [тесте возврата](../tools/test-sync.ps1) с `-Rounds` сравнение идёт с расчётной позицией на момент вывода первого кадра. Для роликов, перешедших через конец, учитывается кратчайшее расстояние по кругу. Задержка до готовности плеера измеряется отдельно от ошибки позиции.
 
+### Стабильность расписания при позднем вызове таймера
+
+Если при каждом переходе будить проигрыватель чуть позже и каждый раз отсчитывать весь шаг заново, задержки складываются. В модели с десятисекундными шагами и четырёхсекундным наложением постоянные 9 мс опоздания давали 90 с сдвига за 10 000 смен. При 33 мс сдвиг доходил до 5 мин 30 с. Это симуляция времени с проверкой реальных функций [ядра](../src/playlist.c).
+
+Теперь при небольшом опоздании переход сразу начинается с той доли, которая уже должна быть видна. Его исходная длительность и время завершения сохраняются. Допустимое опоздание ограничено одним кадром при 15 кадрах/с (67 мс с округлением) и четвертью длины перехода. Если подготовка затянулась сильнее, действует обычное правило сокращения или переноса перехода. У команды ручного переключения остаётся собственный короткий переход.
+
+В [четырёх сериях](../tests/deck.c) по 10 000 смен чередуются фотографии и видео. Длительность перехода 0,5 или 4 с. Верхний слой готов заранее либо к моменту позднего вызова. Начало задерживали на 1–67 мс, подтверждение конца на 0–30 мс. Все 40 000 сроков следующего переключения совпали с расчётом.
+
+```powershell
+ctest --test-dir out/x64 -R '^(playlist|deck)$' --output-on-failure
+.\tools\test-desktop-clock.ps1 -Build out/x64 -Cadence -Audio -Windows -Upscale
+.\tools\test-desktop-clock.ps1 -Build out/x64 -Cadence -Audio -Windows -Upscale -ShortLoop
+```
+
+В отдельной проверке на Windows x64 и x86 два реальных декодера воспроизводят увеличенные ролики с метками времени и тишиной AAC. Шаг длится 6 с, наложение 2 с. В половине серий второй ролик зациклен каждую секунду. На 48 переходах с фактическим опозданием вызова на 8–52 мс максимальный сдвиг начала наложения составил 0 мс, начала видео 0 мс и следующего срока переключения 0 мс. Привязка часов и момент вывода кадра измеряются отдельно. Наибольшее отклонение первого кадра составило 56 мс, последующего контрольного кадра 3 мс.
+
 Технические источники — [высокоточное время Windows](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps), [прозрачность окна](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setlayeredwindowattributes), [Android MediaPlayer](https://developer.android.com/reference/android/media/MediaPlayer#SEEK_CLOSEST), [AVPlayerLayer](https://developer.apple.com/documentation/avfoundation/avplayerlayer), [XComposite](https://manpages.debian.org/trixie/libxcomposite-dev/Xcomposite.3.en.html), [Wayland alpha modifier](https://wayland.app/protocols/alpha-modifier-v1), [события mpv](https://github.com/mpv-player/mpv/blob/master/DOCS/man/input.rst#list-of-events), [точная перемотка GStreamer](https://gstreamer.freedesktop.org/documentation/gstreamer/gstsegment.html#GstSeekFlags), [Android SurfaceTexture](https://developer.android.com/reference/android/graphics/SurfaceTexture#getTimestamp()).

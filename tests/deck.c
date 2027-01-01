@@ -3,6 +3,36 @@
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "%s:%d %s\n",__FILE__,__LINE__,#test); return 1; } } while (0)
 
+// Simulated monotonic time. Alternate video and photo slides and vary both
+// callback latencies. The next deadline must not depend on either delay.
+static int delayed_callbacks(unsigned fade,bool ready_early)
+{
+    WdDeck d;
+    WdTransition t={};
+    wd_deck_reset(&d);
+    CHECK(wd_deck_add(&d,10,0,WD_COVER) && wd_deck_add(&d,10,1,WD_COVER));
+    CHECK(wd_deck_start(&d,WD_LOOP,1,0,0)==0);
+    wd_deck_ready(&d,true,10000,0,0);
+    uint64_t deadline=10000;
+    for (unsigned i=0;i<10000;i++) {
+        uint64_t start=deadline-fade;
+        unsigned delay=1+i%67,overrun=(i*19)%31;
+        bool photo=(i&1)!=0;
+        uint64_t now=start+delay;
+        CHECK(wd_transition_tick(&t,&d,start-500,0,true,fade)==(int)(!photo));
+        wd_transition_ready(&t,&d,ready_early ? start-150 : now,photo,photo ? 10000 : 0,photo);
+        CHECK(wd_transition_weight(&t,now)==(int)wd_weight(delay,fade));
+        CHECK(t.blend.span==fade && t.blend.end.deadline==deadline);
+        now=deadline+overrun;
+        CHECK(wd_transition_weight(&t,now)==WD_UNITY);
+        wd_transition_commit(&t,&d,now,0);
+        deadline+=10000-fade;
+        CHECK(d.timer.running && d.timer.deadline==deadline);
+        CHECK(wd_deck_position(&d,now)==fade+overrun);
+    }
+    return 0;
+}
+
 static int short_loop(void)
 {
     WdDeck d;
@@ -337,6 +367,8 @@ int main(void)
     CHECK(wd_transition_follow(&t,&d,media,0,3210,5000,5210,&m));
     CHECK(m.position_ms==3210 && m.incoming==WD_STAY && !m.ended);
     CHECK(short_loop()==0);
+    CHECK(delayed_callbacks(4000,true)==0 && delayed_callbacks(4000,false)==0);
+    CHECK(delayed_callbacks(500,true)==0 && delayed_callbacks(500,false)==0);
     CHECK(restore()==0);
     puts("deck OK");
     return 0;

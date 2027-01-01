@@ -4,11 +4,14 @@
 [CmdletBinding()]
 param([string]$Build='out\x64',[switch]$Upscale,[switch]$ShortLoop,[switch]$Windows,
       [switch]$Stall,[switch]$PastEnd,[switch]$Resident,[switch]$Preroll,[switch]$Audio,
-      [string]$ExistingBuild,[switch]$Uncued)
+      [string]$ExistingBuild,[switch]$Uncued,[switch]$Cadence)
 $ErrorActionPreference='Stop'
+if ($Cadence -and ($Uncued -or $Stall -or $Preroll -or $Resident -or $PastEnd)) {
+    throw 'Use -Cadence as a separate scenario'
+}
 if ($Uncued -and ($Stall -or $Preroll -or $Resident -or $PastEnd)) {throw 'Use -Uncued as a separate scenario'}
 if ($ExistingBuild -and !$Upscale) {throw 'Use -ExistingBuild with -Upscale to prepare a previous library'}
-if ($Audio -and !$Resident -and !$Preroll) {throw 'Use -Audio with -Resident or -Preroll'}
+if ($Audio -and !$Resident -and !$Preroll -and !$Cadence) {throw 'Use -Audio with -Resident, -Preroll or -Cadence'}
 if (($Stall -and ($PastEnd -or $Preroll)) -or ($Resident -and ($Stall -or $PastEnd -or $Preroll))) {
     throw 'Use -Stall and -Resident separately from -PastEnd and -Preroll'
 }
@@ -45,6 +48,7 @@ try {
     if ($Resident) { $movies+='--resident' }
     if ($Preroll) { $movies+='--preroll' }
     if ($Uncued) { $movies+='--uncued' }
+    if ($Cadence) { $movies+='--cadence' }
     if ($Audio) { $movies+='--silent-track' }
     if ($Windows) { $movies+='--windows' }
     & $program @movies

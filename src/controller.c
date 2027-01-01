@@ -313,9 +313,9 @@ static bool blend_ready(Slot *s,Route route,uint64_t now,int fps)
         } else if (!wd_blend_start(mix,now)) {
             s->blend_wake=mix->end.deadline-mix->span;
             return false;
-        } else intro=0;
+        } else intro=mix->span-(unsigned)wd_timer_left(&mix->end,now);
         s->active->restore_intro=0;
-        s->blend_at=wd_clock()-(int64_t)intro*WD_MS_100NS;
+        s->blend_at=((int64_t)now-intro)*WD_MS_100NS;
         sync_blend(s);
     }
     if (s->next_kind==WD_VIDEO) wd_child_volume(&s->stage,wd_group_volume(route.run));
