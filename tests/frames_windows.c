@@ -222,6 +222,7 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     DWORD top=(resident || audio || return_deadline) && s->early && s->stage.process ?
               GetProcessId(s->stage.process) : 0;
     bool started=top && s->blend.started;
+    bool loading=top && !resident && !started && player_state(&s->stage)==WD_LOADING;
     if (windows) { CHECK(wd_clock_change(true)); }
     else app.covered[0]=true;
     uint64_t notified=wd_clock_ms();
@@ -229,8 +230,9 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     CHECK(s->hidden.running);
     until(hide+150);
     wd_refresh();
+    LONG upper_state=player_state(&s->stage);
     if (player_state(&s->player)!=WD_FROZEN ||
-        (top && player_state(&s->stage)!=(started ? WD_FROZEN : WD_PREPARED)))
+        (top && upper_state!=(started ? WD_FROZEN : WD_PREPARED) && !(loading && upper_state==WD_LOADING)))
         fprintf(stderr,"Cover requested at %d ms, notified at %llu ms, checked at %llu ms, states %ld/%ld\n",
                 hide,notified-origin,wd_clock_ms()-origin,player_state(&s->player),player_state(&s->stage));
     CHECK(s->player.shared && s->player.shared->state==WD_FROZEN);
@@ -240,7 +242,8 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     if (top) {
         CHECK(s->stage.shared);
         if (started) CHECK(s->stage.shared->state==WD_FROZEN && other);
-        else CHECK(s->stage.shared->state==WD_PREPARED && !s->stage.shared->frames);
+        else CHECK((upper_state==WD_PREPARED || (loading && upper_state==WD_LOADING)) &&
+                   !s->stage.shared->frames);
     }
     until(hide+350);
     wd_refresh();
@@ -256,7 +259,9 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
             int64_t opened=InterlockedCompareExchange64(&t->decoder_ms,0,0);
             int64_t closed=InterlockedCompareExchange64(&t->decoder_closed_ms,0,0);
             printf("  Covered preroll: decoder %lld, released %lld, no device or samples\n",opened,closed);
-            CHECK(opened && closed>=opened);
+            // A cover can arrive before preroll has even opened the audio
+            // reader. An explicitly prepared resident layer must release it.
+            CHECK((loading || opened) && closed>=opened && !s->stage.shared->frames);
         }
     }
     if (!resident) {
@@ -278,6 +283,7 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     printf("Cover %d to %d ms, requested position %llu ms, stored remainder %llu ms\n",
            hide,show,(unsigned long long)s->seek_ms,(unsigned long long)s->hidden_left);
     HANDLE successor=nullptr;
+    DWORD pair[2]={};
     if (defer_until) {
         // Simulate a delayed controller notification after both processes
         // have launched. Neither layer is allowed to play in the meantime.
@@ -288,6 +294,12 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
         CHECK(!s->stage.shared->frames && !s->companion.shared->frames);
         CHECK(!sent(&s->stage) && !sent(&s->companion));
         if (s->companion.shared->source.id==ids[row]) successor=s->companion.process;
+        if (overlap && s->stage.shared->source.id==ids[row] &&
+            s->companion.shared->source.id==ids[1-row]) {
+            pair[0]=GetProcessId(s->stage.process);
+            pair[1]=GetProcessId(s->companion.process);
+            CHECK(pair[0] && pair[1] && pair[0]!=pair[1]);
+        }
         printf("  Prepared %lld/%lld, dispatch at %llu ms, previous deadline %llu ms\n",
                s->stage.shared->source.id,s->companion.shared->source.id,
                wd_clock_ms()-origin,s->queued->timer.deadline-origin);
@@ -311,6 +323,11 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     } else if (resident) CHECK(previous==GetProcessId(s->player.process));
     if (successor) CHECK(successor_id && s->player.process==successor &&
                          GetProcessId(s->player.process)==successor_id);
+    if (pair[0]) {
+        DWORD first=GetProcessId(s->player.process),second=GetProcessId(s->stage.process);
+        printf("  Prepared pair %lu/%lu -> %lu/%lu\n",pair[0],pair[1],first,second);
+        CHECK(first==pair[0] && second==pair[1]);
+    }
     CHECK(check_picture(&s->player,row,start,true));
     int incoming=start+10000-(int)app.prefs.fade_ms;
     if (overlap) CHECK(check_picture(&s->stage,1-row,incoming,true));

@@ -356,12 +356,17 @@ static void prepare_companion(int i,Slot *s,unsigned run)
     if (SUCCEEDED(wd_stage(i,&peer,app.links,a,run))) s->companion=peer.stage;
 }
 
+static bool same_layer(const WdChild *child,WdAssignment a)
+{
+    const WdChannel *ch=child->shared;
+    return ch && a.id==ch->source.id && a.fit==ch->fit && a.matte==ch->matte;
+}
+
 static void adopt_companion(Slot *s,WdChild peer)
 {
     if (!peer.process) return;
-    WdChannel *ch=peer.shared;
     if (s->pending && !s->stage.process && (s->early || s->catching_up) &&
-        s->wanted.id==ch->source.id && s->wanted.fit==ch->fit && s->wanted.matte==ch->matte)
+        same_layer(&peer,s->wanted))
         s->stage=peer;
     else wd_child_close(&peer,false);
 }
@@ -369,17 +374,42 @@ static void adopt_companion(Slot *s,WdChild peer)
 // The same asset can occur again with a different media clock. Compare
 // the launch origin with the newly resolved visit once the reader is ready.
 // This also covers a companion that was still loading at adoption.
-static bool align_return(Slot *s,uint64_t now)
+static bool align_return(WdChild *child,uint64_t since,uint64_t seek_ms,uint64_t now)
 {
-    WdChannel *ch=s->stage.shared;
+    WdChannel *ch=child->shared;
+    if (ch->source.kind==WD_PHOTO) return true;
     int64_t prior=InterlockedCompareExchange64(&ch->media_origin_ms,0,0);
-    int64_t origin=(int64_t)s->hidden.since-(int64_t)s->seek_ms;
+    int64_t origin=(int64_t)since-(int64_t)seek_ms;
     if (prior==origin) return true;
     int64_t duration=ch->source.duration/WD_MS_100NS;
-    if (duration<=0 || now<s->hidden.since) return false;
-    if ((prior-origin)%duration==0) return true;
-    uint64_t position=wd_media_after(s->seek_ms,now-s->hidden.since,(uint64_t)duration);
-    return wd_child_seek(&s->stage,position,(int64_t)now);
+    if (duration<=0 || now<since) return false;
+    if ((prior%duration-origin%duration)%duration==0) return true;
+    uint64_t position=wd_media_after(seek_ms,now-since,(uint64_t)duration);
+    return wd_child_seek(child,position,(int64_t)now);
+}
+
+// A late wake can land inside the same pair on a later pass. Keep the
+// two invisible surfaces in their original order. Never repurpose a
+// lower surface as an overlay or reuse a host already told to present.
+static bool keep_pair(Slot *s,WdChild lower,WdChild upper,uint64_t now)
+{
+    const Show *show=s->queued;
+    if (!lower.process || !s->catching_up || !show || !show->restore_intro ||
+        (unsigned)show->restore_next>=show->list.info.count ||
+        s->player.process || s->stage.process || s->companion.process) return false;
+    const WdStep *step=&show->list.steps[show->restore_next];
+    WdAssignment next={.id=step->asset,.fit=step->fit};
+    if (!same_layer(&lower,s->wanted) || !same_layer(&upper,next) ||
+        !upper.shared->translucent || lower.shared->state!=WD_PREPARED ||
+        upper.shared->state!=WD_PREPARED || (lower.shared->control&255)!=WD_STAGE ||
+        (upper.shared->control&255)!=WD_STAGE) return false;
+    if (!align_return(&upper,s->hidden.since,show->restore_intro,now)) return false;
+    // Let reconcile verify the measured duration and align the lower
+    // video as usual. The upper one is adopted only after the first frame.
+    lower.prepared=0;
+    s->stage=lower;
+    s->companion=upper;
+    return true;
 }
 
 static uint64_t stage_deadline(const Slot *s)
@@ -548,7 +578,7 @@ static void reconcile(int i,uint64_t now)
                 correct_return(i,s,now);
                 return;
             }
-            if (s->catching_up && !align_return(s,now)) {
+            if (s->catching_up && !align_return(&s->stage,s->hidden.since,s->seek_ms,now)) {
                 wd_child_close(&s->stage,false);
                 s->blend_wake=now;
                 return;
@@ -639,20 +669,25 @@ void wd_refresh(void)
         bool switching=app.change && (app.change->mask&(1u<<i));
         Slot *s=&app.slots[i];
         if (!switching) {
-            WdChild ready={};
+            WdChild ready={},lower={};
             if (s->companion.process && s->queued && s->queued->timer.running &&
                 now>=s->queued->timer.deadline) {
                 // The outgoing clip expired before its first display. Resolve
                 // the cursor again without ever presenting that stale scene.
                 ready=s->companion;
+                lower=s->stage;
                 s->companion=(WdChild){};
+                s->stage=(WdChild){};
                 WdHidden hidden=s->hidden;
                 wd_clear_stage(s);
                 s->hidden=hidden;
                 s->hidden.running=true;
             }
             follow_time(i,now);
-            adopt_companion(s,ready);
+            if (ready.process && !keep_pair(s,lower,ready,now)) {
+                if (lower.process) wd_child_close(&lower,false);
+                adopt_companion(s,ready);
+            }
             playlist_tick(i,now);
         }
         else if (app.slots[i].active) wd_timer_due(&app.slots[i].active->timer,now,false);
