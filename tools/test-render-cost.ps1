@@ -91,6 +91,7 @@ try {
                 graphics_3d_percent=Get-RenderMean $samples graphics_3d
             }
             if ($log -match 'system CPU mean ([0-9.]+)%') {$run.host_cpu_percent=[double]$Matches[1]}
+            if ($log -match 'host CPU cycles (\d+)') {$run.cpu_cycles=[uint64]$Matches[1]}
             if ($log -match 'timeline elapsed ([0-9.]+) ms, last ([0-9.]+) ms, lag ([-0-9.]+) ms') {
                 $run.playback_ms=[double]$Matches[1]
                 $run.last_frame_ms=[double]$Matches[2]

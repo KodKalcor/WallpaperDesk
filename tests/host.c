@@ -175,12 +175,15 @@ int wmain(int argc,WCHAR **argv)
     printf("host-pid %lu\n",GetProcessId(c.process));
     fflush(stdout);
     if (index) CHECK(GetForegroundWindow()==front);
+    ULONG64 cycles_before=0,cycles_after=0;
+    bool cycles=QueryProcessCycleTime(c.process,&cycles_before);
     uint64_t before=ticks(c.process);
     int64_t run=wd_clock();
     if (!watch(c.process,samples,&count_samples,run,ms)) {
         fprintf(stderr,"Player stopped after %lld frames, hr=%08lx\n",sh->frames,(DWORD)sh->result);
         goto cleanup;
     }
+    cycles=cycles && QueryProcessCycleTime(c.process,&cycles_after) && cycles_after>=cycles_before;
     PROCESS_MEMORY_COUNTERS_EX mem={.cb=sizeof(mem)};
     GetProcessMemoryInfo(c.process,(PROCESS_MEMORY_COUNTERS *)&mem,sizeof(mem));
     double cpu=100.*(ticks(c.process)-before)/(wd_clock()-run);
@@ -192,6 +195,9 @@ int wmain(int argc,WCHAR **argv)
     printf("pause %.2f ms, %lld frames/%lld reads, pts %.4f, CPU(one core) %.2f%% private %.2f MiB\n",
            (frozen-pause)/1e4,frames,requests,sh->last_pts/1e7,cpu,mem.PrivateUsage/1048576.);
     system_report(samples,count_samples);
+    // Keep hardware cycle counts separate from elapsed and scheduled CPU
+    // time. This samples only the child player, outside its render loop.
+    if (cycles) printf("host CPU cycles %llu\n",(unsigned long long)(cycles_after-cycles_before));
     CHECK(s->kind==WD_PHOTO ? frames==1 && !requests : frames>=ms*0.001*10);
     CHECK(s->kind!=WD_VIDEO || frames<(int64_t)ms*fps/1000+5);
     if (s->kind==WD_VIDEO && !index) {
