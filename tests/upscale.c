@@ -55,6 +55,14 @@ int main(void)
     CHECK(!wd_upscale_new(0,0,640,480,WD_DETAIL_BALANCED));
     CHECK(!wd_upscale_new(640,480,640,480,WD_DETAIL_BALANCED));
     CHECK(!wd_upscale_new(320,180,640,360,WD_DETAIL_COUNT));
+    CHECK(!wd_upscale_uses_avx2(nullptr));
+    WdUpscale *probe=wd_upscale_new(16,16,32,32,WD_DETAIL_BALANCED);
+    CHECK(probe);
+#if defined(WD_BASELINE_SCALE) || (!defined(__i386__) && !defined(__x86_64__))
+    CHECK(!wd_upscale_uses_avx2(probe));
+#endif
+    puts(wd_upscale_uses_avx2(probe) ? "Scaler kernel: AVX2" : "Scaler kernel: baseline");
+    wd_upscale_free(probe);
     uint8_t src[]={0,1,2,3,4,5,6,7,10,11,12,13};
     uint8_t rotated[sizeof(src)],again[sizeof(src)];
     CHECK(wd_rotate_nv12(src,src+8,4,4,2,90,rotated,sizeof(rotated)));

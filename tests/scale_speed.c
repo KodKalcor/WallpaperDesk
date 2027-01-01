@@ -50,8 +50,9 @@ static bool measure(int w,int h,int width,int height,WdDetail detail)
     uint64_t check=0;
     for (size_t i=0;i<capacity;i++) check=check*257+out[i];
     qsort(timings,ROUNDS,sizeof(double),order);
-    printf("%dx%d -> %dx%d  mode %d  p50 %.3f ms  p95 %.3f ms  %016llx\n",
-           w,h,width,height,(int)detail,timings[ROUNDS/2],timings[23],(unsigned long long)check);
+    printf("%dx%d -> %dx%d  mode %d  p50 %.3f ms  p95 %.3f ms  %016llx  %s\n",
+           w,h,width,height,(int)detail,timings[ROUNDS/2],timings[23],(unsigned long long)check,
+           wd_upscale_uses_avx2(p) ? "avx2" : "baseline");
     fflush(stdout);
     wd_upscale_free(p);
     free(input);

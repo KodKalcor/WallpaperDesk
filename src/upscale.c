@@ -3,6 +3,30 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Build the same integer kernels twice on x86. Some cross toolchains
+// supply a permanently empty __cpu_model, even on an AVX2 machine.
+// Check the local CPU and the OS save mask once when creating the plan.
+#if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__)) && !defined(WD_BASELINE_SCALE)
+#include <cpuid.h>
+#define WD_VECTOR_SCALE 1
+#define KERNEL [[gnu::always_inline]] static inline
+
+[[gnu::target("xsave")]] static bool ymm_enabled(void)
+{
+    return (__builtin_ia32_xgetbv(0)&6)==6;
+}
+
+static bool avx2_available(void)
+{
+    unsigned a,b,c,d;
+    const unsigned state=bit_XSAVE|bit_OSXSAVE|bit_AVX;
+    return __get_cpuid(1,&a,&b,&c,&d) && (c&state)==state &&
+           __get_cpuid_count(7,0,&a,&b,&c,&d) && (b&bit_AVX2) && ymm_enabled();
+}
+#else
+#define KERNEL static inline
+#endif
+
 // A six-tap separable Lanczos filter. Coordinates and normalized Q12 weights
 // are computed once per job. Signed Q4 intermediate rows retain undershoot
 // until after the vertical pass. Memory use is independent of clip length.
@@ -26,7 +50,13 @@ struct WdUpscale {
     Bounds *cells,*bounds;
     int w,h,width,height;
     WdDetail detail;
+    bool avx2;
 };
+
+bool wd_upscale_uses_avx2(const WdUpscale *p)
+{
+    return p && p->avx2;
+}
 
 static bool valid(int w,int h)
 {
@@ -144,6 +174,9 @@ WdUpscale *wd_upscale_new(int w,int h,int width,int height,WdDetail detail)
     p->w=w; p->h=h;
     p->width=width; p->height=height;
     p->detail=detail;
+#ifdef WD_VECTOR_SCALE
+    p->avx2=avx2_available();
+#endif
     p->luma=(Filter){coefficients(w,width),coefficients(h,height)};
     p->chroma=(Filter){coefficients(w/2,width/2),coefficients(h/2,height/2)};
     p->rows=malloc((size_t)width*TAPS*sizeof(*p->rows));
@@ -168,16 +201,6 @@ static inline uint8_t clamp(int value)
 {
     return (uint8_t)(value<0 ? 0 : value>255 ? 255 : value);
 }
-
-// Compile the same integer kernels twice on Windows x86. The generic path
-// keeps the platform's minimum ISA. Only call the AVX2 variant after the
-// compiler runtime has checked both CPU features and OS vector support.
-#if defined(_WIN32) && defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__)) && !defined(WD_BASELINE_SCALE)
-#define WD_VECTOR_SCALE 1
-#define KERNEL [[gnu::always_inline]] static inline
-#else
-#define KERNEL static inline
-#endif
 
 KERNEL void horizontal(const Kernel *filters,const uint8_t *src,int16_t *row,int width,int channels)
 {
@@ -221,14 +244,27 @@ KERNEL void double_row(const Kernel *f,const uint8_t *restrict src,int16_t *rest
     horizontal(f+n-6,src,row+width-6*channels,6*channels,channels);
 }
 
-// 720p to 1080p and 360p to 1080p have three repeating luma phases.
+// 720p to 1080p and 360p to 1080p have three repeating phases per channel.
 // Leave the first and last three groups to the clamped boundary kernel.
 KERNEL void triple_phase(const Kernel *f,const uint8_t *restrict src,int16_t *restrict row,
-                         int width,int step)
+                         int width,int step,int channels)
 {
-    horizontal(f,src,row,9,1);
+    int n=width/channels;
+    // Keep interleaved U and V paired through all three phases.
+    horizontal(f,src,row,9*channels,channels);
     const int16_t *a=f[9].coefficient,*b=f[10].coefficient,*c=f[11].coefficient;
-    if (step==1) {
+    if (channels==2) {
+        for (int i=0;i<n/3-6;i++) {
+            const uint8_t *s=src+2*(step==1 ? i : 2*i+3);
+            int16_t *dst=row+18+i*6;
+            dst[0]=convolve(a,s,2);
+            dst[1]=convolve(a,s+1,2);
+            dst[2]=convolve(b,s+2,2);
+            dst[3]=convolve(b,s+3,2);
+            dst[4]=convolve(c,s+2*step,2);
+            dst[5]=convolve(c,s+2*step+1,2);
+        }
+    } else if (step==1) {
         for (int i=0;i<width/3-6;i++) {
             row[9+i*3]=convolve(a,src+i,1);
             row[10+i*3]=convolve(b,src+i+1,1);
@@ -239,7 +275,7 @@ KERNEL void triple_phase(const Kernel *f,const uint8_t *restrict src,int16_t *re
         row[10+i*3]=convolve(b,src+2*i+4,1);
         row[11+i*3]=convolve(c,src+2*i+5,1);
     }
-    horizontal(f+width-9,src,row+width-9,9,1);
+    horizontal(f+n-9,src,row+width-9*channels,9*channels,channels);
 }
 
 KERNEL void vertical(const int16_t *const rows[TAPS],const int16_t k[TAPS],
@@ -267,6 +303,17 @@ static inline Bounds limits(int a,int b,int c,int d)
 KERNEL void expand(Bounds *restrict cells,Bounds *restrict bounds,const uint16_t *index,
                    const uint8_t *a,const uint8_t *b,int source,int width)
 {
+    // With double width, the first and last cells own one sample
+    // each. Every interior cell contributes the same limits twice.
+    if (width==source*2) {
+        bounds[0]=limits(a[0],a[0],b[0],b[0]);
+        for (int x=1;x<source;x++) {
+            Bounds pair=limits(a[x-1],a[x],b[x-1],b[x]);
+            bounds[x*2-1]=bounds[x*2]=pair;
+        }
+        bounds[width-1]=limits(a[source-1],a[source-1],b[source-1],b[source-1]);
+        return;
+    }
     cells[0]=limits(a[0],a[0],b[0],b[0]);
     for (int x=1;x<source;x++) cells[x]=limits(a[x-1],a[x],b[x-1],b[x]);
     cells[source]=limits(a[source-1],a[source-1],b[source-1],b[source-1]);
@@ -321,8 +368,8 @@ KERNEL void plane(WdUpscale *p,const uint8_t *in,size_t stride,uint8_t *out,bool
             if (cache[slot]!=source) {
                 if (width==p->w*2 && width>=32)
                     double_row(f->horizontal,in+source*stride,row,width,chroma ? 2 : 1);
-                else if (!chroma && width>=36 && (width==p->w*3 || width*2==p->w*3))
-                    triple_phase(f->horizontal,in+source*stride,row,width,width==p->w*3 ? 1 : 2);
+                else if (width>=36 && (width==p->w*3 || width*2==p->w*3))
+                    triple_phase(f->horizontal,in+source*stride,row,width,width==p->w*3 ? 1 : 2,chroma ? 2 : 1);
                 else horizontal(f->horizontal,in+source*stride,row,width,chroma ? 2 : 1);
                 cache[slot]=source;
             }
@@ -355,7 +402,7 @@ bool wd_upscale_nv12(WdUpscale *p,const uint8_t *y,const uint8_t *uv,size_t stri
     if (!p || !y || !uv || !packed || stride<(unsigned)p->w || stride>SIZE_MAX/(unsigned)p->h ||
         capacity<(size_t)p->width*p->height*3/2) return false;
 #ifdef WD_VECTOR_SCALE
-    if (__builtin_cpu_supports("avx2")) filter_avx2(p,y,uv,stride,packed);
+    if (p->avx2) filter_avx2(p,y,uv,stride,packed);
     else
 #endif
     filter_frame(p,y,uv,stride,packed);

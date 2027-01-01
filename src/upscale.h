@@ -18,6 +18,7 @@ bool wd_nv12_planes(WdPlane planes[3],int w,int h,uint8_t *packed,size_t bytes,b
 
 bool wd_scale_dimensions(int w,int h,WdScaleTarget target,int *width,int *height);
 WdUpscale *wd_upscale_new(int w,int h,int width,int height,WdDetail detail);
+bool wd_upscale_uses_avx2(const WdUpscale *plan);
 void wd_upscale_free(WdUpscale *plan);
 bool wd_upscale_nv12(WdUpscale *plan,const uint8_t *y,const uint8_t *uv,size_t stride,
                      uint8_t *packed,size_t capacity);
