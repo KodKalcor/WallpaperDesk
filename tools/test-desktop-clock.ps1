@@ -2,7 +2,7 @@
 # Decode the clock markers on synthetic outputs only. The diagnostic
 # wd_clock_host is never distributed as a wallpaper renderer.
 [CmdletBinding()]
-param([string]$Build='out\x64',[switch]$Upscale)
+param([string]$Build='out\x64',[switch]$Upscale,[switch]$ShortLoop)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
 $dir=(New-Item -ItemType Directory -Path "$root/out/display-clock-$([guid]::NewGuid())").FullName
@@ -13,20 +13,22 @@ $oldOutputs=$env:WALLPAPERDESK_TEST_OUTPUTS
 try {
     $env:WALLPAPERDESK_TEST_OUTPUTS='2'
     $env:WALLPAPERDESK_TEST_DIR=$dir
-    & "$PSScriptRoot/clock-fixtures.ps1" -Directory $dir
+    & "$PSScriptRoot/clock-fixtures.ps1" -Directory $dir -ShortLoop:$ShortLoop
     $movies=@("$dir/clock0.mp4","$dir/clock1.mp4")
     if ($Upscale) {
         for ($i=0;$i -lt 2;$i++) {
             $source=& $ctl add $movies[$i] | ConvertFrom-Json
             if ($LASTEXITCODE -or !$source.id) {throw 'Failed to import a marker movie'}
             $copy=& $ctl upscale $source.id 2x | ConvertFrom-Json
-            if ($LASTEXITCODE -or $copy.frames -ne 250 -or $copy.cached -or !$copy.path) {
-                throw 'Expected a fresh ten-second MP4'
+            $frames=if ($ShortLoop -and $i) {25} else {250}
+            if ($LASTEXITCODE -or $copy.frames -ne $frames -or $copy.cached -or !$copy.path) {
+                throw 'Expected a fresh MP4 with every input frame'
             }
             $movies[$i]=$copy.path
         }
         $env:WALLPAPERDESK_TEST_DIR=(New-Item -ItemType Directory -Path "$dir/converted").FullName
     }
+    if ($ShortLoop) { $movies+='--short-loop' }
     & $program @movies
     if ($LASTEXITCODE) {throw 'The displayed frame does not match the elapsed playlist time'}
 } finally {

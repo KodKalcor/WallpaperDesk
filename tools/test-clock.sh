@@ -1,6 +1,7 @@
 #!/bin/sh
 # sh tools/test-clock.sh ./build/wallpaperdesk ./build/wd_frames_x11 [clock directory or -] [./build/wd_compare_posix]
 # Set WD_CLOCK_INTERRUPTS=1 to cover the screen again while decoders are restarting.
+# Set WD_CLOCK_LOOPS=1 to repeat the second movie every second in a ten-second step.
 set -eu
 app=$1
 probe=$2
@@ -19,17 +20,27 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 media=$dir
+fade=2000
+cold=4
+if [ -n "${WD_CLOCK_LOOPS:-}" ]; then
+    fade=4000
+    cold=3
+else
+    unset WD_CLOCK_LOOPS
+fi
 if [ "$#" -gt 2 ] && [ "$3" != - ]; then
     media=$3
 else
     for row in 0 1; do
+        seconds=10
+        if [ "$row" = 1 ] && [ "$fade" = 4000 ]; then seconds=1; fi
         filter=$(sed "s/ROW/$row/g" "$(dirname "$0")/../tests/clock-filter.txt" | tr -d '\r')
-        ffmpeg -loglevel error -nostdin -n -f lavfi -i nullsrc=size=320x180:rate=25:duration=10 \
+        ffmpeg -loglevel error -nostdin -n -f lavfi -i "nullsrc=size=320x180:rate=25:duration=$seconds" \
             -vf "$filter" -pix_fmt yuv420p -an -c:v libtheora -q:v 9 -g 50 "$dir/clock$row.ogv"
     done
 fi
 test -s "$media/clock0.ogv" && test -s "$media/clock1.ogv"
-if [ "$#" -gt 3 ]; then
+if [ "$#" -gt 3 ] && [ "$fade" = 2000 ]; then
     test -x "$4"
     HOME="$dir" XDG_DATA_HOME="$dir" XDG_STATE_HOME="$dir" XDG_CACHE_HOME="$dir" \
         "$4" "$media/clock0.ogv" "$media/clock1.ogv"
@@ -47,7 +58,7 @@ export DISPLAY WD_TEST_XVFB="$DISPLAY" GST_REGISTRY="$dir/registry"
 for player in mpv gstreamer; do
     echo "Reading visible frames from $player"
     "$app" --backend x11 --player "$player" --unload-after 1 --software --verbose \
-        --fade-ms 2000 --sync-hidden on --seconds 10 --fit stretch -- \
+        --fade-ms "$fade" --sync-hidden on --seconds 10 --fit stretch -- \
         "$media/clock0.ogv" "$media/clock1.ogv" >"$dir/log" 2>&1 &
     pid=$!
     if ! "$probe"; then cat "$dir/log"; exit 1; fi
@@ -56,6 +67,6 @@ for player in mpv gstreamer; do
     ids=$(sed -n 's/^ready step=1 .* pid=//p' "$dir/log" | head -n 2)
     test "$(printf '%s\n' "$ids" | wc -l)" -eq 2
     test "$(printf '%s\n' "$ids" | sort -u | wc -l)" -eq 1
-    test "$(grep -c '^released step=' "$dir/log")" -ge 4
+    test "$(grep -c '^released step=' "$dir/log")" -ge "$cold"
 done
 echo 'X11: both rows, all returns, opacity and retained decoders OK'

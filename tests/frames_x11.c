@@ -25,6 +25,7 @@ static void wait_until(int64_t when)
 typedef struct {
     int a,b,first,second;
 } Samples;
+static bool short_loop;
 
 static int decode(XImage *frame,int y,int *level)
 {
@@ -52,12 +53,21 @@ static Samples sample(Display *x,Window root)
 
 static bool matches(Samples s,int ms)
 {
-    int a=ms%16000,b=(ms+8000)%16000;
-    int level=ms<8000 ? 0 : a<2000 ? 255*(2000-a)/2000 : a<8000 ? 0 :
-              a<10000 ? 255*(a-8000)/2000 : 255;
+    int fade=short_loop ? 4000 : 2000,step=10000-fade;
+    int a=ms%(step*2),b=(ms+step)%(step*2);
+    int level=ms<step ? 0 : a<fade ? 255*(fade-a)/fade : a<step ? 0 :
+              a<10000 ? 255*(a-step)/fade : 255;
     if (abs(s.first+s.second-255)>32 || abs(s.second-level)>29) return false;
     if (level<220 && (s.a<0 || abs(s.a-a)>180)) return false;
-    if (level>35 && (s.b<0 || abs(s.b-b)>180)) return false;
+    if (level>35) {
+        int error=abs(s.b-b);
+        if (short_loop) {
+            if (s.b>=1000) return false;
+            error%=1000;
+            if (error>500) error=1000-error;
+        }
+        if (s.b<0 || error>180) return false;
+    }
     return true;
 }
 
@@ -124,13 +134,20 @@ int main(void)
     // Short hold, a released pair inside the blend, a new single scene,
     // an overlap which expires while the players are opening and more
     // than one entire cycle with neither player resident.
-    bool ok=start && uncover(x,root,cover,start,800,1540,0) &&
-            uncover(x,root,cover,start,3200,8300,0) &&
-            uncover(x,root,cover,start,10600,13400,0) &&
-            uncover(x,root,cover,start,15100,17980,0) &&
-            uncover(x,root,cover,start,19900,40700,0);
-    if (ok && getenv("WD_CLOCK_INTERRUPTS")) {
-        ok=uncover(x,root,cover,start,43000,50360,49972) &&
+    short_loop=getenv("WD_CLOCK_LOOPS")!=nullptr;
+    bool ok=start && uncover(x,root,cover,start,800,1540,0);
+    if (short_loop) {
+        ok=ok && uncover(x,root,cover,start,3000,8350,0) &&
+           uncover(x,root,cover,start,10250,14320,0) &&
+           uncover(x,root,cover,start,16300,20400,0);
+    } else {
+        ok=ok && uncover(x,root,cover,start,3200,8300,0) &&
+           uncover(x,root,cover,start,10600,13400,0) &&
+           uncover(x,root,cover,start,15100,17980,0) &&
+           uncover(x,root,cover,start,19900,40700,0);
+    }
+    if (ok && !short_loop && getenv("WD_CLOCK_INTERRUPTS")) {
+        ok=uncover(x,root,cover,start,43000,50020,49972) &&
            uncover(x,root,cover,start,52300,57974,0) &&
            uncover(x,root,cover,start,60400,65972,65700) &&
            uncover(x,root,cover,start,68000,72760,72400);

@@ -75,7 +75,7 @@ try {
     Get-ChildItem "$root/examples" -File | Where-Object Extension -In '.mp4','.png','.wdlist' |
         Copy-Item -Destination "$build/assets/examples"
     if ($ClockTest) {
-        & "$PSScriptRoot/clock-fixtures.ps1" -Directory "$build/assets/examples"
+        & "$PSScriptRoot/clock-fixtures.ps1" -Directory "$build/assets/examples" -IncludeShortLoop
     }
     if ($ScaleTest) {
         & ffmpeg -loglevel error -nostdin -f lavfi -i 'testsrc2=size=320x180:rate=24:duration=2' `
@@ -114,8 +114,8 @@ try {
         foreach ($asset in Get-ChildItem "$build/assets" -File -Recurse) {
             $entries[[IO.Path]::GetRelativePath($build,$asset.FullName).Replace('\','/')]=$asset.FullName
         }
-        foreach ($row in 0,1) {
-            if ($entries.ContainsKey("assets/examples/clock$row.mp4") -ne [bool]$ClockTest) {
+        foreach ($clip in 'clock0','clock1','loop1') {
+            if ($entries.ContainsKey("assets/examples/$clip.mp4") -ne [bool]$ClockTest) {
                 throw "Unexpected frame clock assets for this build"
             }
         }

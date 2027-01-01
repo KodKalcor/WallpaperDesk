@@ -7,9 +7,11 @@ param(
     [int]$Port=5037,
     [switch]$ScaleTest,
     [switch]$SyncTest,
+    [switch]$ShortLoop,
     [string]$TestApk=(Join-Path $PSScriptRoot '../out/android/SessionTest.apk')
 )
 $ErrorActionPreference='Stop'
+if ($ShortLoop) {$SyncTest=$true}
 if ($ScaleTest -and $SyncTest) {throw 'Choose either the upscale test or the playback clock test'}
 $adb=Join-Path $Sdk 'platform-tools/adb.exe'
 $package='io.github.kodkalcor.wallpaperdesk.tests'
@@ -22,6 +24,7 @@ $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $TestApk).Path)
 try {
     $clock=$null -ne $archive.GetEntry('assets/examples/clock0.mp4')
     if ($clock -ne ($null -ne $archive.GetEntry('assets/examples/clock1.mp4'))) {throw 'Incomplete clock fixtures'}
+    if ($ShortLoop -and !$archive.GetEntry('assets/examples/loop1.mp4')) {throw 'Rebuild with -ClockTest for short video loops'}
 } finally { $archive.Dispose() }
 if ($SyncTest -and !$clock) {throw 'Build the test APK with tools/build-android.ps1 -ClockTest to check actual frames'}
 if ($ScaleTest -and !$clock) {throw 'Rebuild with tools/build-android.ps1 -ScaleTest to include marked preview frames'}
@@ -47,6 +50,7 @@ foreach ($target in $Abi) {
     $extra=@()
     if ($ScaleTest) {$extra+=@('--ez','scale','true')}
     if ($SyncTest) {$extra+=@('--ez','sync','true')}
+    if ($ShortLoop) {$extra+=@('--ez','loops','true')}
     if ($clock -and !$ScaleTest) {$extra+=@('--ez','clock','true')}
     Invoke-DeskTestDevice shell am start -W -S -n "$package/io.github.kodkalcor.wallpaperdesk.SessionTest" @extra
     $process=(Invoke-DeskTestDevice shell pidof $package).Trim()

@@ -193,7 +193,10 @@ static void restore(WdPlayer *p,const WdOptions *o,int index,uint64_t position,
                 delta%=p->duration;
                 if (p->duration-delta<delta) delta=p->duration-delta;
             }
-            if (delta<=(p->corrected ? 120u : 65u)) return;
+            // Metadata can arrive only after an initial raw seek past EOF.
+            // Its remainder looks close even if the decoder clamped to EOF.
+            if (delta<=(p->corrected ? 120u : 65u) &&
+                (!p->duration || p->position<p->duration)) return;
             if (p->duration && !p->plasma) {
                 // A slow cold start tends to delay the exact seek as well.
                 // Allow at most a single 25 fps frame on that first retry.
@@ -264,6 +267,7 @@ static bool follow(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,
         timing->media[i]=atomic_load(&timing->lengths.durations[i]);
     if (!wd_resume_step(r,&timing->transition,deck,timing->media,now,fade,wd_local_ms(),&at)) return false;
     int front=wd_current(&at.at);
+    uint64_t incoming=wd_incoming_position(&at,timing->media);
     if (o->verbose) fprintf(stderr,"%s elapsed_ms=%llu step=%d position_ms=%llu incoming=%d intro_ms=%u\n",
         initial ? "follow" : "recheck",(unsigned long long)elapsed,front+1,
         (unsigned long long)at.position_ms,at.incoming+1,(unsigned)at.intro_ms);
@@ -291,16 +295,16 @@ static bool follow(Timing *timing,WdOptions *o,WdPlayer *current,WdPlayer *next,
         timing->boundary=now+at.left;
         if (o->verbose) fprintf(stderr,"boundary step=%d remaining_ms=%llu\n",
                                front+1,(unsigned long long)at.left);
-        prepare(next,o,at.incoming,true,at.intro_ms);
+        prepare(next,o,at.incoming,true,incoming);
         return true;
     }
     if (at.incoming<0) wd_player_close(next);
     else if (ordered && (swapped || current->index!=front || current->sleeping ||
                          (initial && o->backend==WD_PLASMA)))
-        defer_layer(timing,next,at.incoming,at.intro_ms);
+        defer_layer(timing,next,at.incoming,incoming);
     restore(current,o,front,at.position_ms,initial,r->pass!=0,now);
     if (at.incoming>=0 && !timing->deferred)
-        restore(next,o,at.incoming,at.intro_ms,initial,r->pass!=0,now);
+        restore(next,o,at.incoming,incoming,initial,r->pass!=0,now);
     return initial || timing->deferred || !current->ready ||
            (at.incoming>=0 && (!next->ready || !timing->transition.primed));
 }

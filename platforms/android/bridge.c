@@ -132,7 +132,7 @@ JNIEXPORT jintArray JNICALL ENTRY(follow)(JNIEnv *env,jclass type,jlong handle,
                         (unsigned)fade,(unsigned)local,&m)) return nullptr;
     if (hold) s->resume=(WdResume){};
     int amount=m.incoming>=0 ? (int)wd_blend_weight(&MIX->blend,(uint64_t)now) : WD_STAY;
-    jint values[]={wd_current(&m.at),(jint)m.position_ms,m.incoming,(jint)m.intro_ms,amount,
+    jint values[]={wd_current(&m.at),(jint)m.position_ms,m.incoming,(jint)wd_incoming_position(&m,s->media),amount,
                    (jint)s->resume.pass};
     jintArray result=(*env)->NewIntArray(env,6);
     if (result) (*env)->SetIntArrayRegion(env,result,0,6,values);

@@ -32,7 +32,7 @@ public final class SessionTest extends Activity {
     private int frames, first, phase, pausedAt;
     private long restored;
     private boolean done, changed;
-    private boolean clock, longRun;
+    private boolean clock, longRun, loops;
     private final int[] levels = new int[20];
     private long againAt;
     private Runnable afterSample;
@@ -64,7 +64,35 @@ public final class SessionTest extends Activity {
         if (!ok) throw new AssertionError(info);
     }
 
+    // The movie loops every second, but the overlap and both gains last four.
+    private static void shortLoop() {
+        long deck = Native.allocate();
+        check(deck != 0, "test deck");
+        try {
+            check(Native.add(deck, 0, 0, 0) && Native.add(deck, 10, 1, 0), "loop steps");
+            check(Native.start(deck, 0, 1, 0, 0) == 0, "loop start");
+            Native.length(deck, 0, 10000);
+            Native.length(deck, 1, 1000);
+            Native.ready(deck, true, 10000, 0, 0);
+            Native.tick(deck, 700, 700, false, 4000);
+            Native.hidden(deck, 700, true);
+            int[] first = Native.follow(deck, 8350, 8350, 4000, false);
+            check(first != null && first[0] == 0 && first[1] == 8350 &&
+                    first[2] == 1 && first[3] == 350, "third loop position");
+            Native.stage(deck, true, 1000, 8350, false);
+            int[] next = Native.follow(deck, 9000, 9000, 4000, false);
+            check(next != null && next[1] == 9000 && next[3] == 0 &&
+                    next[4] == 49152 && Native.weight(deck, 9000) == next[4], "gain across loop");
+            int[] after = Native.follow(deck, 10020, 10020, 4000, false);
+            check(after != null && after[0] == 1 && after[1] == 20 && after[2] < 0, "loop commit");
+        } finally {
+            Native.dispose(deck);
+        }
+        Log.i(TAG, "Short movie position and four-second overlap OK");
+    }
+
     private void exercise() throws Exception {
+        shortLoop();
         String tag = ReleaseClient.RELEASES + "latest/download/WallpaperDesk.files";
         String assets = "https://release-assets.githubusercontent.com/github-production-release-asset/";
         check(ReleaseClient.allowed(tag) &&
@@ -123,14 +151,17 @@ public final class SessionTest extends Activity {
         }
         dissolve.validate();
         synced = new Show();
-        synced.fadeMs = 2000;
+        loops = getIntent().getBooleanExtra("loops", false);
+        synced.fadeMs = loops ? 4000 : 2000;
         synced.unloadSeconds = 2;
         clock = getIntent().getBooleanExtra("clock", false);
         for (int i : new int[]{1, 3}) {
-            Show.Step step = clock ? new Show.Step("", "clock" + synced.steps.size() + ".mp4", true)
+            boolean shortMovie = loops && !synced.steps.isEmpty();
+            String name = shortMovie ? "loop1.mp4" : "clock" + synced.steps.size() + ".mp4";
+            Show.Step step = clock ? new Show.Step("", name, true)
                     : new Show.Step(tour.steps.get(i));
-            step.seconds = 0;
-            check(Math.abs(step.measure(this) - 10000) < 120, "movie duration");
+            step.seconds = shortMovie ? 10 : 0;
+            check(Math.abs(step.measure(this) - (shortMovie ? 1000 : 10000)) < 120, "movie duration");
             synced.steps.add(step);
         }
         synced.validate();
@@ -401,27 +432,37 @@ public final class SessionTest extends Activity {
         } else if (phase == 12) {
             // One clock for the whole run, including every decoder restart.
             if (anchor == 0) anchor = LiveSession.now();
-            if (elapsed() >= 700) skipHidden(13, 2300, true);
+            if (elapsed() >= 700) skipHidden(13, loops ? 1540 : 2300, true);
         } else if (phase >= 13 && phase <= 17) {
             if (!checkTimeline()) return;
-            if (phase == 13) verifyRunning(() -> skipHidden(14, 8200, false));
-            else if (phase == 14) verifyRunning(() -> skipHidden(15, 13400, false));
+            if (phase == 13) verifyRunning(() -> skipHidden(14, loops ? 8350 : 8200, false));
+            else if (phase == 14) verifyRunning(() -> skipHidden(15, loops ? 14320 : 13400, false));
             // Reveal just before B expires. A cold start may cross the boundary.
-            else if (phase == 15) verifyRunning(() -> skipHidden(16, 17980, false));
+            else if (phase == 15) verifyRunning(() -> skipHidden(16, loops ? 20400 : 17980, false));
             // Remain covered for more than a full cycle and return halfway
             // through a new dissolve, with no reset of the time origin.
-            else if (phase == 16 && longRun) verifyRunning(() -> skipHidden(17, 41000, false));
+            else if (phase == 16 && longRun && !loops) verifyRunning(() -> skipHidden(17, 41000, false));
             else verifyRunning(() -> finishTest(true, "visible timeline, step " + engine.selected()
                     + " at " + engine.position() + " ms, weight " + engine.opacity()));
         }
     }
 
+    private int distance(int row, int actual, int expected) {
+        if (actual < 0) return Integer.MAX_VALUE;
+        if (!loops || row == 0) return Math.abs(actual - expected);
+        if (actual > 1000) return Integer.MAX_VALUE;
+        int diff = Math.abs(actual - expected % 1000);
+        return Math.min(diff, 1000 - diff);
+    }
+
     private boolean checkTimeline() {
         int position = engine.position(), incoming = engine.incomingPosition(), opacity = engine.opacity();
-        int time = elapsed(), played = time % 8000, latest = (time / 8000) % 2;
-        boolean blending = time >= 8000 && played < 2000;
+        int span = synced.fadeMs, stride = 10000 - span;
+        int time = elapsed(), played = time % stride, latest = (time / stride) % 2;
+        boolean blending = time >= stride && played < span;
         int selected = blending ? 1 - latest : latest;
-        int expected = blending ? 8000 + played : played;
+        int expected = blending ? stride + played : played;
+        if (loops && selected == 1) expected %= 1000;
         logResume(expected, position);
         // A looping MediaPlayer may already report 0 for the next pass.
         // Accept this only if the outgoing pixels still prove that the
@@ -429,10 +470,10 @@ public final class SessionTest extends Activity {
         boolean wrapped = clock && expected >= 9650 && position >= 0 &&
                 position + 10000 - expected <= 350 && Math.abs(frameTime(selected) - expected) <= 320;
         boolean good = engine.selected() == selected && (wrapped ||
-                Math.abs(position - expected) <= (phase == 13 || phase == 15 ? 300 : 350));
+                distance(selected, position, expected) <= (phase == 13 || phase == 15 ? 300 : 350));
         if (blending) {
-            good &= incoming >= 0 && Math.abs(incoming - played) <= 350 &&
-                    opacity >= 0 && Math.abs(opacity - played * 65536 / 2000) <= 5000;
+            good &= distance(latest, incoming, played) <= 350 &&
+                    opacity >= 0 && Math.abs(opacity - played * 65536 / span) <= 5000;
             if (good) Log.i(TAG, "Rebuilt two layers " + position + " / " + incoming + " ms at " + opacity);
         } else {
             good &= opacity < 0;
@@ -463,22 +504,23 @@ public final class SessionTest extends Activity {
 
     private boolean checkPixels(boolean later) {
         int now = elapsed(), top = frameTime(0), bottom = frameTime(1);
-        int first = now % 16000, second = (now + 8000) % 16000;
+        int span = synced.fadeMs, stride = 10000 - span, cycle = 2 * stride;
+        int first = now % cycle, second = (now + stride) % cycle;
         Log.i(TAG, (later ? "Later" : "Visible") + " frame at " + now + " ms: " + top + " / " + bottom +
                 " ms, white levels " + levels[9] + " / " + levels[19]);
-        boolean firstDue = first < 9700 && (now < 8000 || first > 300);
-        boolean secondDue = now > 8300 && second > 300 && second < 9700;
-        int mix = now < 8000 ? 0 : first < 8000 ? Math.max(0, 2000 - first) : Math.min(2000, first - 8000);
-        int alpha = (mix * 255 + 1000) / 2000;
+        boolean firstDue = first < 9700 && (now < stride || first > 300);
+        boolean secondDue = now > stride + 300 && second > 300 && second < 9700;
+        int mix = now < stride ? 0 : first < stride ? Math.max(0, span - first) : Math.min(span, first - stride);
+        int alpha = (mix * 255 + span / 2) / span;
         if (Math.abs(levels[9] - (255 - alpha)) > 30 || Math.abs(levels[19] - alpha) > 30 ||
                 Math.abs(levels[9] + levels[19] - 255) > 10) {
             finishTest(false, "wrong visible opacity " + levels[9] + " / " + levels[19] + " at " + now);
             return false;
         }
-        if ((firstDue && (top < 0 || Math.abs(top - first) > 320)) ||
-                (secondDue && (bottom < 0 || Math.abs(bottom - second) > 320)) ||
-                (first > 10200 && first < 15800 && top >= 0) ||
-                ((now < 7800 || (second > 10200 && second < 15800)) && bottom >= 0)) {
+        if ((firstDue && distance(0, top, first) > 320) ||
+                (secondDue && distance(1, bottom, second) > 320) ||
+                (first > 10200 && first < cycle - 200 && top >= 0) ||
+                ((now < stride - 200 || (second > 10200 && second < cycle - 200)) && bottom >= 0)) {
             finishTest(false, "stale or missing frame " + top + " / " + bottom + " at " + now);
             return false;
         }

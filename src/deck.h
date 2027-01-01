@@ -86,3 +86,13 @@ typedef struct {
 void wd_resume_hold(WdResume *r,uint64_t now,bool count);
 bool wd_resume_step(WdResume *r,WdTransition *t,WdDeck *d,const uint64_t *media,
                     uint64_t now,unsigned fade_ms,unsigned local_ms,WdMoment *result);
+
+// A step can loop a short movie for longer than the entire fade. Keep
+// intro_ms as the age of the blend, and seek inside the file separately.
+// With unknown metadata the player can refine this after opening the file.
+static inline unsigned wd_incoming_position(const WdMoment *m,const uint64_t *media)
+{
+    if (m->incoming<0 || (unsigned)m->incoming>=m->at.count) return 0;
+    uint64_t length=media[m->incoming];
+    return length ? (unsigned)(m->intro_ms%length) : m->intro_ms;
+}

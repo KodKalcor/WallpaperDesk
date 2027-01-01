@@ -3,6 +3,36 @@
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "%s:%d %s\n",__FILE__,__LINE__,#test); return 1; } } while (0)
 
+static int short_loop(void)
+{
+    WdDeck d;
+    WdTransition t={};
+    WdResume r={};
+    WdMoment m;
+    uint64_t media[]={10000,1000};
+    wd_deck_reset(&d);
+    CHECK(wd_deck_add(&d,0,0,WD_COVER) && wd_deck_add(&d,10,1,WD_COVER));
+    CHECK(wd_deck_start(&d,WD_LOOP,1,0,0)==0);
+    wd_deck_ready(&d,true,10000,0,0);
+    wd_transition_tick(&t,&d,700,700,false,4000);
+    wd_resume_hold(&r,700,true);
+    CHECK(wd_resume_step(&r,&t,&d,media,8350,4000,8350,&m));
+    CHECK(m.position_ms==8350 && m.intro_ms==2350 && m.incoming==1);
+    CHECK(wd_incoming_position(&m,media)==350);
+    media[1]=0;
+    CHECK(wd_incoming_position(&m,media)==2350);
+    media[1]=1000;
+    wd_transition_ready(&t,&d,8350,true,1000,false);
+    CHECK(wd_transition_weight(&t,8350)==(int)wd_weight(2350,4000));
+    CHECK(wd_resume_step(&r,&t,&d,media,9000,4000,9000,&m));
+    CHECK(m.position_ms==9000 && m.intro_ms==3000 && wd_incoming_position(&m,media)==0);
+    CHECK(t.primed && wd_transition_weight(&t,9000)==(int)wd_weight(3000,4000));
+    CHECK(wd_resume_step(&r,&t,&d,media,10020,4000,10020,&m));
+    CHECK(wd_current(&m.at)==1 && m.position_ms==20 && m.left==5980);
+    CHECK(m.incoming==WD_STAY && wd_incoming_position(&m,media)==0);
+    return 0;
+}
+
 static int restore(void)
 {
     WdDeck d;
@@ -306,6 +336,7 @@ int main(void)
     CHECK(wd_current(&m.at)==0 && !m.position_ms && d.scheduled==0);
     CHECK(wd_transition_follow(&t,&d,media,0,3210,5000,5210,&m));
     CHECK(m.position_ms==3210 && m.incoming==WD_STAY && !m.ended);
+    CHECK(short_loop()==0);
     CHECK(restore()==0);
     puts("deck OK");
     return 0;

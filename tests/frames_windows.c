@@ -10,6 +10,7 @@
 static Slot *const s=&app.slots[0];
 static uint64_t origin;
 static int64_t ids[2];
+static bool short_loop;
 
 static int64_t import(const WCHAR *path)
 {
@@ -58,6 +59,12 @@ static bool check_picture(WdChild *child,int row,int start,bool first)
     int64_t ms=(int64_t)(mark>>16)-(int64_t)origin;
     int64_t frame=(id&255)*40;
     int64_t error=frame-(ms-start);
+    if (short_loop && row==1) {
+        if (frame>=1000) return false;
+        error%=1000;
+        if (error>500) error-=1000;
+        if (error<-500) error+=1000;
+    }
     printf("  %s %c at %lld ms, rendered %lld ms, error %+lld ms\n",
            first ? "first" : "later",'A'+row,ms,frame,error);
     return child->shared && child->shared->source.id==ids[row] && id>=0 && id/256==row &&
@@ -108,13 +115,14 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     if (resident) CHECK(previous==s->player.process);
     if (successor) CHECK(s->player.process==successor);
     CHECK(check_picture(&s->player,row,start,true));
-    if (overlap) CHECK(check_picture(&s->stage,1-row,start+8000,true));
+    int incoming=start+10000-(int)app.prefs.fade_ms;
+    if (overlap) CHECK(check_picture(&s->stage,1-row,incoming,true));
     Sleep(180);
     wd_refresh();
     CHECK(check_picture(&s->player,row,start,false));
     if (overlap) {
-        CHECK(check_picture(&s->stage,1-row,start+8000,false));
-        int64_t expected=((int64_t)wd_clock_ms()-(int64_t)origin-start-8000)*255/2000;
+        CHECK(check_picture(&s->stage,1-row,incoming,false));
+        int64_t expected=((int64_t)wd_clock_ms()-(int64_t)origin-incoming)*255/app.prefs.fade_ms;
         int64_t alpha=s->stage.shared->opacity;
         printf("  Windows opacity %lld/255, expected %lld/255\n",alpha,expected);
         CHECK(llabs(expected-alpha)<12);
@@ -127,7 +135,8 @@ done:
 int wmain(int argc,WCHAR **argv)
 {
     wd_initialize();
-    if (argc!=3 || !GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0) ||
+    short_loop=argc==4 && !wcscmp(argv[3],L"--short-loop");
+    if ((!short_loop && argc!=3) || !GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0) ||
         FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 2;
     int result=1;
     app.headless=true;
@@ -136,7 +145,7 @@ int wmain(int argc,WCHAR **argv)
     app.topology=1;
     for (int i=0;i<2;i++) app.links[i]=(Link){.owner=i,.members=1u<<i};
     app.prefs=wd_defaults();
-    app.prefs.fade_ms=2000;
+    app.prefs.fade_ms=short_loop ? 4000 : 2000;
     app.prefs.unload_seconds=1;
     app.db=wd_store_open();
     app.job=wd_job();
@@ -147,6 +156,7 @@ int wmain(int argc,WCHAR **argv)
     }
     WdPlaylist plan={.info={.name=L"Видимые кадры",.count=2,.mode=WD_LOOP},
         .steps={{ids[0],0,0,WD_STRETCH},{ids[1],0,0,WD_STRETCH}}};
+    if (short_loop) plan.steps[1].seconds=10;
     CHECK(wd_list_save(app.db,&plan)==S_OK);
     WdStatus status;
     wd_dispatch(&(WdCommand){.op=WD_PLAY_LIST,.asset={.id=plan.info.id}},&status);
@@ -155,6 +165,17 @@ int wmain(int argc,WCHAR **argv)
     CHECK((uint16_t)first==1);
     origin=first>>16;
     CHECK(cover(800,1540,0,0,false,true));
+    if (short_loop) {
+        // B repeats every second, but its step still lasts ten seconds.
+        // A four-second transition moves the sequence forward by six.
+        CHECK(s->active->list.media_ms[1]==1000);
+        CHECK(cover(3000,8350,0,0,true,false));
+        CHECK(cover(10250,14320,1,6000,true,false));
+        CHECK(cover(16300,20400,0,12000,true,false));
+        puts("Windows: short video loops inside both directions of the overlap OK");
+        result=0;
+        goto done;
+    }
     CHECK(cover(3200,8300,0,0,true,false));
     // Deliberately leave the end-of-blend callback pending for 600 ms.
     CHECK(cover(10600,13400,1,8000,false,false));

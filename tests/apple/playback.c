@@ -73,7 +73,8 @@ Obj wd_keep(Obj x) { return x; }
 void wd_drop(Obj x) { (void)x; }
 Obj wd_file_url(const char *path) { return path && *path ? &test_root : nullptr; }
 Obj wd_media_asset(const char *path) { return wd_file_url(path); }
-MediaTime wd_duration(Obj item) { CHECK(item); return (MediaTime){10000,1000,1,0}; }
+static Obj short_item;
+MediaTime wd_duration(Obj item) { CHECK(item); return (MediaTime){item==short_item ? 1000 : 10000,1000,1,0}; }
 MediaTime wd_time_of(Obj obj,const char *key)
 {
     CHECK(obj && !strcmp(key,"currentTime"));
@@ -244,6 +245,36 @@ static void sync_test(Stage *s)
     CHECK(!s->front->player && !s->back->player && !s->accepted && scheduled==-1);
 }
 
+static void short_loop(Stage *s)
+{
+    setup(s,3,true,4000);
+    uint64_t origin=test_ms;
+    stage_unload_after(s,1);
+    s->media[1]=1000;
+    tick(700);
+    stage_activity(s,false,false);
+    tick(7650);
+    CHECK(!s->front->player && !s->back->player);
+    stage_activity(s,true,false);
+    short_item=s->back->item;
+    CHECK(short_item);
+    tick(0); tick(16); tick(16);
+    CHECK(s->front->ready && s->back->ready && s->back->playing);
+    CHECK(position(s->front)==8350 && position(s->back)==350);
+    CHECK(s->weight==wd_weight((unsigned)(test_ms-origin-6000),4000));
+    CHECK(s->transition.blend.end.deadline==origin+10000);
+    stage_activity(s,false,false);
+    tick(618);
+    stage_activity(s,true,false);
+    tick(0); tick(16); tick(16);
+    CHECK(s->front->playing && s->back->playing);
+    CHECK(position(s->front)==9000 && position(s->back)==0);
+    CHECK(s->weight==wd_weight((unsigned)(test_ms-origin-6000),4000));
+    short_item=nullptr;
+    stage_clear(s);
+    drain();
+}
+
 static void slow_restore(Stage *s)
 {
     setup(s,3,true,2000);
@@ -301,6 +332,7 @@ int main(void)
     manual(&s);
     for (unsigned i=0;i<4;i++) transitions(&s,i);
     sync_test(&s);
+    short_loop(&s);
     slow_restore(&s);
     puts("Stage simulation passed: four overlap types, two gains, pause, release, seek and hidden clocks");
     return 0;

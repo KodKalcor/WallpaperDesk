@@ -368,11 +368,11 @@ static int poll_movie(Stage *s,StageLayer *l,uint64_t now)
     if (state!=1) return 35;
     if (millis(l->resume) || l->seek_until || s->recovery.pass) {
         if (!l->seek_until) {
-            if (s->recovery.pass && now>s->recovery.clock.since) {
+            if (s->recovery.pass) {
                 uint64_t length=s->media[l->index];
                 if (!length) length=millis(wd_duration(l->item));
-                if (length) l->resume=time_at(wd_media_after(millis(l->resume),
-                    now-s->recovery.clock.since,length));
+                uint64_t since=s->recovery.clock.since;
+                if (length) l->resume=time_at(wd_media_after(millis(l->resume),now>since ? now-since : 0,length));
             }
             MediaTime zero=time_at(0);
             A3(void,l->player,"seekToTime:toleranceBefore:toleranceAfter:",
@@ -601,7 +601,7 @@ static void recover(Stage *s,const WdMoment *at,uint64_t now,bool initial)
         dispose(old);
     }
     restore(s,s->front,index,at->position_ms,now,initial);
-    restore(s,s->back,at->incoming,at->intro_ms,now,initial);
+    restore(s,s->back,at->incoming,wd_incoming_position(at,s->media),now,initial);
 }
 
 void stage_activity(Stage *s,bool active,bool manual)
