@@ -1,4 +1,5 @@
 #include "mobile.h"
+#include "export.h"
 #include "updates.h"
 #include "update.h"
 #include <stdio.h>
@@ -167,13 +168,13 @@ void mobile_editor(void)
     const char *fits[]={"Заполнить","Целиком","Растянуть","Центр"};
     ui.fit=segments(fits,4);
     button(ui.scroll,UPSCALE,"Апскейл видео");
-    const char *sizes[]={"2×","720p","1080p","1440p","4K"};
+    const char *sizes[]={"2×","HD","FHD","QHD","4K","Авто"};
     const char *details[]={"Мягко","Баланс","Чётко"};
-    bind(segments(sizes,5),SCALE_TARGET,true);
+    bind(segments(sizes,WD_EXPORT_CHOICES),SCALE_TARGET,true);
     bind(segments(details,3),SCALE_DETAIL,true);
-    A1(void,ui.controls[SCALE_TARGET],"setSelectedSegmentIndex:",long,0);
+    A1(void,ui.controls[SCALE_TARGET],"setSelectedSegmentIndex:",long,WD_EXPORT_SCREEN);
     A1(void,ui.controls[SCALE_DETAIL],"setSelectedSegmentIndex:",long,1);
-    PUT(ui.controls[SCALE_TARGET],"setAccessibilityLabel:",wd_string("Разрешение копии"));
+    PUT(ui.controls[SCALE_TARGET],"setAccessibilityLabel:",wd_string("Разрешение копии. Авто учитывает размер экрана."));
     PUT(ui.controls[SCALE_DETAIL],"setAccessibilityLabel:",wd_string("Резкость"));
     button(ui.scroll,SCALE_COMPARE,"Сравнить кадр");
     const char *moments[]={"15 %","50 %","85 %"};

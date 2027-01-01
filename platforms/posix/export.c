@@ -340,7 +340,17 @@ WdExportResult wd_export(WdExport *job)
     if (check==WD_TOOL_MISSING) { result=WD_EXPORT_TOOLS; goto done; }
     if (check!=WD_TOOL_OK || movie.hdr || movie.turn%90 || movie.anamorphic) goto done;
     if (movie.native && movie.audio && !movie.aac) { result=WD_EXPORT_AUDIO; goto done; }
-    if (!wd_scale_dimensions(movie.w,movie.h,job->target,&job->width,&job->height)) {
+    WdScaleTarget target=(WdScaleTarget)job->target;
+    if (job->target==WD_EXPORT_SCREEN) {
+        if (job->screen.w<=0 || job->screen.h<=0 || (unsigned)job->fit>=WD_FIT_COUNT) {
+            result=WD_EXPORT_NO_SCREEN;
+            goto done;
+        }
+        WdScaleChoice choice=wd_scale_choice(movie.w,movie.h,&job->screen,1,job->fit,(1u<<WD_SCALE_COUNT)-1);
+        if (choice.original_fits) { result=WD_EXPORT_FITS; goto done; }
+        target=choice.target;
+    }
+    if (!wd_scale_dimensions(movie.w,movie.h,target,&job->width,&job->height)) {
         result=WD_EXPORT_SIZE;
         goto done;
     }
@@ -429,7 +439,9 @@ const char *wd_export_message(WdExportResult result)
         "Исходное видео изменилось. Повторите обработку.",
         "Проверка готового видео не пройдена. Исходный файл сохранён.",
         "Для сохранения звука на этом устройстве нужна дорожка AAC.",
-        "Не удалось получить кадр. Выберите другой момент видео."
+        "Не удалось получить кадр. Выберите другой момент видео.",
+        "Исходного размера достаточно. Для увеличения выберите размер вручную.",
+        "Не удалось определить размер экрана. Выберите разрешение вручную."
     };
     return (unsigned)result<sizeof(text)/sizeof(*text) ? text[result] : text[WD_EXPORT_ENCODE];
 }

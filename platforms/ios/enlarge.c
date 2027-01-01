@@ -188,7 +188,15 @@ static void start(bool preview)
     }
     job->row=ui.row;
     job->work.input=job->source;
-    job->work.target=(WdScaleTarget)A0(long,ui.controls[SCALE_TARGET],"selectedSegmentIndex");
+    job->work.target=(int)A0(long,ui.controls[SCALE_TARGET],"selectedSegmentIndex");
+    if (job->work.target==WD_EXPORT_SCREEN) {
+        Obj screen=GET(ui.window,"screen");
+        if (screen) {
+            Extent size=wd_box(screen,"bounds").size;
+            job->work.screen=wd_export_pixels(size.w,size.h,A0(double,screen,"scale"));
+        }
+        job->work.fit=(WdFit)A0(long,ui.fit,"selectedSegmentIndex");
+    }
     job->work.detail=(WdDetail)A0(long,ui.controls[SCALE_DETAIL],"selectedSegmentIndex");
     job->work.sample=(unsigned)A0(long,ui.controls[SCALE_SAMPLE],"selectedSegmentIndex");
     active=job;

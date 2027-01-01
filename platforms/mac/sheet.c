@@ -5,7 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-const char *const mac_sizes[]={"Увеличить в 2 раза","HD · 720p","Full HD · 1080p","QHD · 1440p","4K · 2160p"};
+const char *const mac_sizes[]={"Увеличить в 2 раза","HD · 720p","Full HD · 1080p","QHD · 1440p","4K · 2160p",
+                              "По выбранному экрану"};
 const char *const mac_details[]={"Мягко","Баланс","Чётко"};
 static const char *const moments[]={"Начало · 15 %","Середина · 50 %","Конец · 85 %"};
 
@@ -175,7 +176,7 @@ void mac_compare_open(int item,int target,int detail)
     sheet.zoom=button("1:1",COMPARE_ZOOM,box(584,111,94,34));
     sheet.hint=label("",box(24,87,648,21));
     sheet.point=menu(moments,3,1,COMPARE_POINT,box(17,51,200,30));
-    sheet.size=menu(mac_sizes,WD_SCALE_COUNT,target,COMPARE_SIZE,box(222,51,250,30));
+    sheet.size=menu(mac_sizes,WD_EXPORT_CHOICES,target,COMPARE_SIZE,box(222,51,250,30));
     sheet.detail=menu(mac_details,WD_DETAIL_COUNT,detail,COMPARE_DETAIL,box(477,51,201,30));
     Obj cancel=button("Закрыть",COMPARE_CLOSE,box(17,9,119,35));
     PUT(cancel,"setKeyEquivalent:",wd_string("\033"));

@@ -401,7 +401,7 @@ bool mac_export_start(int item,int target,int detail,int sample)
 {
     WdPlan *plan=&mac.draft.plan;
     if (export_job.group || export_job.work.path || item<0 || (unsigned)item>=plan->deck.count ||
-        !mac.draft.video[item] || !plan->paths[item] || (unsigned)target>=WD_SCALE_COUNT ||
+        !mac.draft.video[item] || !plan->paths[item] || (unsigned)target>=WD_EXPORT_CHOICES ||
         (unsigned)detail>=WD_DETAIL_COUNT || sample < -1 || sample>2) return false;
     char *source=strdup(plan->paths[item]);
     WdComparison *pair=sample<0 ? nullptr : malloc(sizeof(WdComparison));
@@ -413,8 +413,16 @@ bool mac_export_start(int item,int target,int detail,int sample)
     free(export_job.source);
     export_job.source=source;
     export_job.step=item;
-    export_job.work=(WdExport){.input=source,.target=(WdScaleTarget)target,.detail=(WdDetail)detail,
+    export_job.work=(WdExport){.input=source,.target=target,.detail=(WdDetail)detail,
                                .comparison=pair,.sample=sample<0 ? 0u : (unsigned)sample};
+    if (target==WD_EXPORT_SCREEN) {
+        Obj screen=mac_screen(mac.draft.screen);
+        if (screen) {
+            Extent size=wd_box(screen,"frame").size;
+            export_job.work.screen=wd_export_pixels(size.w,size.h,A0(double,screen,"backingScaleFactor"));
+        }
+        export_job.work.fit=plan->deck.steps[item].fit;
+    }
     if (pair) FLAG(mac.upscale,"setEnabled:",false);
     dispatch_group_async_f(export_job.group,dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW,0),
                            nullptr,export_thread);
@@ -475,7 +483,7 @@ static void upscale(void)
     (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Отмена"));
     (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Сравнить кадр"));
     Obj panel=A1(Obj,GET(CLS("NSView"),"alloc"),"initWithFrame:",Box,box(0,0,310,72));
-    Obj size=export_choice(panel,40,mac_sizes,WD_SCALE_COUNT,0);
+    Obj size=export_choice(panel,40,mac_sizes,WD_EXPORT_CHOICES,WD_EXPORT_SCREEN);
     Obj detail=export_choice(panel,3,mac_details,WD_DETAIL_COUNT,1);
     PUT(alert,"setAccessoryView:",panel);
     long response=A0(long,alert,"runModal");

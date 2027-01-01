@@ -39,6 +39,8 @@ static const unsigned char theme[]={
     F(gtk_show_uri_on_window) F(g_filename_to_uri) F(gtk_widget_set_visible) F(g_timeout_add_seconds) \
     F(gtk_widget_grab_focus) F(gtk_widget_queue_draw) F(gtk_widget_add_events) \
     F(gtk_widget_get_allocated_width) F(gtk_widget_get_allocated_height) F(gtk_widget_get_scale_factor) \
+    F(gtk_widget_get_window) F(gtk_widget_get_display) F(gdk_display_get_monitor_at_window) \
+    F(gdk_monitor_get_geometry) F(gdk_monitor_get_scale_factor) \
     F(gtk_window_set_transient_for) F(gtk_window_present) F(gtk_popover_popup) \
     F(cairo_image_surface_create_for_data) F(cairo_surface_destroy) F(cairo_save) F(cairo_restore) \
     F(cairo_paint) F(cairo_translate) F(cairo_scale) F(cairo_set_source_rgb) F(cairo_set_source_surface) \
@@ -154,19 +156,46 @@ static bool selected(Panel *p)
     return p->selected>=0 && (unsigned)p->selected<p->o->plan.deck.count;
 }
 
-static bool matching_copy(Panel *p)
+static void render_size(Panel *p,WdExport *work)
+{
+    work->target=ui.gtk_combo_box_get_active(COMBO("scale_size"));
+    if (work->target!=WD_EXPORT_SCREEN) return;
+    // Take a snapshot on the GTK thread. No GDK object is passed to the
+    // worker and no extra source probe is needed when opening the menu.
+    GtkWidget *editor=WIDGET("window");
+    GdkWindow *window=ui.gtk_widget_get_window(editor);
+    GdkDisplay *display=ui.gtk_widget_get_display(editor);
+    GdkMonitor *monitor=window && display ? ui.gdk_display_get_monitor_at_window(display,window) : nullptr;
+    if (monitor) {
+        GdkRectangle area;
+        ui.gdk_monitor_get_geometry(monitor,&area);
+        work->screen=wd_export_pixels(area.width,area.height,ui.gdk_monitor_get_scale_factor(monitor));
+    }
+    work->fit=(WdFit)ui.gtk_combo_box_get_active(COMBO("fit"));
+}
+
+static bool matching_request(Panel *p)
 {
     Export *e=p->render;
-    return e && !e->thread && e->result==WD_EXPORT_READY && selected(p) &&
-        p->o->plan.paths[p->selected] && !strcmp(p->o->plan.paths[p->selected],e->source) &&
-        ui.gtk_combo_box_get_active(COMBO("scale_size"))==(int)e->work.target &&
-        ui.gtk_combo_box_get_active(COMBO("scale_detail"))==(int)e->work.detail;
+    if (!e || e->thread || !selected(p) || !p->o->plan.paths[p->selected] ||
+        strcmp(p->o->plan.paths[p->selected],e->source) ||
+        ui.gtk_combo_box_get_active(COMBO("scale_detail"))!=(int)e->work.detail) return false;
+    WdExport option={};
+    render_size(p,&option);
+    if (option.target!=e->work.target) return false;
+    return option.target!=WD_EXPORT_SCREEN ||
+        (option.fit==e->work.fit && option.screen.w==e->work.screen.w && option.screen.h==e->work.screen.h);
+}
+
+static bool matching_copy(Panel *p)
+{
+    return matching_request(p) && p->render->result==WD_EXPORT_READY;
 }
 
 static void render_controls(Panel *p)
 {
     Export *e=p->render;
-    bool active=e && e->thread,match=matching_copy(p);
+    bool active=e && e->thread,same=matching_request(p),match=same && e->result==WD_EXPORT_READY;
     const char *path=selected(p) && p->o->video[p->selected] ? p->o->plan.paths[p->selected] : nullptr;
     ui.gtk_label_set_text((GtkLabel *)GET("scale_name"),base(active ? e->source : path));
     ui.gtk_widget_set_sensitive(WIDGET("upscale"),active || path);
@@ -179,10 +208,12 @@ static void render_controls(Panel *p)
                             match ? "Копия готова" : "Создать копию");
     if (!active) {
         const char *note="FFmpeg создаст копию MP4 на этом компьютере. Оригинал сохранится.";
-        if (match) note=e->work.cached ? "Найдена готовая копия. Повторный рендер не нужен." :
-                                        "Копия готова. Её можно выбрать для этого шага. Оригинал сохранён.";
-        else if (e && path && !strcmp(path,e->source) && e->result!=WD_EXPORT_READY)
-            note=wd_export_message(e->result);
+        char text[256];
+        if (match) {
+            snprintf(text,sizeof(text),"%s · %d × %d\nОригинал сохранён.",
+                     e->work.cached ? "Найдена готовая копия" : "Копия готова",e->work.width,e->work.height);
+            note=text;
+        } else if (same) note=wd_export_message(e->result);
         ui.gtk_label_set_text((GtkLabel *)GET("scale_note"),note);
         ui.gtk_widget_set_tooltip_text(WIDGET("scale_use"),match ? e->work.path : nullptr);
         ui.gtk_progress_bar_set_fraction((GtkProgressBar *)GET("scale_progress"),match ? 1 : 0);
@@ -326,7 +357,10 @@ static void changed(GtkWidget *widget,Panel *p)
     } else if (selected(p) && update(p)) {
         GtkListBoxRow *row=ui.gtk_list_box_get_row_at_index(LIST,p->selected);
         if (row) row_text(p,p->selected,(GtkLabel *)ui.gtk_bin_get_child((GtkBin *)row));
-        if (widget==WIDGET("fit")) preview(p);
+        if (widget==WIDGET("fit")) {
+            preview(p);
+            render_controls(p);
+        }
     }
 }
 
@@ -824,7 +858,7 @@ static void proof_change(GtkWidget *widget,Panel *p)
     if (e && (e->source=strdup(p->o->plan.paths[p->selected])) &&
             (e->work.comparison=malloc(sizeof(*e->work.comparison)))) {
         e->work.input=e->source;
-        e->work.target=(WdScaleTarget)ui.gtk_combo_box_get_active(COMBO("scale_size"));
+        render_size(p,&e->work);
         e->work.detail=(WdDetail)ui.gtk_combo_box_get_active(COMBO("proof_detail"));
         e->work.sample=(unsigned)ui.gtk_combo_box_get_active(COMBO("proof_sample"));
         e->thread=ui.g_thread_try_new("WD-Preview",render_thread,e,nullptr);
@@ -935,7 +969,7 @@ static void render_change(GtkWidget *widget,Panel *p)
     e=p->render=calloc(1,sizeof(*e));
     if (e && (e->source=strdup(p->o->plan.paths[p->selected]))) {
         e->work.input=e->source;
-        e->work.target=(WdScaleTarget)ui.gtk_combo_box_get_active(COMBO("scale_size"));
+        render_size(p,&e->work);
         e->work.detail=(WdDetail)ui.gtk_combo_box_get_active(COMBO("scale_detail"));
         e->thread=ui.g_thread_try_new("WD-Export",render_thread,e,nullptr);
         if (e->thread) e->timer=ui.g_timeout_add(120,render_progress,p);

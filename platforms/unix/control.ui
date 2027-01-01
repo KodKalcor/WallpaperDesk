@@ -91,8 +91,8 @@
         </child>
         <child>
           <object class="GtkComboBoxText" id="scale_size">
-            <property name="active">0</property>
-            <items><item>Увеличить в 2 раза</item><item>HD · 720p</item><item>Full HD · 1080p</item><item>QHD · 1440p</item><item>4K · 2160p</item></items>
+            <property name="active">5</property>
+            <items><item>Увеличить в 2 раза</item><item>HD · 720p</item><item>Full HD · 1080p</item><item>QHD · 1440p</item><item>4K · 2160p</item><item>По экрану этого окна</item></items>
           </object>
         </child>
         <child>

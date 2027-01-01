@@ -35,6 +35,7 @@ void mobile_size(void) { if (ui.compare_open) mobile_scale_layout(); }
 void mobile_refresh(unsigned index) { CHECK(index==ui.row); mobile_scale_update(); }
 Box wd_box(Obj obj,const char *s)
 {
+    if (ui.window && obj==ui.window && !strcmp(s,"bounds")) return box(0,0,390,844);
     CHECK(obj==ui.proof && !strcmp(s,"bounds"));
     return box(0,0,350,196);
 }
@@ -107,11 +108,13 @@ int main(void)
 #endif
 {
     ui.connected=ui.active=true;
-    Widget canvas={.value=3};
+    Widget canvas={.value=3},screen={.value=3},fit={.value=WD_CONTAIN};
+    ui.window=&screen;
+    ui.fit=&fit;
     ui.proof=&canvas;
     ui.scroll=&ui;
     for (int i=0;i<COUNT;i++) ui.controls[i]=&views[i];
-    views[SCALE_TARGET].value=WD_SCALE_FHD;
+    views[SCALE_TARGET].value=WD_EXPORT_SCREEN;
     views[SCALE_DETAIL].value=WD_DETAIL_BALANCED;
     views[SCALE_SAMPLE].value=1;
     ui.draft.plan.deck.count=2;
@@ -123,6 +126,8 @@ int main(void)
     mobile_scale(UPSCALE);
     mobile_scale(SCALE_COMPARE);
     CHECK(ui.compare_open && active && !views[SCALE_START].enabled && active->work.sample==1);
+    CHECK(active->work.target==WD_EXPORT_SCREEN && active->work.fit==WD_CONTAIN);
+    CHECK(active->work.screen.w==1170 && active->work.screen.h==2532);
     run_next();
     run_next();
     CHECK(shown && !active && !ready && !files && uploads==1 && frames==1 && !shown->work.comparison);
@@ -132,9 +137,11 @@ int main(void)
     mobile_scale(SCALE_ZOOM);
     CHECK(divider==0.25 && pixels==3 && !count && frames==1);
 
+    views[SCALE_TARGET].value=WD_SCALE_FHD;
     views[SCALE_DETAIL].value=WD_DETAIL_SHARP;
     mobile_scale(SCALE_DETAIL);
     CHECK(!shown && !proof.width && active->work.detail==WD_DETAIL_SHARP);
+    CHECK(active->work.target==WD_SCALE_FHD && !active->work.screen.w);
     run_next();
     ui.row=1; // Even another step with the same file must invalidate a pending frame.
     mobile_scale_update();

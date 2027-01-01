@@ -6,12 +6,25 @@
 typedef enum {
     WD_EXPORT_READY, WD_EXPORT_CANCELLED, WD_EXPORT_TOOLS, WD_EXPORT_MEDIA, WD_EXPORT_SIZE,
     WD_EXPORT_STORAGE, WD_EXPORT_EXISTS, WD_EXPORT_ENCODE, WD_EXPORT_CHANGED, WD_EXPORT_VALIDATE,
-    WD_EXPORT_AUDIO, WD_EXPORT_FRAME
+    WD_EXPORT_AUDIO, WD_EXPORT_FRAME, WD_EXPORT_FITS, WD_EXPORT_NO_SCREEN
 } WdExportResult;
+
+// Fixed options use WdScaleTarget values. The last menu item asks the
+// export worker to choose a size after it has read the source metadata.
+enum { WD_EXPORT_SCREEN=WD_SCALE_COUNT,WD_EXPORT_CHOICES };
+
+static inline WdRect wd_export_pixels(double w,double h,double scale)
+{
+    double x=w*scale,y=h*scale;
+    if (!(scale>0 && x>=1 && y>=1 && x<=65536 && y<=65536)) return (WdRect){};
+    return (WdRect){0,0,(int)(x+0.5),(int)(y+0.5)};
+}
 
 typedef struct {
     const char *input,*destination; // optional explicit destination
-    WdScaleTarget target;
+    int target;
+    WdRect screen;
+    WdFit fit;
     WdDetail detail;
     atomic_bool cancel;
     atomic_int permille;
