@@ -327,10 +327,11 @@ static HRESULT advance(Host *p)
         if (hr==S_FALSE) return read_frame(p);
         int fps=p->cadence.fps;
         if (p->seeking) {
-            // Until this sample arrives, the last frame and both swap
-            // chains stay intact. Preserve the fraction of a frame and the
-            // time spent seeking. A slow reader is bounded by the same late
-            // frame policy as normal playback below.
+#ifdef WD_CLOCK_TEST
+            wd_clock_slow_seek(p->timings);
+#endif
+            // Until the first current sample arrives, retain the previous
+            // surface. Seeking does not stop the playlist clock.
             int64_t target=InterlockedCompareExchange64(&p->ch->media_origin_ms,0,0)*WD_MS_100NS;
             int64_t latest=wd_clock()-p->pts;
             p->origin=target<latest ? target : latest;
@@ -354,30 +355,35 @@ static HRESULT advance(Host *p)
     }
     bool timer=p->armed;
     p->armed=false;
-    // For a large gap, seek instead of decoding every missed GOP. Limit
-    // attempts on slow sources and never supersede an explicit resume.
-    if (wait < -WD_SECOND && p->reading && !p->seeking && now>=p->retry_after &&
-        (p->ch->control&255)==WD_SHOW &&
-        wd_video_catch_up(p->video,now-p->origin,p->ch->source.duration)) {
-        p->retry_after=now+3*WD_SECOND;
-        p->missed=0;
-        return S_OK;
-    }
+    if (p->seeking && (p->ch->control&255)!=WD_SHOW) return S_OK;
     // A stalled callback can deliver a surface after its entire display
     // interval. The next read is already in flight. Drop only the obsolete
     // presentation, keeping the original clock shared with sound and fades.
-    // Bound a burst so a permanently slow reader still makes visible progress.
     if (wait<=-WD_SECOND/60 && p->reading && p->cadence.fps>0 && wait<=-WD_SECOND/p->cadence.fps &&
         p->origin+wd_video_frame_end(p->video)<=now) {
+        // Skip a long run of expired frames in one jump, including when
+        // opening a resident movie took longer than a short loop. A held
+        // variable-rate frame remains valid until its next timestamp.
+        int64_t threshold=p->seeking ? WD_SECOND/3 : WD_SECOND;
+        if (wait < -threshold && now>=p->retry_after && (p->ch->control&255)==WD_SHOW &&
+            wd_video_catch_up(p->video,now-p->origin,p->ch->source.duration)) {
+            p->retry_after=now+3*WD_SECOND;
+            p->missed=0;
+            return S_OK;
+        }
+        // Ordinary playback always makes progress in bounded bursts.
+        // A reveal has its own wall-clock deadline (seek_until). Do not
+        // signal WD_PLAYING or start sound on an obsolete first picture
+        // merely because the normal 70 ms burst budget expired.
         if (!p->missed) p->catch_until=now+70*WD_MS_100NS;
-        if (now<p->catch_until && p->missed<64) {
+        if (p->seeking || (now<p->catch_until && p->missed<64)) {
             ++p->missed;
             if (p->timings) ++p->timings->expired;
             return S_OK;
         }
     }
     p->missed=0;
-    if (wait < -2*WD_SECOND) {
+    if (wait < -2*WD_SECOND && !p->seeking) {
         p->origin=now-p->pts;
         if (p->timings) ++p->timings->rebased;
     }
@@ -548,6 +554,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
                     hr=wd_video_jump(p->video,(int64_t)(seek-1)*WD_MS_100NS);
                     if (FAILED(hr)) return hr;
                     p->seeking=true;
+                    p->retry_after=0;
                 }
                 if (p->seeking) p->seek_until=GetTickCount64()+WD_READY_MS;
             }

@@ -11,7 +11,7 @@
 static Slot *const s=&app.slots[0];
 static uint64_t origin;
 static int64_t ids[2];
-static bool short_loop,windows,past_end,audio;
+static bool short_loop,windows,past_end,audio,delayed_seek;
 static unsigned reopened;
 
 static int64_t import(const WCHAR *path)
@@ -192,6 +192,12 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
         CHECK(!s->player.process && !s->stage.process && s->hidden.running);
     }
     until(show);
+    if (delayed_seek && overlap) {
+        CHECK(resident && started && s->stage.shared);
+        WdTimings *a=(WdTimings *)(s->player.shared+1),*b=(WdTimings *)(s->stage.shared+1);
+        InterlockedExchange(&a->seek_stall_ms,short_loop ? 530 : 1150);
+        InterlockedExchange(&b->seek_stall_ms,short_loop ? 530 : 1150);
+    }
     if (windows) { CHECK(wd_clock_change(false)); }
     else app.covered[0]=false;
     wd_refresh();
@@ -237,6 +243,18 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     }
     CHECK(check_picture(&s->player,row,start,false));
     if (overlap) {
+        if (delayed_seek) {
+            WdTimings *a=(WdTimings *)(s->player.shared+1),*b=(WdTimings *)(s->stage.shared+1);
+            CHECK(!a->seek_stall_ms && !b->seek_stall_ms);
+            CHECK(!a->rebased && !b->rebased);
+            if (short_loop) {
+                WdChannel *ch=s->stage.shared;
+                int64_t pts=InterlockedCompareExchange64(&ch->last_pts,0,0)/WD_MS_100NS;
+                int64_t clock=wd_clock_ms()-InterlockedCompareExchange64(&ch->media_origin_ms,0,0);
+                printf("  Delayed loop PTS %lld ms, expected %lld ms\n",pts,clock);
+                CHECK(pts>=1000 && pts>=clock-140 && pts<=clock+70);
+            }
+        }
         CHECK(check_picture(&s->stage,1-row,incoming,false));
         int64_t expected=((int64_t)wd_clock_ms()-(int64_t)origin-incoming)*255/app.prefs.fade_ms;
         int64_t alpha=s->stage.shared->opacity;
@@ -271,8 +289,11 @@ int wmain(int argc,WCHAR **argv)
     if (uncued) --argc;
     bool preroll=argc>3 && !wcscmp(argv[argc-1],L"--preroll");
     if (preroll) --argc;
+    delayed_seek=argc>3 && !wcscmp(argv[argc-1],L"--delayed-seek");
+    if (delayed_seek) --argc;
     bool resident=argc>3 && !wcscmp(argv[argc-1],L"--resident");
     if (resident) --argc;
+    if (delayed_seek && !resident) return 2;
     if (audio && !resident && !preroll && !cadence) return 2;
     past_end=argc>3 && !wcscmp(argv[argc-1],L"--past-end");
     if (past_end) --argc;
@@ -411,13 +432,16 @@ int wmain(int argc,WCHAR **argv)
         CHECK(wait_for(0,true));
         CHECK(s->active->list.media_ms[1]==(short_loop ? 1000 : 10000));
         uint64_t deadline=s->blend.end.deadline+6000;
-        CHECK(cover(6510,7060,0,0,true,true));
-        CHECK(cover(8040,8530,0,0,true,true));
+        // Request the second half of a short clip so the stalled seek
+        // crosses a loop boundary before either player can present.
+        CHECK(cover(6510,delayed_seek && short_loop ? 7660 : 7060,0,0,true,true));
+        if (!delayed_seek) CHECK(cover(8040,8530,0,0,true,true));
         CHECK(cover(9610,10580,1,6000,false,true));
         const WdTimer *timer=s->early ? &s->blend.end : &s->active->timer;
         CHECK(timer->running && !s->blend.started);
         CHECK(llabs((int64_t)timer->deadline-(int64_t)deadline)<4);
         CHECK(!reopened);
+        if (delayed_seek) puts("Delayed seek: both first pictures on time, no clock reset");
         puts("Windows: both resident layers reused, successor promoted on time");
         result=0;
         goto done;

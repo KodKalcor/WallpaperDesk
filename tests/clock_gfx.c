@@ -32,6 +32,21 @@ void wd_clock_capture(WdVideo *video,unsigned index)
     wd_image_free(&image);
 }
 
+// Delay the first decoded candidate and two further reads. This emulates
+// a slow seek followed by a busy decoder, without loading the system.
+void wd_clock_slow_seek(WdTimings *metrics)
+{
+    if (!metrics) return;
+    LONG delay=InterlockedExchange(&metrics->seek_stall_ms,0);
+    if (delay>0 && delay<=3000) {
+        Sleep((DWORD)delay);
+        InterlockedExchange(&metrics->seek_stall_ms,-2);
+    } else if (delay==-2 || delay==-1) {
+        Sleep(55);
+        InterlockedExchange(&metrics->seek_stall_ms,delay+1);
+    }
+}
+
 void wd_clock_publish(WdTimings *metrics,bool opening)
 {
     if (!metrics) return;

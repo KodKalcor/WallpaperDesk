@@ -4,8 +4,9 @@
 [CmdletBinding()]
 param([string]$Build='out\x64',[switch]$Upscale,[switch]$ShortLoop,[switch]$Windows,
       [switch]$Stall,[switch]$PastEnd,[switch]$Resident,[switch]$Preroll,[switch]$Audio,
-      [string]$ExistingBuild,[switch]$Uncued,[switch]$Cadence)
+      [string]$ExistingBuild,[switch]$Uncued,[switch]$Cadence,[switch]$DelayedSeek)
 $ErrorActionPreference='Stop'
+if ($DelayedSeek) { $Resident=$true }
 if ($Cadence -and ($Uncued -or $Stall -or $Preroll -or $Resident -or $PastEnd)) {
     throw 'Use -Cadence as a separate scenario'
 }
@@ -46,6 +47,7 @@ try {
     if ($Stall) { $movies+='--stall' }
     if ($PastEnd) { $movies+='--past-end' }
     if ($Resident) { $movies+='--resident' }
+    if ($DelayedSeek) { $movies+='--delayed-seek' }
     if ($Preroll) { $movies+='--preroll' }
     if ($Uncued) { $movies+='--uncued' }
     if ($Cadence) { $movies+='--cadence' }

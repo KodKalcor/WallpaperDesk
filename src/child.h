@@ -94,7 +94,7 @@ typedef struct {
     // Test binaries only. Pair each visible marker with its own QPC time.
     alignas(8) volatile LONG64 picture,first_picture;
     alignas(8) volatile LONG64 recovered_picture;
-    volatile LONG stall_ms;
+    volatile LONG stall_ms,seek_stall_ms;
 #endif
 } WdTimings;
 static_assert(sizeof(WdChannel)%alignof(WdTimings)==0);
