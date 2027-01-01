@@ -85,13 +85,15 @@ typedef struct {
     uint32_t intervals[252], loops;
     int64_t previous, epoch, longest, longest_loop;
     WdFrameTrace slowest[8];
-    uint32_t reader_late, dispatch_late, timer_late, submit_slow, blit_slow, swap_slow, rebased;
+    uint32_t reader_late, dispatch_late, timer_late, submit_slow, blit_slow, swap_slow, rebased, expired;
     // Test path only. Timestamp each shutdown boundary so a slow driver
     // teardown can be distinguished from delayed event delivery.
     int64_t shutdown[8];
 #ifdef WD_CLOCK_TEST
     // Test binaries only. Pair each visible marker with its own QPC time.
     alignas(8) volatile LONG64 picture,first_picture;
+    alignas(8) volatile LONG64 recovered_picture;
+    volatile LONG stall_ms;
 #endif
 } WdTimings;
 static_assert(sizeof(WdChannel)%alignof(WdTimings)==0);

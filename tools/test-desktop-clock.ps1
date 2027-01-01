@@ -2,7 +2,7 @@
 # Decode the clock markers on synthetic outputs only. The diagnostic
 # wd_clock_host is never distributed as a wallpaper renderer.
 [CmdletBinding()]
-param([string]$Build='out\x64',[switch]$Upscale,[switch]$ShortLoop,[switch]$Windows)
+param([string]$Build='out\x64',[switch]$Upscale,[switch]$ShortLoop,[switch]$Windows,[switch]$Stall)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
 $dir=(New-Item -ItemType Directory -Path "$root/out/display-clock-$([guid]::NewGuid())").FullName
@@ -29,6 +29,7 @@ try {
         $env:WALLPAPERDESK_TEST_DIR=(New-Item -ItemType Directory -Path "$dir/converted").FullName
     }
     if ($ShortLoop) { $movies+='--short-loop' }
+    if ($Stall) { $movies+='--stall' }
     if ($Windows) { $movies+='--windows' }
     & $program @movies
     if ($LASTEXITCODE) {throw 'The displayed frame does not match the elapsed playlist time'}

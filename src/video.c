@@ -48,7 +48,7 @@ struct WdVideo {
     WdCodec codec;
     unsigned blanks, frames;
     int64_t frame_time, first_time, last_time, epoch;
-    int64_t seek_target,jump;
+    int64_t seek_target,jump,recover_at,recover_epoch;
     uint64_t seek_until;
     WdSubmitTime *cost;
     bool pending, startup, matroska, calibrated;
@@ -522,6 +522,7 @@ HRESULT wd_video_resume(WdVideo *v,int64_t position)
 HRESULT wd_video_jump(WdVideo *v,int64_t position)
 {
     if (!v || position<0 || position>3600*WD_SECOND) return E_INVALIDARG;
+    v->recover_at=0; // A visibility change takes priority over late playback.
     if (v->pending) {
         // A ReadSample may already have completed while the desktop was
         // hidden. Drain that one callback before SetCurrentPosition. Do not
@@ -546,6 +547,17 @@ HRESULT wd_video_jump(WdVideo *v,int64_t position)
         v->seek_until=GetTickCount64()+2000;
     }
     return S_OK;
+}
+
+bool wd_video_catch_up(WdVideo *v,int64_t elapsed,int64_t duration)
+{
+    if (!v || !v->pending || !v->calibrated || v->jump || elapsed<=v->last_time ||
+        duration<=0 || duration>3600*WD_SECOND) return false;
+    // Keep absolute PTS across any number of loops. The queued ReadSample
+    // must finish before the reader accepts SetCurrentPosition.
+    v->recover_at=elapsed;
+    v->recover_epoch=elapsed-elapsed%duration;
+    return true;
 }
 
 static HRESULT rewind_video(WdVideo *v)
@@ -606,6 +618,20 @@ HRESULT wd_video_take(WdVideo *v, int64_t *pts)
             v->reader,MF_SOURCE_READER_FIRST_VIDEO_STREAM,&current)) && current_format(v,current);
         WD_RELEASE_COM(current);
         if (!valid) return WD_E_VIDEO;
+    }
+    if (v->recover_at) {
+        int64_t target=v->recover_at-v->recover_epoch;
+        v->recover_at=0;
+        if (SUCCEEDED(seek(v,target))) {
+            WD_RELEASE_COM(v->sample);
+            v->frames=v->blanks=0;
+            v->last_time=v->epoch=v->recover_epoch;
+            v->seek_target=target;
+            v->seek_until=GetTickCount64()+2000;
+            return S_FALSE;
+        }
+        // A non-seekable reader can still catch up in bounded bursts.
+        // Consume its current callback without resetting the source clock.
     }
     if (cb->flags & MF_SOURCE_READERF_ENDOFSTREAM)
         return v->frames || v->seek_target ? rewind_video(v) : WD_E_VIDEO;

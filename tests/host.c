@@ -113,6 +113,7 @@ static bool timings(const WdTimings *t,int64_t frames,const SystemTime *samples,
     printf("stages over 5 ms: reader-late %u, dispatch %u, timer-late %u, submit %u, "
            "blit %u, present %u, clock resets %u\n",t->reader_late,t->dispatch_late,
            t->timer_late,t->submit_slow,t->blit_slow,t->swap_slow,t->rebased);
+    printf("expired surfaces skipped %u\n",t->expired);
     for (unsigned i=0;i<WD_LEN(t->slowest);i++) {
         const WdFrameTrace *r=&t->slowest[i];
         if (!r->gap) break;

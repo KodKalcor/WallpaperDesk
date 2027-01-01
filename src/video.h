@@ -17,6 +17,7 @@ int64_t wd_video_position(const WdVideo *v);
 int64_t wd_video_frame_end(const WdVideo *v);
 HRESULT wd_video_resume(WdVideo *v,int64_t position);
 HRESULT wd_video_jump(WdVideo *v,int64_t position);
+bool wd_video_catch_up(WdVideo *v,int64_t elapsed,int64_t duration);
 HANDLE wd_video_event(WdVideo *v);
 typedef struct { int64_t blit, swap; } WdSubmitTime;
 void wd_video_trace(WdVideo *v,WdSubmitTime *cost);

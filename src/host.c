@@ -30,7 +30,8 @@ typedef struct {
     WdVideo *video;
     WdAudio *audio;
     HANDLE timer;
-    int64_t origin, paused_at, pts;
+    int64_t origin, paused_at, pts, catch_until, retry_after;
+    unsigned missed;
     WdCadence cadence;
     WdTimings *timings;
     WdSubmitTime cost;
@@ -293,7 +294,6 @@ static void record_interval(Host *p,int64_t started,int64_t due,bool timer)
     if (trace.submit>threshold) t->submit_slow++;
     if (trace.blit>threshold) t->blit_slow++;
     if (trace.swap>threshold) t->swap_slow++;
-    if (started-due>WD_SECOND/4) t->rebased++;
     for (unsigned j=0;j<WD_LEN(t->slowest) && trace.gap;j++) {
         if (trace.gap<=t->slowest[j].gap) continue;
         WdFrameTrace previous=t->slowest[j];
@@ -348,9 +348,35 @@ static HRESULT advance(Host *p)
         p->armed=true;
         return S_OK;
     }
-    if (wait < -WD_SECOND/4) p->origin=now-p->pts;
     bool timer=p->armed;
     p->armed=false;
+    // For a large gap, seek instead of decoding every missed GOP. Limit
+    // attempts on slow sources and never supersede an explicit resume.
+    if (wait < -WD_SECOND && p->reading && !p->seeking && now>=p->retry_after &&
+        (p->ch->control&255)==WD_SHOW &&
+        wd_video_catch_up(p->video,now-p->origin,p->ch->source.duration)) {
+        p->retry_after=now+3*WD_SECOND;
+        p->missed=0;
+        return S_OK;
+    }
+    // A stalled callback can deliver a surface after its entire display
+    // interval. The next read is already in flight. Drop only the obsolete
+    // presentation, keeping the original clock shared with sound and fades.
+    // Bound a burst so a permanently slow reader still makes visible progress.
+    if (wait<=-WD_SECOND/60 && p->reading && p->cadence.fps>0 && wait<=-WD_SECOND/p->cadence.fps &&
+        p->origin+wd_video_frame_end(p->video)<=now) {
+        if (!p->missed) p->catch_until=now+70*WD_MS_100NS;
+        if (now<p->catch_until && p->missed<64) {
+            ++p->missed;
+            if (p->timings) ++p->timings->expired;
+            return S_OK;
+        }
+    }
+    p->missed=0;
+    if (wait < -2*WD_SECOND) {
+        p->origin=now-p->pts;
+        if (p->timings) ++p->timings->rebased;
+    }
     hr=reveal_panels(p,p->active);
     if (FAILED(hr)) return hr;
     hr=wd_video_present(p->video,p->active);
@@ -490,6 +516,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             if (result==WAIT_OBJECT_0+1 && !p->armed && p->reading) SetEvent(wd_video_event(p->video));
             if (current==WD_SHOW) {
                 p->paused_at=wd_clock();
+                p->missed=0;
                 if (p->armed) CancelWaitableTimer(p->timer);
             }
         } else {

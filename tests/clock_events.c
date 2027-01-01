@@ -110,18 +110,20 @@ static bool notifications(void)
 
 bool wd_clock_change(bool cover)
 {
+    // The test sleeps between covers. Drain any trailing notification
+    // queued by the preceding show or move, as the normal pump would.
+    notifications();
     REQUIRE(WaitForSingleObject(process,0)==WAIT_TIMEOUT && app.covered[0]!=cover);
-    REQUIRE(!app.hook_pending && !app.rescan);
+    REQUIRE(!app.rescan);
     if (!cover) seam=!seam;
     int64_t before=wd_clock();
     REQUIRE(PostThreadMessageW(thread,TILES,cover,seam));
     // The real handler batches window changes. Never poll for coverage to
     // compensate for an absent notification or an unarmed controller timer.
-    while (!notifications()) {
+    while (!notifications() || app.covered[0]!=cover) {
         REQUIRE(wd_clock()-before<1200*WD_MS_100NS);
         REQUIRE(MsgWaitForMultipleObjectsEx(1,&process,20,QS_ALLINPUT,MWMO_INPUTAVAILABLE)!=WAIT_OBJECT_0);
     }
-    REQUIRE(!app.hook_pending);
     printf("Window event %s in %.2f ms, mask %d/%d\n",cover ? "tiled" : seam ? "1px seam" : "hide",
            (wd_clock()-before)/10000.,app.covered[0],app.covered[1]);
     REQUIRE(app.covered[0]==cover && !app.covered[1]);

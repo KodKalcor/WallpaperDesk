@@ -38,4 +38,10 @@ void wd_clock_publish(WdTimings *metrics,bool opening)
     uint64_t mark=(wd_clock_ms()<<16)|(uint16_t)frame;
     if (opening) InterlockedExchange64(&metrics->first_picture,(LONG64)mark);
     InterlockedExchange64(&metrics->picture,(LONG64)mark);
+    // Block only the synthetic player, immediately after a measured swap.
+    LONG delay=InterlockedExchange(&metrics->stall_ms,0);
+    if (delay>0 && delay<=5000) {
+        Sleep((DWORD)delay);
+        InterlockedExchange(&metrics->stall_ms,-1);
+    } else if (delay<0) InterlockedExchange64(&metrics->recovered_picture,(LONG64)mark);
 }

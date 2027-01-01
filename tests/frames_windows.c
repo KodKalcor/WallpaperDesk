@@ -53,9 +53,8 @@ static uint64_t picture(WdChild *child,bool first)
     return (uint64_t)InterlockedCompareExchange64(first ? &t->first_picture : &t->picture,0,0);
 }
 
-static bool check_picture(WdChild *child,int row,int start,bool first)
+static bool check_mark(WdChild *child,int row,int start,uint64_t mark,const char *label)
 {
-    uint64_t mark=picture(child,first);
     int id=(int)(mark&65535)-1;
     int64_t ms=(int64_t)(mark>>16)-(int64_t)origin;
     int64_t frame=(id&255)*40;
@@ -67,9 +66,51 @@ static bool check_picture(WdChild *child,int row,int start,bool first)
         if (error<-500) error+=1000;
     }
     printf("  %s %c at %lld ms, rendered %lld ms, error %+lld ms\n",
-           first ? "first" : "later",'A'+row,ms,frame,error);
+           label,'A'+row,ms,frame,error);
     return child->shared && child->shared->source.id==ids[row] && id>=0 && id/256==row &&
            frame<10000 && error>=-135 && error<=70;
+}
+
+static bool check_picture(WdChild *child,int row,int start,bool first)
+{
+    return check_mark(child,row,start,picture(child,first),first ? "first" : "later");
+}
+
+static bool stall(int delay,bool pair)
+{
+    WdTimings *a=(WdTimings *)(s->player.shared+1);
+    WdTimings *b=pair ? (WdTimings *)(s->stage.shared+1) : nullptr;
+    uint64_t before=wd_clock_ms(),first=0,second=0;
+    InterlockedExchange64(&a->recovered_picture,0);
+    InterlockedExchange(&a->stall_ms,delay);
+    if (b) {
+        InterlockedExchange64(&b->recovered_picture,0);
+        InterlockedExchange(&b->stall_ms,delay);
+    }
+    // Don't read either mapping after a controller tick that could retire
+    // the outgoing host. Both decoders keep their own presentation clocks.
+    do {
+        Sleep(3);
+        first=(uint64_t)InterlockedCompareExchange64(&a->recovered_picture,0,0);
+        if (b) second=(uint64_t)InterlockedCompareExchange64(&b->recovered_picture,0,0);
+    } while ((!first || (b && !second)) && wd_clock_ms()-before<(unsigned)delay+1500);
+    printf("Player stalled for %d ms on %s\n",delay,pair ? "both layers" : "one layer");
+    if ((first>>16)<before+delay || (b && (second>>16)<before+delay)) return false;
+    int loop=(int)(((first>>16)-origin)/10000)*10000;
+    bool ok=check_mark(&s->player,0,loop,first,"recovered");
+    int start=10000-(int)app.prefs.fade_ms;
+    if (b && !check_mark(&s->stage,1,start,second,"recovered")) ok=false;
+    Sleep(180);
+    if (picture(&s->player,false)==first || !check_picture(&s->player,0,loop,false)) ok=false;
+    if (b && (picture(&s->stage,false)==second || !check_picture(&s->stage,1,start,false))) ok=false;
+    for (int i=0;i<=(int)pair;i++) {
+        WdChannel *ch=(i ? &s->stage : &s->player)->shared;
+        int64_t pts=InterlockedCompareExchange64(&ch->last_pts,0,0)/WD_MS_100NS;
+        int64_t clock=wd_clock_ms()-InterlockedCompareExchange64(&ch->media_origin_ms,0,0);
+        printf("  PTS %lld ms, expected %lld ms on the continuous media clock\n",pts,clock);
+        if (pts<clock-140 || pts>clock+70) ok=false;
+    }
+    return ok;
 }
 
 static void until(int point)
@@ -142,6 +183,8 @@ int wmain(int argc,WCHAR **argv)
     if (argc==3 && !wcscmp(argv[1],L"--panels")) return wd_clock_panels(argv[2]);
     windows=argc>3 && !wcscmp(argv[argc-1],L"--windows");
     if (windows) --argc;
+    bool stalls=argc>3 && !wcscmp(argv[argc-1],L"--stall");
+    if (stalls) --argc;
     short_loop=argc==4 && !wcscmp(argv[3],L"--short-loop");
     if (!short_loop && argc!=3) return 2;
     if (windows && !wd_clock_open()) { wd_clock_close(); return 1; }
@@ -175,6 +218,20 @@ int wmain(int argc,WCHAR **argv)
     uint64_t first=picture(&s->player,true);
     CHECK((uint16_t)first==1);
     origin=first>>16;
+    if (stalls) {
+        until(400);
+        CHECK(stall(380,false));
+        CHECK(stall(610,false));
+        CHECK(stall(2450,false));
+        CHECK(cover(5300,short_loop ? 7610 : 8180,0,0,true,false));
+        CHECK(stall(360,true));
+        // Keep the controller dormant so the outgoing process crosses a
+        // full clip boundary. Both layers must retain their absolute PTS.
+        CHECK(stall(2450,true));
+        puts("Windows: measured frames after single and dual decoder stalls OK");
+        result=0;
+        goto done;
+    }
     CHECK(cover(800,1540,0,0,false,true));
     if (short_loop) {
         // B repeats every second, but its step still lasts ten seconds.

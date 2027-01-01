@@ -1214,7 +1214,8 @@ static void context_menu(void)
 static void CALLBACK window_event(HWINEVENTHOOK hook,DWORD event,HWND w,LONG obj,LONG child,DWORD tid,DWORD tick)
 {
     (void)hook; (void)tid; (void)tick;
-    if ((!w && event!=EVENT_SYSTEM_DESKTOPSWITCH) || app.hook_pending || inactive() || app.manual==WD_UNLOAD ||
+    if (app.hook_pending || (app.refresh && app.rescan)) return;
+    if ((!w && event!=EVENT_SYSTEM_DESKTOPSWITCH) || inactive() || app.manual==WD_UNLOAD ||
         (event>=EVENT_OBJECT_CREATE && (obj!=OBJID_WINDOW || child!=CHILDID_SELF)) ||
         (w && (GetWindowLongPtrW(w,GWL_STYLE)&WS_CHILD))) return;
     if (!app.bindings.count && !app.prefs.pause_covered && app.prefs.preset!=WD_GAME) return;
