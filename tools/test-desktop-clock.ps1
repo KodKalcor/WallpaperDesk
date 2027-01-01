@@ -3,21 +3,26 @@
 # wd_clock_host is never distributed as a wallpaper renderer.
 [CmdletBinding()]
 param([string]$Build='out\x64',[switch]$Upscale,[switch]$ShortLoop,[switch]$Windows,
-      [switch]$Stall,[switch]$PastEnd,[switch]$Resident,[switch]$Preroll)
+      [switch]$Stall,[switch]$PastEnd,[switch]$Resident,[switch]$Preroll,[switch]$Audio,
+      [string]$ExistingBuild,[switch]$Uncued)
 $ErrorActionPreference='Stop'
+if ($Uncued -and ($Stall -or $Preroll -or $Resident -or $PastEnd)) {throw 'Use -Uncued as a separate scenario'}
+if ($ExistingBuild -and !$Upscale) {throw 'Use -ExistingBuild with -Upscale to prepare a previous library'}
+if ($Audio -and !$Resident -and !$Preroll) {throw 'Use -Audio with -Resident or -Preroll'}
 if (($Stall -and ($PastEnd -or $Preroll)) -or ($Resident -and ($Stall -or $PastEnd -or $Preroll))) {
     throw 'Use -Stall and -Resident separately from -PastEnd and -Preroll'
 }
 $root=(Resolve-Path "$PSScriptRoot/..").Path
 $dir=(New-Item -ItemType Directory -Path "$root/out/display-clock-$([guid]::NewGuid())").FullName
 $program=(Resolve-Path "$Build/wd_display_clock_test.exe").Path
-$ctl=(Resolve-Path "$Build/wdctl.exe").Path
+$exporter=if ($ExistingBuild) {$ExistingBuild} else {$Build}
+$ctl=(Resolve-Path "$exporter/wdctl.exe").Path
 $oldDir=$env:WALLPAPERDESK_TEST_DIR
 $oldOutputs=$env:WALLPAPERDESK_TEST_OUTPUTS
 try {
     $env:WALLPAPERDESK_TEST_OUTPUTS='2'
     $env:WALLPAPERDESK_TEST_DIR=$dir
-    & "$PSScriptRoot/clock-fixtures.ps1" -Directory $dir -ShortLoop:$ShortLoop
+    & "$PSScriptRoot/clock-fixtures.ps1" -Directory $dir -ShortLoop:$ShortLoop -SilentTrack:($Audio -or $ExistingBuild)
     $movies=@("$dir/clock0.mp4","$dir/clock1.mp4")
     if ($Upscale) {
         for ($i=0;$i -lt 2;$i++) {
@@ -30,13 +35,17 @@ try {
             }
             $movies[$i]=$copy.path
         }
-        $env:WALLPAPERDESK_TEST_DIR=(New-Item -ItemType Directory -Path "$dir/converted").FullName
+        if (!$ExistingBuild) {
+            $env:WALLPAPERDESK_TEST_DIR=(New-Item -ItemType Directory -Path "$dir/converted").FullName
+        }
     }
     if ($ShortLoop) { $movies+='--short-loop' }
     if ($Stall) { $movies+='--stall' }
     if ($PastEnd) { $movies+='--past-end' }
     if ($Resident) { $movies+='--resident' }
     if ($Preroll) { $movies+='--preroll' }
+    if ($Uncued) { $movies+='--uncued' }
+    if ($Audio) { $movies+='--silent-track' }
     if ($Windows) { $movies+='--windows' }
     & $program @movies
     if ($LASTEXITCODE) {throw 'The displayed frame does not match the elapsed playlist time'}

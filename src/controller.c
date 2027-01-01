@@ -358,6 +358,25 @@ static void adopt_companion(Slot *s,WdChild peer)
     else wd_child_close(&peer,false);
 }
 
+// On a first visit after upgrading, the hidden interval may already have
+// crossed several repetitions of an asset with an inaccurate catalog time.
+// Resolve the original cursor against the corrected list before exposing
+// any pixels. Reuse the prepared decoder if it is still the target.
+static void correct_return(int i,Slot *s,uint64_t now)
+{
+    WdChild ready=s->stage;
+    s->stage=(WdChild){};
+    WdHidden hidden=s->hidden;
+    wd_clear_stage(s);
+    s->hidden=hidden;
+    s->hidden.running=true;
+    follow_time(i,now);
+    if (s->catching_up && wd_child_seek(&ready,s->seek_ms,(int64_t)now))
+        adopt_companion(s,ready);
+    else wd_child_close(&ready,false);
+    s->blend_wake=now;
+}
+
 static void reconcile(int i,uint64_t now)
 {
     Slot *s=&app.slots[i];
@@ -465,6 +484,14 @@ static void reconcile(int i,uint64_t now)
     }
     if (!s->stage.prepared && s->stage.shared->state==WD_PREPARED) {
         s->stage.prepared=now;
+        if (s->pending && s->next_kind==WD_VIDEO) {
+            bool changed=wd_show_media(s->active,&s->stage.shared->source);
+            if (changed && s->catching_up && s->queued) {
+                correct_return(i,s,now);
+                return;
+            }
+            wd_show_media(s->queued,&s->stage.shared->source);
+        }
         if ((s->pending ? s->next_kind : s->kind)==WD_VIDEO && now>=s->stage.started)
             s->video_reserve=wd_preroll_budget(s->video_reserve,now-s->stage.started);
     }

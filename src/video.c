@@ -288,6 +288,7 @@ static HRESULT open_on(WdVideo **out,HANDLE file,WdSource *s,WdGpuMode mode,
     WD_REQUIRE(length.vt==VT_UI8 && length.uhVal.QuadPart>0 &&
                length.uhVal.QuadPart<=WD_SECOND*3600,WD_E_VIDEO);
     s->duration=(int64_t)length.uhVal.QuadPart;
+    if (!v->matroska) s->duration=wd_stream_duration(file,s->duration);
     WD_TRY(MFCreateMediaType(&output));
     WD_TRY(IMFMediaType_SetGUID(output,&MF_MT_MAJOR_TYPE,&MFMediaType_Video));
     WD_TRY(IMFMediaType_SetGUID(output,&MF_MT_SUBTYPE,&MFVideoFormat_NV12));

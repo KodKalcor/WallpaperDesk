@@ -1,4 +1,5 @@
 #include "stream.h"
+#include "mp4_time.h"
 #include <stdlib.h>
 
 // Declared in mfidl.h by the Windows SDK, exported by mfplat on Windows 11.
@@ -107,6 +108,27 @@ static HRESULT STDMETHODCALLTYPE no_clone(IStream *a,IStream **b)
 
 static IStreamVtbl methods={query,retain,release,read_bytes,deny_write,seek,deny_size,
                             no_copy,no_commit,no_revert,no_lock,no_lock,stat_stream,no_clone};
+
+static bool read_at(void *file,uint64_t offset,void *dst,size_t bytes)
+{
+    LARGE_INTEGER at={.QuadPart=(LONGLONG)offset};
+    DWORD got=0;
+    return bytes<=MAXDWORD && SetFilePointerEx(file,at,nullptr,FILE_BEGIN) &&
+           ReadFile(file,dst,(DWORD)bytes,&got,nullptr) && got==bytes;
+}
+
+int64_t wd_stream_duration(HANDLE file,int64_t movie)
+{
+    // The source reader can still be reading from the shared file pointer.
+    // Reopen the same file object with an independent position, not by name.
+    HANDLE copy=ReOpenFile(file,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,0);
+    if (copy==INVALID_HANDLE_VALUE) return movie;
+    LARGE_INTEGER size;
+    if (GetFileSizeEx(copy,&size) && size.QuadPart>0)
+        movie=wd_mp4_video_time((WdMp4Input){copy,(uint64_t)size.QuadPart,read_at},movie);
+    CloseHandle(copy);
+    return movie;
+}
 
 HRESULT wd_stream(HANDLE file,IMFByteStream **out,bool *matroska)
 {

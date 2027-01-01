@@ -112,6 +112,7 @@ void wd_reset_slot(Slot *slot);
 void wd_clear_stage(Slot *slot);
 bool wd_failed(WdChild *child,HRESULT *hr);
 HRESULT wd_show_load(WdPlayback playing,int64_t asset,Show **out);
+bool wd_show_media(Show *show,const WdSource *source);
 void wd_show_start(Slot *slot);
 
 HRESULT wd_layout_request(const WdCommand *c,bool temporary);

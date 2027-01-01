@@ -112,10 +112,27 @@ HRESULT wd_stage(int i,Slot *slot,Link *links,WdAssignment a,unsigned run)
     return hr;
 }
 
+// Older catalogs can contain the duration of a padded AAC track. Learn
+// the video interval when its decoder opens, including repeated uses of
+// this asset. No library scan or write is needed on the controller thread.
+bool wd_show_media(Show *show,const WdSource *source)
+{
+    if (!show || source->kind!=WD_VIDEO || source->duration<WD_MS_100NS) return false;
+    uint64_t duration=(uint64_t)source->duration/WD_MS_100NS;
+    bool changed=false;
+    for (unsigned i=0;i<show->list.info.count;i++) {
+        if (show->list.steps[i].asset!=source->id || show->list.media_ms[i]==duration) continue;
+        show->list.media_ms[i]=duration;
+        changed=true;
+    }
+    return changed;
+}
+
 void wd_show_start(Slot *s)
 {
     Show *show=s->active;
     if (!show || show->list.info.trigger!=WD_TIMED) return;
+    if (s->player.shared) wd_show_media(show,&s->player.shared->source);
     if (show->preserve) show->preserve=false;
     else if (!show->timer.left && !show->timer.running && s->player.shared) {
         const WdStep *step=&show->list.steps[wd_current(&show->sequence)];
