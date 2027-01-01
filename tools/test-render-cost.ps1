@@ -91,6 +91,13 @@ try {
                 graphics_3d_percent=Get-RenderMean $samples graphics_3d
             }
             if ($log -match 'system CPU mean ([0-9.]+)%') {$run.host_cpu_percent=[double]$Matches[1]}
+            if ($log -match 'timeline elapsed ([0-9.]+) ms, last ([0-9.]+) ms, lag ([-0-9.]+) ms') {
+                $run.playback_ms=[double]$Matches[1]
+                $run.last_frame_ms=[double]$Matches[2]
+                $run.last_frame_age_ms=[double]$Matches[3]
+            }
+            if ($log -match 'expired surfaces skipped (\d+)') {$run.skipped_expired=[int]$Matches[1]}
+            if ($log -match 'clock resets (\d+)') {$run.clock_resets=[int]$Matches[1]}
             if ($log -match 'p95 (\d+) ms p99 (\d+) ms') {
                 $run.p95_ms=[int]$Matches[1]
                 $run.p99_ms=[int]$Matches[2]

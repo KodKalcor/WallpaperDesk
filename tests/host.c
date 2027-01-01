@@ -187,13 +187,22 @@ int wmain(int argc,WCHAR **argv)
     int64_t pause=wd_clock();
     wd_child_control(&c,WD_FREEZE,fps);
     CHECK(expect(&c,WD_FROZEN));
+    int64_t frozen=wd_clock();
     LONG64 requests=sh->requests, frames=sh->frames;
     printf("pause %.2f ms, %lld frames/%lld reads, pts %.4f, CPU(one core) %.2f%% private %.2f MiB\n",
-           (wd_clock()-pause)/1e4,frames,requests,sh->last_pts/1e7,cpu,mem.PrivateUsage/1048576.);
+           (frozen-pause)/1e4,frames,requests,sh->last_pts/1e7,cpu,mem.PrivateUsage/1048576.);
     system_report(samples,count_samples);
     CHECK(s->kind==WD_PHOTO ? frames==1 && !requests : frames>=ms*0.001*10);
     CHECK(s->kind!=WD_VIDEO || frames<(int64_t)ms*fps/1000+5);
-    if (s->kind==WD_VIDEO && !index) CHECK(timings((const WdTimings *)(sh+1),frames,samples,count_samples));
+    if (s->kind==WD_VIDEO && !index) {
+        const WdTimings *t=(const WdTimings *)(sh+1);
+        CHECK(t->first_shown_ms>0 && timings(t,frames,samples,count_samples));
+        // Include the age of the final frame and pause acknowledgement.
+        // An ideal 24 fps player can still show a 41.7 ms old frame.
+        double elapsed=frozen/1e4-t->first_shown_ms;
+        printf("timeline elapsed %.2f ms, last %.2f ms, lag %.2f ms\n",
+               elapsed,sh->last_pts/1e4,elapsed-sh->last_pts/1e4);
+    }
     Sleep(200);
     before=ticks(c.process);
     Sleep(500);
