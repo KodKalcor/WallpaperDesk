@@ -476,7 +476,9 @@ static void reconcile(int i,uint64_t now)
     } else {
         if (wd_failed(&s->stage,&hr)) { failure(s,hr,s->pending); return; }
         if (now>s->stage.started+WD_READY_MS) { failure(s,WD_E_TIMEOUT,s->pending); return; }
-        if (s->stage.shared->state==WD_PREPARED) wd_child_route(&s->stage,next_route.run,next_route.retain,fps);
+        LONG state=s->stage.shared->state;
+        if (state==WD_PREPARED || (s->catching_up && state==WD_FROZEN))
+            wd_child_route(&s->stage,next_route.run,next_route.retain,fps);
         if (s->stage.shared->state!=WD_PLAYING) {
             s->decision.reason=WD_STARTING;
             return;
@@ -745,6 +747,17 @@ static HRESULT next_daily(int i,unsigned boundary)
     return queue_step(i,next);
 }
 
+// Queue positions while both hosts are still frozen. The ordinary route
+// change releases them together after the two gain envelopes have been set.
+static bool seek_layer(WdChild *child,uint64_t at,int64_t clock_ms)
+{
+    const WdChannel *ch=child->shared;
+    if (!ch || ch->state!=WD_FROZEN || (ch->control&255)!=WD_FREEZE) return false;
+    if (ch->source.kind==WD_PHOTO) return true;
+    int64_t duration=ch->source.duration/WD_MS_100NS;
+    return duration>0 && wd_child_seek(child,at%(uint64_t)duration,clock_ms);
+}
+
 // While every member of an output group is hidden, the event loop does
 // no playlist work. Save the original cursor once. Rebuild only the one
 // or two scenes that actually belong on screen when the group returns.
@@ -818,8 +831,22 @@ static void follow_time(int i,uint64_t now)
         *hidden=(WdHidden){};
         return;
     }
-    if (s->early) wd_clear_stage(s);
     uint64_t seek=wd_media_after(s->hidden_position,elapsed,s->hidden_length);
+    bool pair=timed && s->early && s->queued && s->blend.started && !s->blend.end.running &&
+              show->sequence.mode!=WD_DAILY;
+    if (pair && elapsed<s->hidden_left) {
+        uint64_t left=s->hidden_left-elapsed;
+        // The media cursor loops. The fade itself never wraps. Try the
+        // upper layer first so a fallback can simply discard it.
+        if (left<=s->blend.span && seek_layer(&s->stage,s->blend.span-left,clock_ms) &&
+            seek_layer(&s->player,seek,clock_ms)) {
+            wd_timer_set(&s->blend.end,left);
+            s->blend_at=(int64_t)(s->blend.span-left)*WD_MS_100NS;
+            *hidden=(WdHidden){};
+            return;
+        }
+    }
+    if (s->early && (!pair || elapsed<s->hidden_left)) wd_clear_stage(s);
     HRESULT hr=S_OK;
     if (show) {
         Show *next=malloc(sizeof(*next));
@@ -847,6 +874,23 @@ static void follow_time(int i,uint64_t now)
             wd_timer_set(&next->timer,m.left);
             if (!next->ended) wd_timer_due(&next->timer,now,true);
             seek=m.position_ms;
+        }
+        if (s->early) {
+            // The outgoing step ended under cover. If the upper layer is
+            // now the required step, promote it after its first new frame.
+            // Keep the normal persisted cursor and failure handling.
+            if (wd_current(&next->sequence)==wd_current(&s->queued->sequence) &&
+                next->sequence.seed==s->queued->sequence.seed &&
+                seek_layer(&s->stage,seek,clock_ms)) {
+                reset_blend(s);
+                free(s->queued);
+                s->queued=next;
+                s->stage.started=now;
+                s->catching_up=true;
+                s->seek_ms=seek;
+                return;
+            }
+            wd_clear_stage(s);
         }
         if (wd_current(&next->sequence)==wd_current(&show->sequence) &&
             next->sequence.seed==show->sequence.seed &&

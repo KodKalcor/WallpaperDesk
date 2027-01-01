@@ -3,9 +3,11 @@
 # wd_clock_host is never distributed as a wallpaper renderer.
 [CmdletBinding()]
 param([string]$Build='out\x64',[switch]$Upscale,[switch]$ShortLoop,[switch]$Windows,
-      [switch]$Stall,[switch]$PastEnd)
+      [switch]$Stall,[switch]$PastEnd,[switch]$Resident)
 $ErrorActionPreference='Stop'
-if ($Stall -and $PastEnd) {throw 'Use either -Stall or -PastEnd'}
+if (($Stall -and $PastEnd) -or ($Resident -and ($Stall -or $PastEnd))) {
+    throw 'Choose only one of -Stall, -PastEnd and -Resident'
+}
 $root=(Resolve-Path "$PSScriptRoot/..").Path
 $dir=(New-Item -ItemType Directory -Path "$root/out/display-clock-$([guid]::NewGuid())").FullName
 $program=(Resolve-Path "$Build/wd_display_clock_test.exe").Path
@@ -33,6 +35,7 @@ try {
     if ($ShortLoop) { $movies+='--short-loop' }
     if ($Stall) { $movies+='--stall' }
     if ($PastEnd) { $movies+='--past-end' }
+    if ($Resident) { $movies+='--resident' }
     if ($Windows) { $movies+='--windows' }
     & $program @movies
     if ($LASTEXITCODE) {throw 'The displayed frame does not match the elapsed playlist time'}

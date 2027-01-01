@@ -1,6 +1,6 @@
 // tools/test-desktop-clock.ps1 supplies synthetic local videos. This uses
 // the controller and two real hosts with a single simulated 640x360 output.
-// Compare encoded row markers with one QPC origin across all five covers.
+// Compare encoded row markers with one QPC origin across repeated covers.
 #include "control.h"
 #include "clock_events.h"
 #include <stdio.h>
@@ -12,6 +12,7 @@ static Slot *const s=&app.slots[0];
 static uint64_t origin;
 static int64_t ids[2];
 static bool short_loop,windows,past_end;
+static unsigned reopened;
 
 static int64_t import(const WCHAR *path)
 {
@@ -125,7 +126,8 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     bool ok=false;
     CHECK(wd_clock_ms()<origin+hide);
     until(hide);
-    HANDLE previous=s->player.process;
+    DWORD previous=GetProcessId(s->player.process);
+    DWORD top=resident && s->early && s->blend.started ? GetProcessId(s->stage.process) : 0;
     if (windows) { CHECK(wd_clock_change(true)); }
     else app.covered[0]=true;
     wd_refresh();
@@ -134,9 +136,12 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     wd_refresh();
     CHECK(s->player.shared && s->player.shared->state==WD_FROZEN);
     uint64_t last=picture(&s->player,false);
+    uint64_t other=picture(&s->stage,false);
+    if (top) CHECK(s->stage.shared->state==WD_FROZEN && other);
     until(hide+350);
     wd_refresh();
     CHECK(last==picture(&s->player,false));
+    if (top) CHECK(other==picture(&s->stage,false));
     if (!resident) {
         until(hide+1150);
         wd_refresh();
@@ -157,7 +162,14 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     }
     CHECK(wait_for(row,overlap));
     printf("Uncovered at %d ms, ready after %lld ms\n",show,(int64_t)wd_clock_ms()-(int64_t)origin-show);
-    if (resident) CHECK(previous==s->player.process);
+    if (top) {
+        DWORD current=GetProcessId(s->player.process);
+        DWORD stage=s->stage.process ? GetProcessId(s->stage.process) : 0;
+        bool kept=overlap ? previous==current && top==stage : top==current;
+        printf("  Resident players %lu/%lu -> %lu/%lu %s\n",previous,top,current,stage,
+               kept ? "reused" : "reopened");
+        if (!kept) ++reopened;
+    } else if (resident) CHECK(previous==GetProcessId(s->player.process));
     if (successor) CHECK(s->player.process==successor);
     CHECK(check_picture(&s->player,row,start,true));
     int incoming=start+10000-(int)app.prefs.fade_ms;
@@ -183,6 +195,14 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
         int64_t alpha=s->stage.shared->opacity;
         printf("  Windows opacity %lld/255, expected %lld/255\n",alpha,expected);
         CHECK(llabs(expected-alpha)<12);
+        if (top) {
+            int64_t at=wd_clock();
+            uint64_t a=InterlockedCompareExchange64(&s->player.shared->envelope,0,0);
+            uint64_t b=InterlockedCompareExchange64(&s->stage.shared->envelope,0,0);
+            CHECK(!(a&WD_GAIN_HOLD) && !(b&WD_GAIN_HOLD) && (b&WD_GAIN_IN));
+            CHECK(wd_channel_gain(a,at)+wd_channel_gain(b,at)==WD_UNITY);
+            CHECK(llabs(expected-(int64_t)wd_channel_gain(b,at)*255/WD_UNITY)<12);
+        }
     }
     ok=true;
 done:
@@ -196,6 +216,8 @@ int wmain(int argc,WCHAR **argv)
     if (argc==3 && !wcscmp(argv[1],L"--panels")) return wd_clock_panels(argv[2]);
     windows=argc>3 && !wcscmp(argv[argc-1],L"--windows");
     if (windows) --argc;
+    bool resident=argc>3 && !wcscmp(argv[argc-1],L"--resident");
+    if (resident) --argc;
     past_end=argc>3 && !wcscmp(argv[argc-1],L"--past-end");
     if (past_end) --argc;
     bool stalls=argc>3 && !wcscmp(argv[argc-1],L"--stall");
@@ -214,8 +236,8 @@ int wmain(int argc,WCHAR **argv)
     app.topology=1;
     for (int i=0;i<2;i++) app.links[i]=(Link){.owner=i,.members=1u<<i};
     app.prefs=wd_defaults();
-    app.prefs.fade_ms=short_loop ? 4000 : 2000;
-    app.prefs.unload_seconds=1;
+    app.prefs.fade_ms=short_loop || resident ? 4000 : 2000;
+    app.prefs.unload_seconds=resident ? 30 : 1;
     app.db=wd_store_open();
     app.job=wd_job();
     CHECK(app.db && app.job && app.prefs.sync_hidden);
@@ -233,6 +255,23 @@ int wmain(int argc,WCHAR **argv)
     uint64_t first=picture(&s->player,true);
     CHECK((uint16_t)first==1);
     origin=first>>16;
+    if (resident) {
+        // The second layer is already playing. Resume twice in the same
+        // dissolve, then come back after the outgoing movie has ended.
+        until(4200);
+        CHECK(wait_for(0,true));
+        uint64_t deadline=s->blend.end.deadline+6000;
+        CHECK(cover(6510,7060,0,0,true,true));
+        CHECK(cover(8040,8530,0,0,true,true));
+        CHECK(cover(9610,10580,1,6000,false,true));
+        const WdTimer *timer=s->early ? &s->blend.end : &s->active->timer;
+        CHECK(timer->running && !s->blend.started);
+        CHECK(llabs((int64_t)timer->deadline-(int64_t)deadline)<4);
+        CHECK(!reopened);
+        puts("Windows: both resident layers reused, successor promoted on time");
+        result=0;
+        goto done;
+    }
     if (past_end) {
         CHECK(cover(1400,short_loop ? 7610 : 8180,0,0,true,false));
         CHECK(s->saved.id==ids[1] && !s->early && !s->blend.started);
