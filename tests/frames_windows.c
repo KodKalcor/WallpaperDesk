@@ -2,6 +2,7 @@
 // the controller and two real hosts with a single simulated 640x360 output.
 // Compare encoded row markers with one QPC origin across all five covers.
 #include "control.h"
+#include "clock_events.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -10,7 +11,7 @@
 static Slot *const s=&app.slots[0];
 static uint64_t origin;
 static int64_t ids[2];
-static bool short_loop;
+static bool short_loop,windows;
 
 static int64_t import(const WCHAR *path)
 {
@@ -83,7 +84,8 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     CHECK(wd_clock_ms()<origin+hide);
     until(hide);
     HANDLE previous=s->player.process;
-    app.covered[0]=true;
+    if (windows) { CHECK(wd_clock_change(true)); }
+    else app.covered[0]=true;
     wd_refresh();
     CHECK(s->hidden.running);
     until(hide+150);
@@ -99,7 +101,8 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
         CHECK(!s->player.process && !s->stage.process && s->hidden.running);
     }
     until(show);
-    app.covered[0]=false;
+    if (windows) { CHECK(wd_clock_change(false)); }
+    else app.covered[0]=false;
     wd_refresh();
     printf("Cover %d to %d ms, requested position %llu ms, stored remainder %llu ms\n",
            hide,show,(unsigned long long)s->seek_ms,(unsigned long long)s->hidden_left);
@@ -135,9 +138,17 @@ done:
 int wmain(int argc,WCHAR **argv)
 {
     wd_initialize();
+    if (!GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0)) return 2;
+    if (argc==3 && !wcscmp(argv[1],L"--panels")) return wd_clock_panels(argv[2]);
+    windows=argc>3 && !wcscmp(argv[argc-1],L"--windows");
+    if (windows) --argc;
     short_loop=argc==4 && !wcscmp(argv[3],L"--short-loop");
-    if ((!short_loop && argc!=3) || !GetEnvironmentVariableW(L"WALLPAPERDESK_TEST_DIR",nullptr,0) ||
-        FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 2;
+    if (!short_loop && argc!=3) return 2;
+    if (windows && !wd_clock_open()) { wd_clock_close(); return 1; }
+    if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) {
+        if (windows) wd_clock_close();
+        return 2;
+    }
     int result=1;
     app.headless=true;
     app.count=app.total=wd_outputs(app.displays);
@@ -172,6 +183,7 @@ int wmain(int argc,WCHAR **argv)
         CHECK(cover(3000,8350,0,0,true,false));
         CHECK(cover(10250,14320,1,6000,true,false));
         CHECK(cover(16300,20400,0,12000,true,false));
+        if (windows) { CHECK(wd_clock_drag()); }
         puts("Windows: short video loops inside both directions of the overlap OK");
         result=0;
         goto done;
@@ -183,6 +195,7 @@ int wmain(int argc,WCHAR **argv)
     // Let more than one whole cycle pass without a decoder. The first
     // layer is A once again, but its clock started at 32 s.
     CHECK(cover(19900,40700,0,32000,true,false));
+    if (windows) { CHECK(wd_clock_drag()); }
     puts("Windows: first and later frames, two layers, opacity, full cycles and expired overlap OK");
     result=0;
 done:
@@ -191,5 +204,6 @@ done:
     if (app.job) CloseHandle(app.job);
     wd_store_close(app.db);
     CoUninitialize();
+    if (windows) wd_clock_close();
     return result;
 }

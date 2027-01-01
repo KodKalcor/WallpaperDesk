@@ -1330,6 +1330,15 @@ static LRESULT CALLBACK controller_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp
     return DefWindowProcW(window,msg,wp,lp);
 }
 
+#ifdef WD_CLOCK_TEST
+#include "clock_events.h"
+void wd_clock_handlers(WINEVENTPROC *event,WNDPROC *window)
+{
+    *event=window_event;
+    *window=controller_proc;
+}
+#endif
+
 static void sooner(uint64_t *deadline,uint64_t other)
 {
     if (other && (!*deadline || *deadline>other)) *deadline=other;
