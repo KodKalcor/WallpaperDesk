@@ -55,10 +55,16 @@ static bool wait_for(int row,bool overlap)
     return false;
 }
 
+static WdTimings *metrics(WdChild *child)
+{
+    if (!child->shared || child->shared->mode!=WD_MODE_TEST) return nullptr;
+    return (WdTimings *)(child->shared+1);
+}
+
 static uint64_t picture(WdChild *child,bool first)
 {
-    if (!child->shared) return 0;
-    WdTimings *t=(WdTimings *)(child->shared+1);
+    WdTimings *t=metrics(child);
+    if (!t) return 0;
     return (uint64_t)InterlockedCompareExchange64(first ? &t->first_picture : &t->picture,0,0);
 }
 
@@ -87,8 +93,11 @@ static bool check_picture(WdChild *child,int row,int start,bool first)
 
 static bool stall(int delay,bool pair)
 {
-    WdTimings *a=(WdTimings *)(s->player.shared+1);
-    WdTimings *b=pair ? (WdTimings *)(s->stage.shared+1) : nullptr;
+    // A cold return can finish the transition during cover()'s second
+    // observation. Validate both mappings before touching either player.
+    WdTimings *a=metrics(&s->player);
+    WdTimings *b=pair ? metrics(&s->stage) : nullptr;
+    if (!a || (pair && (!b || !s->early || !s->blend.started))) return false;
     uint64_t before=wd_clock_ms(),first=0,second=0;
     InterlockedExchange64(&a->recovered_picture,0);
     InterlockedExchange(&a->stall_ms,delay);
@@ -147,6 +156,7 @@ static bool sound_after(int show,int64_t lower,int64_t upper,bool overlap)
         Sleep(3);
     } while (wd_clock_ms()<end);
     WdChannel *first=s->player.shared,*second=overlap ? s->stage.shared : nullptr;
+    if (!first || (overlap && !second)) return false;
     LONG g=first->gain,h=second ? second->gain : 0;
     printf("  First PCM after %d/%d ms, gains %ld + %ld\n",a,b,g,h);
     if (a<0 || first->sound!=WD_SOUND_PLAYING || g<=0) return false;
@@ -194,7 +204,8 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     until(show);
     if (delayed_seek && overlap) {
         CHECK(resident && started && s->stage.shared);
-        WdTimings *a=(WdTimings *)(s->player.shared+1),*b=(WdTimings *)(s->stage.shared+1);
+        WdTimings *a=metrics(&s->player),*b=metrics(&s->stage);
+        CHECK(a && b);
         InterlockedExchange(&a->seek_stall_ms,short_loop ? 530 : 1150);
         InterlockedExchange(&b->seek_stall_ms,short_loop ? 530 : 1150);
     }
@@ -244,7 +255,8 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     CHECK(check_picture(&s->player,row,start,false));
     if (overlap) {
         if (delayed_seek) {
-            WdTimings *a=(WdTimings *)(s->player.shared+1),*b=(WdTimings *)(s->stage.shared+1);
+            WdTimings *a=metrics(&s->player),*b=metrics(&s->stage);
+            CHECK(a && b);
             CHECK(!a->seek_stall_ms && !b->seek_stall_ms);
             CHECK(!a->rebased && !b->rebased);
             if (short_loop) {
@@ -449,6 +461,8 @@ int wmain(int argc,WCHAR **argv)
     if (past_end) {
         CHECK(cover(1400,short_loop ? 7610 : 8180,0,0,true,false));
         CHECK(s->saved.id==ids[1] && !s->early && !s->blend.started);
+        CHECK(!stall(360,true));
+        CHECK(metrics(&s->player) && !metrics(&s->player)->stall_ms);
         result=0;
         goto done;
     }
@@ -458,6 +472,8 @@ int wmain(int argc,WCHAR **argv)
         CHECK(stall(610,false));
         CHECK(stall(2450,false));
         CHECK(cover(5300,short_loop ? 7610 : 8180,0,0,true,false));
+        if (!s->blend.started) fprintf(stderr,"Transition ended before dual stall at %llu ms\n",
+                                       (unsigned long long)(wd_clock_ms()-origin));
         CHECK(stall(360,true));
         // Keep the controller dormant so the outgoing process crosses a
         // full clip boundary. Both layers must retain their absolute PTS.

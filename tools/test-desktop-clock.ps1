@@ -53,8 +53,8 @@ try {
     if ($Cadence) { $movies+='--cadence' }
     if ($Audio) { $movies+='--silent-track' }
     if ($Windows) { $movies+='--windows' }
-    & $program @movies
-    if ($LASTEXITCODE) {throw 'The displayed frame does not match the elapsed playlist time'}
+    & $program @movies 2>&1 | Tee-Object -FilePath "$dir/frames.log"
+    if ($LASTEXITCODE) {throw "Desktop clock check failed ($LASTEXITCODE). See $dir/frames.log"}
 } finally {
     $env:WALLPAPERDESK_TEST_DIR=$oldDir
     $env:WALLPAPERDESK_TEST_OUTPUTS=$oldOutputs
