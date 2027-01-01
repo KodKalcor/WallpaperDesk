@@ -15,11 +15,11 @@
 **WallpaperDesk** plays your photos and videos on the desktop. Build a playlist with crossfades, adjust the sound and schedule changes. Upscale a small clip once on your device and use the saved copy. On Windows, span a panorama across displays or give each screen its own wallpaper.
 
 <p align="center">
-  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x64.msi"><b>Install for Windows x64 · 0.6.0</b></a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x64.zip">Windows ZIP</a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-android.apk">Android APK</a>
+  <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x64.msi"><b>Install for Windows x64 · 0.6.1</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x64.zip">Windows ZIP</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-android.apk">Android APK</a>
   &nbsp; · &nbsp; <a href="#platforms">Linux, macOS and iOS</a>
-  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/SHA256SUMS.txt">SHA-256</a>
+  &nbsp; · &nbsp; <a href="https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/SHA256SUMS.txt">SHA-256</a>
 </p>
 
 <p align="center"><img src="../res/windows-home.png" alt="The WallpaperDesk library showing six wallpapers and a video preview" width="900"></p>
@@ -28,15 +28,15 @@
 
 | System | Download | Getting started |
 | --- | --- | --- |
-| [Windows](15-windows-builds.md) | x64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x64.zip)<br>x86 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x86.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-x86.zip)<br>ARM64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-arm64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-windows-arm64.zip) | Install the MSI or extract the ZIP and open `WallpaperDesk.exe`. The x64 and x86 builds were tested on Windows 11 x64 |
-| [Linux](17-unix.md) | [DEB x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-linux-x64.deb) · [DEB ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-linux-arm64.deb) · [TAR x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-linux-x64.tar.gz) · [TAR ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-linux-arm64.tar.gz) | Install the DEB or extract the TAR and run `./wallpaperdesk --gui`. Supports X11 and Wayland with wlr-layer-shell. See the GNOME and KDE add-ons below |
-| [Android and Android TV](18-android.md) | [APK](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-android.apk) | Add media and select a live wallpaper in the system picker. Use full-screen playback on TV. Test signature, verified in an emulator |
-| [macOS 11+](19-macos.md) | [Intel and Apple Silicon](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-macos-universal.zip) | Experimental `WallpaperDesk.app` with an ad hoc signature and no notarization. Testing on a Mac is still pending |
-| [iOS and iPadOS 16+](20-ios.md) | [Xcode project](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-ios-source.zip) | Build and sign in Xcode. Play a list inside the app, save a frame and select it manually in Wallpaper settings |
+| [Windows](15-windows-builds.md) | x64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x64.zip)<br>x86 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x86.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-x86.zip)<br>ARM64 [MSI](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-arm64.msi) · [ZIP](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-windows-arm64.zip) | Install the MSI or extract the ZIP and open `WallpaperDesk.exe`. The x64 and x86 builds were tested on Windows 11 x64 |
+| [Linux](17-unix.md) | [DEB x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-linux-x64.deb) · [DEB ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-linux-arm64.deb) · [TAR x64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-linux-x64.tar.gz) · [TAR ARM64](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-linux-arm64.tar.gz) | Install the DEB or extract the TAR and run `./wallpaperdesk --gui`. Supports X11 and Wayland with wlr-layer-shell. See the GNOME and KDE add-ons below |
+| [Android and Android TV](18-android.md) | [APK](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-android.apk) | Add media and select a live wallpaper in the system picker. Use full-screen playback on TV. Test signature, verified in an emulator |
+| [macOS 11+](19-macos.md) | [Intel and Apple Silicon](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-macos-universal.zip) | Experimental `WallpaperDesk.app` with an ad hoc signature and no notarization. Testing on a Mac is still pending |
+| [iOS and iPadOS 16+](20-ios.md) | [Xcode project](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-ios-source.zip) | Build and sign in Xcode. Play a list inside the app, save a frame and select it manually in Wallpaper settings |
 
-**Linux add-ons** · [GNOME Shell 49–51](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-gnome-shell.zip) ([setup](27-gnome.md)) · [KDE Plasma 6](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-plasma6.zip) ([setup](26-plasma.md))
+**Linux add-ons** · [GNOME Shell 49–51](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-gnome-shell.zip) ([setup](27-gnome.md)) · [KDE Plasma 6](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-plasma6.zip) ([setup](26-plasma.md))
 
-[Release notes](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.6.0) · [Six samples and two playlists](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk-0.6.0-examples.zip) · [Test coverage and limitations](35-release.md)
+[Release notes](https://github.com/KodKalcor/WallpaperDesk/releases/tag/v0.6.1) · [Six samples and two playlists](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk-0.6.1-examples.zip) · [Test coverage and limitations](36-release.md)
 
 <details>
 <summary>Preview the Linux and Android interfaces</summary>
@@ -58,7 +58,7 @@ The following guide covers Windows. See [Platforms](#platforms) for instructions
 | Video | [MP4, M4V, MOV, MKV and WebM](28-media.md#видео). Hardware H.264, HEVC, VP9 and AV1 decoding through Media Foundation and Direct3D 11 |
 | Playlists | Loop, shuffle, run once, schedule by time, follow the system theme or advance at sign-in |
 | Transitions | [Video and audio crossfades](32-transitions.md) with a five-second default overlap |
-| Upscaling | [Local video export](33-upscale.md) up to 4K with three sharpness levels |
+| Upscaling | [Local video export](33-upscale.md) up to 4K with three sharpness levels and a split preview |
 | Audio | AAC, Opus and Vorbis tracks on one selected display, independent volume and a tray mute command |
 | Graphics | Choose the monitor adapter, prefer low power or favor performance. [Check GPU capabilities](12-gpu.md) |
 | Library | Search by name, mark favorites, sort and filter by type and availability. Thumbnails load in the background |
@@ -94,11 +94,15 @@ Import and export [`.wdlist`](16-wdlist.md) files from the playlist editor. Try 
 
 ## Video upscaling
 
-Select a video in the library or playlist. Click **Апскейл видео** or press `Ctrl+U`, choose a resolution and sharpness level, then select **Создать копию**. WallpaperDesk processes the clip locally and saves a separate MP4. You can cancel the job at any time.
+Select a video in the library or playlist. Click **Апскейл видео** or press `Ctrl+U`. Choose a resolution and sharpness level. For a Full HD display, start with **1080p** and **Баланс**.
 
 <p align="center"><img src="../res/windows-upscale.png" alt="Upscaling controls and estimated file size" width="900"></p>
 
-Open the result in the library or choose **Использовать в шаге** to replace only the selected step. The schedule, fit and original file are preserved. Wallpaper playback uses the finished video without running the filter again. [Supported formats and measurements](33-upscale.md).
+Click **Сравнить кадр** and drag the divider to compare standard scaling with the filter. Press `1`, `2` or `3` to check the frame at 15%, 50% or 85% of the clip. This preview shows the image before compression and creates no video file.
+
+<p align="center"><img src="../res/windows-compare.png" alt="Standard scaling on the left and filtered scaling on the right" width="900"></p>
+
+Click **Готово → Создать копию** to process the clip locally and save a separate MP4. You can cancel the job at any time. Open the result in the library or choose **Использовать в шаге** to replace only the selected step. The schedule, fit and original file are preserved. Wallpaper playback uses the finished video without running the filter again. [Supported formats and measurements](33-upscale.md).
 
 ## Displays
 
@@ -121,7 +125,7 @@ Audio is muted on first launch. Enable it under **Звук**, select a single sc
 | Game | Releases wallpapers on every screen while a foreground application fills a monitor |
 | Custom | Choose 15, 24, 30 or 60 fps and configure coverage and battery behavior |
 
-**Учитывать время, пока обои скрыты** is enabled by default. When another window covers the desktop, playback and audio stop while the timeline keeps advancing. Returning to the desktop restores the current frame, a later scene or a crossfade in progress. A manual pause freezes both the picture and the timeline.
+**Учитывать время, пока обои скрыты** is enabled by default. When one or more windows fully cover the desktop, playback and audio stop while the timeline keeps advancing. Returning to the desktop restores the current frame, a later scene or a crossfade in progress. A manual pause freezes both the picture and the timeline.
 
 You can adjust the unload delay or choose **Не выгружать** to keep the player in memory. Turn off elapsed time tracking to [resume at the saved frame](28-media.md#возврат-после-выгрузки).
 
@@ -166,7 +170,7 @@ Open **Настройки → О программе** or press `F1`. Select **О
 
 </details>
 
-[Update options and package verification](34-updates.md) · [Signed release catalog](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.0/WallpaperDesk.files)
+[Update options and package verification](34-updates.md) · [Signed release catalog](https://github.com/KodKalcor/WallpaperDesk/releases/download/v0.6.1/WallpaperDesk.files)
 
 Developed by [KodKalcor](https://github.com/KodKalcor)<br>
 Published by [VARNETH INTERACTIVE](https://varneth.ru/)
