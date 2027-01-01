@@ -141,9 +141,19 @@ bool wd_child_seek(WdChild *c,uint64_t milliseconds,int64_t clock_ms)
     return true;
 }
 
+void wd_child_keep_time(WdChild *c)
+{
+    WdChannel *ch=c->shared;
+    if (ch && ch->source.kind==WD_VIDEO && ch->state==WD_FROZEN && (ch->control&255)==WD_FREEZE)
+        InterlockedCompareExchange(&ch->seek_ms_plus_one,-1,0);
+}
+
 void wd_child_route(WdChild *c,unsigned active,unsigned retain,int fps)
 {
     if (!c->shared || !wd_fps_valid(fps) || (active&~retain) || (retain&~c->shared->group.mask)) return;
+    // A second hold can supersede SHOW before the host handles it.
+    if (!active && c->shared->seek_ms_plus_one==-1)
+        InterlockedCompareExchange(&c->shared->seek_ms_plus_one,0,-1);
     control(c,wd_route(active ? WD_SHOW : WD_FREEZE,active,retain,fps));
 }
 

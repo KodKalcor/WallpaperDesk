@@ -190,6 +190,70 @@ static int64_t circular_error(int64_t value,int64_t reference,int64_t period)
     return diff>period/2 ? diff-period : diff<-period/2 ? diff+period : diff;
 }
 
+// Window drags can generate a burst of automatic holds shorter than one
+// video frame. Verify both the actual host's media clock and the controller
+// deadline. Neither is allowed to lose one small interval per event.
+static bool brief_return(int64_t id,unsigned rounds)
+{
+    bool ok=false;
+    app.prefs.unload_seconds=0;
+    HANDLE resident=s->player.process;
+    WdChannel *ch=s->player.shared;
+    int64_t period=ch->source.duration/WD_MS_100NS;
+    CHECK(period>400 && s->active && s->active->timer.running);
+    uint64_t end=s->active->timer.deadline;
+    int64_t anchor=InterlockedCompareExchange64(&ch->media_origin_ms,0,0);
+    int64_t worst=0,drift=0,hidden=0,peak=0;
+    unsigned brief=0;
+    for (unsigned i=0;i<rounds;i++) {
+        Sleep(52+(i*29)%50);
+        hide(true);
+        CHECK(s->hidden.running);
+        uint64_t tick=s->hidden.since;
+        Sleep(9+(i*7)%11);
+        uint64_t gap=wd_clock_ms()-tick;
+        if (gap<1000u/(unsigned)wd_limit(app.prefs)) brief++;
+        hidden+=(int64_t)gap;
+        hide(false);
+        CHECK(wait_for(id,false) && s->player.process==resident && s->active && s->active->timer.running);
+        int64_t actual=InterlockedCompareExchange64(&ch->media_origin_ms,0,0);
+        drift=circular_error(actual,anchor,period);
+        if (llabs(drift)>peak) peak=llabs(drift);
+        int64_t delta=(int64_t)s->active->timer.deadline-(int64_t)end;
+        if (llabs(delta)>worst) worst=llabs(delta);
+    }
+    Sleep(130);
+    int64_t frame_error=circular_error(position(&s->player),(int64_t)wd_clock_ms()-anchor,period);
+    printf("Short covers %u of %u, hidden %lld ms, origin drift %lld (peak %lld), deadline peak %lld, frame error %lld ms\n",
+           brief,rounds,hidden,drift,peak,worst,frame_error);
+    CHECK(brief && peak<=25 && worst<=5 && llabs(frame_error)<120);
+    // A very short automatic hold followed by a manual pause must keep
+    // only the automatic time. The manual interval is deliberately longer
+    // than one frame but shorter than the unload delay.
+    hide(true);
+    Sleep(12);
+    CHECK(command((WdCommand){.op=WD_GLOBAL,.manual=WD_PAUSE}));
+    uint64_t paused_at=wd_clock_ms();
+    hide(false);
+    Sleep(360);
+    CHECK(ch->state==WD_FROZEN && !s->hidden.running);
+    int64_t frozen=position(&s->player);
+    Sleep(140);
+    CHECK(position(&s->player)==frozen);
+    int64_t held=(int64_t)(wd_clock_ms()-paused_at);
+    CHECK(command((WdCommand){.op=WD_GLOBAL,.manual=WD_AUTO}));
+    CHECK(wait_for(id,false) && s->active && s->active->timer.running);
+    int64_t manual=(int64_t)s->active->timer.deadline-(int64_t)end;
+    Sleep(120);
+    frame_error=circular_error(position(&s->player),(int64_t)wd_clock_ms()-anchor-held,period);
+    printf("Manual hold after a short cover: %lld ms held, deadline +%lld, frame error %lld ms\n",
+           held,manual,frame_error);
+    CHECK(llabs(held-manual)<55 && llabs(frame_error)<120);
+    ok=true;
+done:
+    return ok;
+}
+
 static bool repeated_return(int64_t id,unsigned rounds)
 {
     bool ok=false;
@@ -243,7 +307,8 @@ int wmain(int argc,WCHAR **argv)
     for (int i=0;i<2;i++) app.links[i]=(Link){.owner=i,.members=1u<<i};
     app.prefs=wd_defaults();
     app.prefs.unload_seconds=1;
-    bool timed=argc>=4 && !wcscmp(argv[1],L"--repeat-list");
+    bool brief=argc>=4 && !wcscmp(argv[1],L"--brief");
+    bool timed=brief || (argc>=4 && !wcscmp(argv[1],L"--repeat-list"));
     bool repeat=timed || (argc>=4 && !wcscmp(argv[1],L"--repeat"));
     bool benchmark=repeat || (argc==4 && !wcscmp(argv[1],L"--measure"));
     bool audio=false,realtime=false;
@@ -272,7 +337,8 @@ int wmain(int argc,WCHAR **argv)
     if (argc>=5 || benchmark) {
         unsigned long rounds=wcstoul(argv[benchmark ? 3 : 4],nullptr,10);
         CHECK(rounds<=1000);
-        if (rounds) CHECK(repeat ? repeated_return(a,(unsigned)rounds) : seek_latency(a,(unsigned)rounds));
+        if (rounds) CHECK(brief ? brief_return(a,(unsigned)rounds) :
+                          repeat ? repeated_return(a,(unsigned)rounds) : seek_latency(a,(unsigned)rounds));
         if (benchmark) { CHECK(rounds); result=0; goto done; }
     }
     HANDLE original=s->player.process;
@@ -345,6 +411,27 @@ int wmain(int argc,WCHAR **argv)
            first(&s->player),first(&s->stage),s->stage.shared->opacity);
     CHECK(aligned(&s->player,9500,revealed) && aligned(&s->stage,2500,revealed));
     CHECK(llabs(s->stage.shared->opacity-(2500+(int64_t)(wd_clock_ms()-revealed))*255/5000)<9);
+    // The two clocks, the opacity envelope and the playlist deadline all
+    // advance together through brief automatic holds in the overlap.
+    uint64_t end_at=s->blend.end.deadline;
+    HANDLE under=s->player.process,over=s->stage.process;
+    unsigned bursts=0;
+    for (unsigned i=0;i<8 && end_at>wd_clock_ms()+650;i++) {
+        Sleep(47);
+        hide(true);
+        uint64_t tick=s->hidden.since;
+        Sleep(11);
+        hide(false);
+        if (wd_clock_ms()-tick>=1000u/(unsigned)wd_limit(app.prefs)) break;
+        CHECK(wait_for(a,true) && s->player.process==under && s->stage.process==over);
+        CHECK(s->blend.end.deadline==end_at);
+        bursts++;
+    }
+    CHECK(wait_for(a,true));
+    int64_t elapsed=(int64_t)(wd_clock_ms()-revealed);
+    printf("Short covers in fade %u, deadline error %lld ms\n",bursts,(int64_t)s->blend.end.deadline-(int64_t)end_at);
+    CHECK(llabs(position(&s->player)-9500-elapsed)<110 && llabs(position(&s->stage)-2500-elapsed)<110);
+    CHECK(llabs(s->stage.shared->opacity-(2500+elapsed)*255/5000)<12);
     hide(true);
     Sleep(220);
     CHECK(s->hidden.running);

@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 [CmdletBinding()]
 param([string]$Build='out\x64',[ValidateRange(0,1000)][int]$Rounds=0,
-      [string]$MeasureVideo,[switch]$Audio,[switch]$RealTime,[switch]$Repeated,[switch]$Playlist)
+      [string]$MeasureVideo,[switch]$Audio,[switch]$RealTime,[switch]$Repeated,[switch]$Playlist,[switch]$Brief)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
 $dir=(New-Item -ItemType Directory -Path "$root/out/sync-$([guid]::NewGuid())").FullName
@@ -10,9 +10,10 @@ $count=$env:WALLPAPERDESK_TEST_OUTPUTS
 try {
     $env:WALLPAPERDESK_TEST_DIR=$dir
     $env:WALLPAPERDESK_TEST_OUTPUTS='2'
+    if ($Brief) { $Repeated=$Playlist=$true }
     if ($Playlist -and !$Repeated) {throw 'Use -Playlist together with -Repeated'}
     if ($RealTime -and $Repeated) {throw 'Select either -RealTime or -Repeated'}
-    $action=if ($Playlist) {'--repeat-list'} elseif ($Repeated) {'--repeat'} else {'--measure'}
+    $action=if ($Brief) {'--brief'} elseif ($Playlist) {'--repeat-list'} elseif ($Repeated) {'--repeat'} else {'--measure'}
     if ($MeasureVideo) {
         if ($RealTime) {throw 'Use -RealTime with the generated timeline fixtures'}
         if ($Audio) {throw 'Use -Audio only with the generated silent track'}

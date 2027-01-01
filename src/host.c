@@ -495,8 +495,10 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
         } else {
             int fps=(int)(route>>24);
             if (!wd_fps_valid(fps)) return E_INVALIDARG;
+            bool keep_time=false;
             if (current!=WD_SHOW) {
                 LONG seek=delayed_seek ? delayed_seek : InterlockedExchange(&ch->seek_ms_plus_one,0);
+                keep_time=seek==-1;
                 if (seek>0) {
                     if (p->armed) CancelWaitableTimer(p->timer);
                     p->armed=false;
@@ -508,7 +510,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
             }
             if (p->cadence.fps!=fps) wd_frame_due(p->pts,fps,&p->cadence);
             if (current!=WD_SHOW) {
-                p->origin+=wd_clock()-p->paused_at;
+                if (!keep_time) p->origin+=wd_clock()-p->paused_at;
                 if (!p->seeking) InterlockedExchange64(&ch->media_origin_ms,p->origin/WD_MS_100NS);
                 if (ch->mode==WD_MODE_TEST) ((WdTimings *)(ch+1))->previous=wd_clock();
                 if (p->armed) hr=advance(p);

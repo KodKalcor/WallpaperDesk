@@ -36,7 +36,7 @@ typedef struct {
     WdStamp resume_stamp;
     WdHidden hidden;
     uint64_t hidden_position, hidden_length, hidden_left, seek_ms;
-    bool catching_up;
+    bool catching_up,hidden_suspended;
     unsigned failures;
     HRESULT error;
     bool broken, pending;

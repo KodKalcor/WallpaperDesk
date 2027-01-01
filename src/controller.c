@@ -760,6 +760,7 @@ static void follow_time(int i,uint64_t now)
     int64_t clock_ms=(int64_t)now;
     if (!hidden->running && !hidden->elapsed) {
         if (!covered || !s->player.shared) return;
+        s->hidden_suspended=false;
         WdChannel *ch=s->player.shared;
         s->hidden_length=ch->source.duration>0 ? (uint64_t)ch->source.duration/WD_MS_100NS : 0;
         s->hidden_position=0;
@@ -779,10 +780,25 @@ static void follow_time(int i,uint64_t now)
             hidden->elapsed=wd_timer_overrun(end,&show->sequence,now);
         }
     }
+    if (!route.run && !covered) s->hidden_suspended=true;
     wd_hidden_clock(hidden,now,covered);
     if (!route.run || !hidden->elapsed) return;
     uint64_t elapsed=hidden->elapsed;
-    if (s->player.shared && elapsed<1000u/(unsigned)wd_limit(app.prefs)) {
+    if (s->player.shared && !s->hidden_suspended && elapsed<1000u/(unsigned)wd_limit(app.prefs) &&
+        (!timed || elapsed<s->hidden_left)) {
+        // A window passing over the desktop for less than a frame needs no
+        // seek. Keep the existing decoder's time base and count the gap on
+        // both sides of any live fade. Repeated short holds must not drift.
+        wd_child_keep_time(&s->player);
+        if (timed) {
+            WdTimer *end=s->early ? &s->blend.end : &show->timer;
+            wd_timer_set(end,s->hidden_left-elapsed);
+            if (!s->early) wd_timer_due(end,now,true);
+            else if (s->blend.started) {
+                s->blend_at+=(int64_t)elapsed*WD_MS_100NS;
+                wd_child_keep_time(&s->stage);
+            }
+        }
         *hidden=(WdHidden){};
         return;
     }

@@ -53,7 +53,8 @@ typedef struct {
     WdCodec codec;
     // Private parent/child channel. Only the producer writes each field.
     volatile LONG control, volume, attached;
-    // Queued while frozen, consumed by the next SHOW. Zero means no seek.
+    // Queued while frozen, consumed by the next SHOW. Zero holds the old
+    // frame, -1 keeps the original time base, positives request a seek.
     volatile LONG seek_ms_plus_one;
     volatile LONG sound, sound_error;
     bool translucent;
@@ -130,6 +131,7 @@ void wd_child_volume(WdChild *child,unsigned volume);
 void wd_child_envelope(WdChild *child,uint64_t envelope);
 void wd_child_control(WdChild *child, WdControl command, int fps);
 bool wd_child_seek(WdChild *child,uint64_t milliseconds,int64_t clock_ms);
+void wd_child_keep_time(WdChild *child);
 void wd_child_route(WdChild *child,unsigned active,unsigned retain,int fps);
 void wd_child_close(WdChild *child, bool wait);
 HRESULT wd_probe_source(HANDLE job, WdSource *source, WdPoster *poster, HANDLE cancel);
