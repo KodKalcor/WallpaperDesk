@@ -20,6 +20,7 @@ enum {
     UI_UPDATE_SAVE, UI_UPDATE_RESET, UI_HISTORY, UI_UPDATE_MODE=214,
     UI_AUTHOR=225, UI_PUBLISHER, UI_PROJECT, UI_LICENSE, UI_KEY_HELP, UI_LINK_UPDATES, UI_SYNC_HIDDEN,
     UI_SCALE, UI_SCALE_START, UI_SCALE_CANCEL, UI_SCALE_BACK, UI_SCALE_RESULT, UI_SCALE_PROGRESS, UI_SCALE_USE,
+    UI_SCALE_COMPARE,
     UI_UNLOAD_DELAY=330,
     UI_PLAYLISTS=350, UI_LIST_CHOOSE, UI_LIST_NEW, UI_LIST_RENAME, UI_LIST_DELETE, UI_LIST_PLAY,
     UI_LIST_STOP, UI_LIST_PREV, UI_LIST_ADD, UI_LIST_EDIT, UI_LIST_REMOVE, UI_LIST_UP, UI_LIST_DOWN,
@@ -29,12 +30,14 @@ enum {
     UI_LAYOUT_MONITOR=950, UI_LAYOUT_NUM=960, UI_LAYOUT_END=970,
     UI_FADE, UI_FADE_MS, UI_FADE_LAST=981,
     UI_SCALE_SIZE, UI_SCALE_DETAIL=UI_SCALE_SIZE+WD_SCALE_COUNT,
+    UI_SCALE_SPLIT=990, UI_SCALE_ZOOM, UI_SCALE_DONE, UI_SCALE_FRAME, UI_SCALE_FRAME_END=UI_SCALE_FRAME+3,
     UI_TILE=1000, UI_STAR=2000000
 };
 
 enum { UI_CACHE=48, UI_ACTIONS=256, UI_TOAST=1, UI_IMPORT_TIMER=2, UI_FOCUS=3, UI_NUMBERS=4,
        UI_SCALE_TIMER=5 };
-static_assert(UI_SCALE_DETAIL+WD_DETAIL_COUNT<=990 && UI_SCALE_USE<UI_TARGET);
+static_assert(UI_SCALE_DETAIL+WD_DETAIL_COUNT<=UI_SCALE_SPLIT && UI_SCALE_COMPARE<UI_TARGET &&
+              UI_SCALE_FRAME_END<=UI_TILE);
 typedef enum { JOB_STATUS, JOB_COMMAND, JOB_CATALOG, JOB_THUMB, JOB_MISSING,
                JOB_FAVORITE, JOB_DELETE, JOB_BINDINGS, JOB_PROFILES, JOB_PROFILE_SAVE, JOB_PROFILE_DELETE,
                JOB_LIST_OPEN, JOB_LIST_SAVE, JOB_LIST_DELETE,
@@ -107,6 +110,11 @@ typedef struct {
     WdScaleWork *work;
     HRESULT error;
     bool visible,cached,stopping;
+    bool comparing,zoom;
+    int split,patch_w,patch_h;
+    unsigned sample,sample_ms;
+    HRESULT sample_error;
+    WdTexture *images[2];
 } ScalePanel;
 typedef struct {
     HWND window,edit,buttons[UI_ACTIONS], preview, control_dialog;
@@ -203,6 +211,10 @@ void ui_key(Library *ui,WPARAM key);
 void ui_scale_open(Library *ui,WdItem *v);
 void ui_scale_action(Library *ui,int id);
 void ui_scale_tick(Library *ui);
+void ui_scale_leave(Library *ui);
+void ui_scale_lost(Library *ui);
+void ui_scale_slide(Library *ui,int x);
+void ui_scale_key(Library *ui,WPARAM key);
 void ui_scale_close(Library *ui);
 bool ui_scale_confirm_close(Library *ui);
 bool ui_pick_layout_file(Library *ui,WdAssignment *asset);

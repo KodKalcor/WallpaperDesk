@@ -138,6 +138,28 @@ static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE jo
     CHECK(wd_store_add(db,src,poster,0)==S_OK && src->id==2);
     CHECK(SUCCEEDED(wd_call((WdCommand){.op=WD_REFRESH},nullptr)));
     CHECK(invoke(L"Движение") && invoke(L"Апскейл видео"));
+    CHECK(invoke(L"Сравнить кадр") && invoke(L"Увеличить вдвое") && invoke(L"Вернуть масштаб"));
+    const WCHAR *half=L"Исходник 50 %, апскейл 50 %. Стрелки меняют границу, Enter возвращает в центр.";
+    const WCHAR *right=L"Исходник 75 %, апскейл 25 %. Стрелки меняют границу, Enter возвращает в центр.";
+    HWND split=wait_button(half);
+    RECT view;
+    CHECK(split && GetWindowRect(split,&view));
+    MapWindowPoints(nullptr,window,(POINT *)&view,2);
+    int cy=(view.top+view.bottom)/2;
+    LPARAM drag=MAKELPARAM((view.left+view.right*3)/4,cy);
+    SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM((view.left+view.right)/2,cy));
+    SendMessageW(window,WM_MOUSEMOVE,MK_LBUTTON,drag);
+    SendMessageW(window,WM_LBUTTONUP,0,drag);
+    CHECK(wait_button(right));
+    CHECK(PostMessageW(window,WM_KEYDOWN,VK_HOME,0));
+    CHECK(wait_button(L"Исходник 0 %, апскейл 100 %. Стрелки меняют границу, Enter возвращает в центр."));
+    CHECK(PostMessageW(window,WM_KEYDOWN,VK_END,0));
+    CHECK(invoke(L"Исходник 100 %, апскейл 0 %. Стрелки меняют границу, Enter возвращает в центр."));
+    CHECK(wait_button(half));
+    CHECK(invoke(L"15 %") && invoke(L"Мягко") && invoke(L"85 %") && invoke(L"Баланс"));
+    CHECK(wait_button(L"50 %") && invoke(L"Готово"));
+    CHECK(FAILED(wd_store_get(db,3,out)) && status(&state,0,30,WD_AUTO));
+    CHECK(invoke(L"Сравнить кадр") && invoke(L"Назад к апскейлу") && wait_button(L"Создать копию"));
     CHECK(invoke(L"1080p") && invoke(L"Чётко") && invoke(L"Создать копию"));
     CHECK(wait_button(L"Отменить") && !button(L"Баланс") && invoke(L"Назад в библиотеку"));
     CHECK(wait_button(L"Движение") && invoke(L"Апскейл видео"));
@@ -166,6 +188,8 @@ static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE jo
     CHECK(invoke(L"Назад к плейлисту") && invoke(L"Шаг 2. Движение") && invoke(L"Апскейл видео"));
     CHECK(invoke(L"В 2 раза") && invoke(L"Чётко") && invoke(L"Создать копию"));
     CHECK(wait_button(L"Использовать в шаге"));
+    CHECK(invoke(L"Сравнить кадр") && wait_button(L"15 %") && invoke(L"Готово"));
+    CHECK(wait_button(L"Использовать в шаге"));
     // Simulate an edit from another process between rendering and approval.
     // Its revision must win. Retrying for the new step then preserves it.
     list.steps[1].seconds=53;
@@ -191,7 +215,7 @@ static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE jo
     CHECK(RemoveDirectoryW(out->path));
     CHECK(wd_join(out->path,WD_PATH,dir,L"Upscaled") && RemoveDirectoryW(out->path));
     CHECK(wd_join(src->path,WD_PATH,dir,L"Движение.mp4") && DeleteFileW(src->path));
-    puts("Scale panel navigation, cancellation, cached result and explicit apply OK");
+    puts("Scale panel comparison, navigation, cancellation, cached result and explicit apply OK");
     ok=true;
 cleanup:
     free(poster);

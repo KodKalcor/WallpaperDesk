@@ -63,7 +63,7 @@ void ui_catalog(Library *ui,int64_t selected)
 
 void ui_reset(Library *ui)
 {
-    ui->scale.visible=false;
+    ui_scale_leave(ui);
     ui->layouts=ui->playlists=ui->settings=ui->details=ui->favorites=false;
     ui->kind=ui->order=ui->access=ui->scroll=0;
     ui->query[0]=0;
@@ -106,7 +106,9 @@ static void catalog_loaded(Library *ui,Task *job)
     wd_choose(ui,ui->active);
     if (ui->screenshot && ui->scale.visible && !ui->scale.source) {
         for (int i=0;i<ui->count;i++) if (ui->visible[i]->kind==WD_VIDEO) {
+            bool compare=ui->scale.comparing;
             ui_scale_open(ui,ui->visible[i]);
+            if (compare) ui_scale_action(ui,UI_SCALE_COMPARE);
             break;
         }
     }
@@ -350,6 +352,7 @@ static bool paint(Library *ui,HDC dc,RECT rect)
     wd_library_draw(ui);
     if (!wd_end(ui->draw)) {
         clear_posters(ui);
+        ui_scale_lost(ui);
         wd_canvas_free(ui->draw);
         ui->draw=wd_canvas();
         if (ui->draw) ui_redraw(ui);
@@ -373,7 +376,7 @@ static bool paint(Library *ui,HDC dc,RECT rect)
 static void capture(Library *ui)
 {
     ui->capture_ready=false;
-    if (!ui->ready || !capture_path || ui->list_busy || ui->layout_busy) return;
+    if (!ui->ready || !capture_path || ui->list_busy || ui->layout_busy || ui->scale.thread) return;
     if (ui->playlists && capture_step>0 && capture_step<=(int)ui->list.info.count) {
         ui->step=capture_step-1;
         ui->list_reveal=true;
@@ -422,7 +425,7 @@ void ui_key(Library *ui,WPARAM key)
     bool shift=GetKeyState(VK_SHIFT)<0;
     if (key==VK_TAB) { tab(ui,shift); return; }
     if (ctrl && key=='F') {
-        ui->scale.visible=false;
+        ui_scale_leave(ui);
         ui->layouts=ui->playlists=ui->settings=ui->details=false;
         ui->focus=UI_SEARCH;
         ui_redraw(ui);
@@ -473,7 +476,7 @@ void ui_key(Library *ui,WPARAM key)
         ui_activate(ui,ui->focus);
         return;
     }
-    if (ui->scale.visible) return;
+    if (ui->scale.visible) { ui_scale_key(ui,key); return; }
     if (ui->layouts) {
         if (key>='1' && key<'1'+(WPARAM)ui->status.count) ui_activate(ui,UI_LAYOUT_NUM+(int)key-'1');
         else if (ctrl && key=='S') ui_activate(ui,UI_LAYOUT_SAVE);
@@ -553,6 +556,7 @@ static void drag_volume(Library *ui,int x)
 
 static void move_pointer(Library *ui,int x,int y)
 {
+    if (ui->down==UI_SCALE_SPLIT) { ui_scale_slide(ui,x); return; }
     if (ui->adjusting) { drag_volume(ui,x); return; }
     if (ui->dragging) {
         int start=ui->settings ? 65 : ui->grid.y;
@@ -649,7 +653,8 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp)
         break;
     case WM_SETCURSOR:
         if (LOWORD(lp)==HTCLIENT) {
-            SetCursor(LoadCursorW(nullptr,ui->hot==UI_SEARCH ? IDC_IBEAM : ui->hot ? IDC_HAND : IDC_ARROW));
+            SetCursor(LoadCursorW(nullptr,ui->hot==UI_SEARCH ? IDC_IBEAM :
+                ui->hot==UI_SCALE_SPLIT ? IDC_SIZEWE : ui->hot ? IDC_HAND : IDC_ARROW));
             return TRUE;
         }
         break;
@@ -668,6 +673,7 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp)
         int x=unit(ui,GET_X_LPARAM(lp)),y=unit(ui,GET_Y_LPARAM(lp));
         ui->focus=0;
         ui->down=hit(ui,x,y);
+        if (ui->down==UI_SCALE_SPLIT) ui_scale_slide(ui,x);
         if (ui->down==UI_VOLUME) {
             ui->adjusting=true;
             drag_volume(ui,x);
@@ -687,6 +693,12 @@ static LRESULT CALLBACK window_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp)
         ui->down=0;
         return 0;
     case WM_LBUTTONUP: {
+        if (ui->down==UI_SCALE_SPLIT) {
+            ui_scale_slide(ui,unit(ui,GET_X_LPARAM(lp)));
+            ui->down=0;
+            ReleaseCapture();
+            return 0;
+        }
         if (ui->adjusting) {
             drag_volume(ui,unit(ui,GET_X_LPARAM(lp)));
             ui->adjusting=false;
@@ -840,7 +852,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE prior,PWSTR cmd,int show)
         ui->settings=ui->settings_page!=UI_GENERAL || (argc>=4 && !wcscmp(args[3],L"settings"));
         ui->layouts=argc>=4 && !wcscmp(args[3],L"layouts");
         ui->playlists=argc>=4 && !wcscmp(args[3],L"playlists");
-        ui->scale.visible=argc>=4 && !wcscmp(args[3],L"upscale");
+        ui->scale.comparing=argc>=4 && !wcscmp(args[3],L"compare");
+        ui->scale.visible=ui->scale.comparing || (argc>=4 && !wcscmp(args[3],L"upscale"));
         if (argc>=6) {
             capture_width=_wtoi(args[4]);
             capture_height=_wtoi(args[5]);

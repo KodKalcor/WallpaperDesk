@@ -1183,12 +1183,130 @@ static void scale_options(Library *ui,WdRect r,const WdItem *source,bool size)
     }
 }
 
+static void comparison_picture(Library *ui,WdRect r)
+{
+    WdCanvas *c=ui->draw;
+    ScalePanel *page=&ui->scale;
+    Palette p=ui->colors;
+    if (!page->images[0]) {
+        int y=r.y+r.h/2;
+        wd_fill(c,r,12,p.panel);
+        wd_border(c,r,12,p.line,1);
+        if (FAILED(page->sample_error)) {
+            wd_text(c,BOX(r.x,y-54,r.w,28),L"Не удалось показать кадр",17,WD_BOLD,WD_MIDDLE,p.ink);
+            wd_text(c,BOX(r.x+8,y-25,r.w-16,24),wd_error(page->sample_error),14,WD_NORMAL,WD_MIDDLE,p.muted);
+            button(ui,UI_SCALE_COMPARE,BOX(r.x+(r.w-150)/2,y+11,150,39),0,L"Попробовать ещё",false);
+        } else wd_text(c,r,L"Готовим кадр…",16,WD_BOLD,WD_MIDDLE,p.muted);
+        return;
+    }
+    // Both halves use exactly the same destination and sample rectangle.
+    // Clipping the second draw avoids a one-pixel jump while dragging.
+    int scale=page->zoom ? 2 : 1;
+    int w=MulDiv(r.w,ui->dpi,96),h=MulDiv(r.h,ui->dpi,96);
+    if (w>page->patch_w || h>page->patch_h) {
+        WdRect crop=wd_fit(page->patch_w,page->patch_h,r.w,r.h,WD_COVER).source;
+        w=crop.w;
+        h=crop.h;
+    }
+    w=(w+scale-1)/scale;
+    h=(h+scale-1)/scale;
+    WdRect src=BOX((page->patch_w-w)/2,(page->patch_h-h)/2,w,h);
+    int split=r.x+MulDiv(r.w,page->split,1000),right=r.x+r.w,cy=r.y+r.h/2;
+    wd_blit(c,page->images[0],r,src,12);
+    if (split<right) {
+        wd_clip(c,BOX(split,r.y,right-split,r.h));
+        wd_blit(c,page->images[1],r,src,12);
+        wd_unclip(c);
+    }
+    if (split-r.x>122) {
+        WdRect tag=BOX(r.x+13,r.y+13,98,30);
+        wd_shade(c,tag,8,BLACK,.67f);
+        wd_text(c,tag,L"Исходник",14,WD_BOLD,WD_MIDDLE,WHITE);
+    }
+    if (right-split>122) {
+        WdRect tag=BOX(right-111,r.y+13,98,30);
+        wd_shade(c,tag,8,BLACK,.67f);
+        wd_text(c,tag,L"Апскейл",14,WD_BOLD,WD_MIDDLE,WHITE);
+    }
+    if (split>r.x+3 && split<right-3) {
+        wd_shade(c,BOX(split-2,r.y,4,r.h),0,BLACK,.32f);
+        wd_fill(c,BOX(split-1,r.y,2,r.h),0,WHITE);
+    }
+    int cx=split<r.x+18 ? r.x+18 : split>right-18 ? right-18 : split;
+    wd_shade(c,BOX(cx-18,cy-17,36,36),18,BLACK,.35f);
+    wd_fill(c,BOX(cx-16,cy-16,32,32),16,WHITE);
+    wd_glyph(c,BOX(cx-14,cy-11,14,22),0xe76b,11,0x142036);
+    wd_glyph(c,BOX(cx,cy-11,14,22),0xe76c,11,0x142036);
+    if (page->thread) {
+        WdRect status=BOX(r.x+(r.w-144)/2,r.y+r.h-43,144,31);
+        wd_shade(c,status,8,BLACK,.7f);
+        wd_text(c,status,L"Обновляем кадр…",13,WD_NORMAL,WD_MIDDLE,WHITE);
+    }
+    WCHAR name[108];
+    swprintf(name,WD_LEN(name),L"Исходник %d %%, апскейл %d %%. Стрелки меняют границу, Enter возвращает в центр.",
+             (page->split+5)/10,100-(page->split+5)/10);
+    action(ui,UI_SCALE_SPLIT,r,name);
+}
+
+static void comparison_view(Library *ui,WdItem *v,int bottom)
+{
+    WdCanvas *c=ui->draw;
+    Palette p=ui->colors;
+    ScalePanel *page=&ui->scale;
+    int width=ui->width<1040 ? ui->width-40 : 1000;
+    int x=(ui->width-width)/2,right=x+width;
+    bool dense=bottom<600,narrow=width<690;
+    int y=dense ? 69 : 78;
+    icon(ui,UI_SCALE_BACK,BOX(x,y,36,36),BACK,18,L"Назад к апскейлу",false);
+    wd_text(c,BOX(x+48,y,width-48,36),L"Сравнение кадра",dense ? 20 : 24,WD_BOLD,WD_LEFT,p.ink);
+    int w,h;
+    WCHAR text[128];
+    if (v && wd_scale_dimensions(v->width,v->height,page->target,&w,&h)) {
+        swprintf(text,WD_LEN(text),L"%d × %d   →   %d × %d",v->width,v->height,w,h);
+        wd_text(c,BOX(x+250,y,width-250,36),text,14,WD_BOLD,WD_RIGHT,p.blue);
+    }
+    int top=y+(dense ? 46 : 54);
+    int controls=bottom-(dense ? 127 : 155);
+    comparison_picture(ui,BOX(x,top,width,controls-top-(dense ? 8 : 13)));
+    int bh=dense ? 33 : 38,bw=narrow ? 56 : 65;
+    unsigned stamp=page->sample_ms;
+    if (page->images[0]) swprintf(text,WD_LEN(text),L"%u:%02u,%02u",stamp/60000,stamp/1000%60,stamp/10%100);
+    else wd_copy(text,WD_LEN(text),L"Кадр");
+    wd_text(c,BOX(x,controls,75,bh),text,14,WD_BOLD,WD_LEFT,p.ink);
+    for (int i=0;i<3;i++) {
+        WdRect box=BOX(x+78+i*(bw+6),controls,bw,bh);
+        bool selected=page->sample==15u+35u*i;
+        const WCHAR *name=i==0 ? L"15 %" : i==1 ? L"50 %" : L"85 %";
+        wd_fill(c,box,8,selected ? p.tint : ui->hot==UI_SCALE_FRAME+i ? p.hover : p.panel);
+        wd_border(c,box,8,selected ? p.blue : p.line,1);
+        wd_text(c,box,name,13,WD_BOLD,WD_MIDDLE,selected ? p.blue : p.ink);
+        if (!page->thread) action(ui,UI_SCALE_FRAME+i,box,name);
+    }
+    if (width>=690)
+        wd_text(c,BOX(x+295,controls,width-467,bh),width<780 ? L"Мышь или стрелки ← →" :
+                L"Двигайте границу мышью или стрелками",
+                13,WD_NORMAL,WD_MIDDLE,p.muted);
+    if (page->images[0])
+        button(ui,UI_SCALE_ZOOM,BOX(right-152,controls,152,bh),0,page->zoom ? L"Вернуть масштаб" : L"Увеличить вдвое",false);
+    y=controls+bh+(dense ? 5 : 12);
+    wd_text(c,BOX(x,y,92,26),L"Резкость",14,WD_BOLD,WD_LEFT,p.ink);
+    wd_text(c,BOX(x+92,y,width-92,26),narrow ? L"Фрагмент до сжатия MP4" :
+            L"Показан центральный фрагмент до сжатия MP4",13,WD_NORMAL,WD_RIGHT,p.muted);
+    y+=dense ? 28 : 33;
+    scale_options(ui,BOX(x,y,width-(narrow ? 116 : 163),bh+3),v,false);
+    button(ui,UI_SCALE_DONE,BOX(right-(narrow ? 106 : 151),y,narrow ? 106 : 151,bh+3),0,L"Готово",true);
+}
+
 static void scale_view(Library *ui,int bottom)
 {
     WdCanvas *c=ui->draw;
     Palette p=ui->colors;
     ScalePanel *page=&ui->scale;
     WdItem *v=wd_find_item(ui,page->source);
+    if (page->comparing) {
+        comparison_view(ui,v,bottom);
+        return;
+    }
     bool dense=bottom<609,narrow=ui->width<720;
     int width=ui->width<856 ? ui->width-40 : 816;
     int x=(ui->width-width)/2,right=x+width,y=dense ? 69 : 82;
@@ -1217,15 +1335,24 @@ static void scale_view(Library *ui,int bottom)
     picture(ui,v->id,BOX(x+pad,y+pad,pw,thumb),8);
     int left=x+pad+pw+(dense ? 14 : 21),tw=right-left-pad;
     WCHAR name[WD_TITLE],text[160];
-    wd_text(c,BOX(left,y+pad,tw,dense ? 26 : 31),wd_title(v,name),dense ? 16 : 19,WD_BOLD,WD_LEFT,p.ink);
+    bool compare=valid && !v->missing && !page->thread;
+    int preview_width=narrow ? 117 : 154;
+    int room=compare && (dense || !narrow) ? tw-preview_width-10 : tw;
+    wd_text(c,BOX(left,y+pad,room,dense ? 26 : 31),wd_title(v,name),dense ? 16 : 19,WD_BOLD,WD_LEFT,p.ink);
     if (valid) swprintf(text,WD_LEN(text),L"%d × %d    →    %d × %d",v->width,v->height,w,h);
     else swprintf(text,WD_LEN(text),L"%d × %d",v->width,v->height);
-    wd_text(c,BOX(left,y+pad+(dense ? 28 : 33),tw,29),text,15,WD_BOLD,WD_LEFT,p.blue);
+    wd_text(c,BOX(left,y+pad+(dense ? 28 : 33),room,29),text,room<230 ? 13 : 15,WD_BOLD,WD_LEFT,p.blue);
     if (!dense) {
         swprintf(text,WD_LEN(text),L"%ld:%02ld   ·   %d кадр/с   ·   %.1f МБ",
                  (long)(v->duration/WD_SECOND/60),(long)(v->duration/WD_SECOND%60),
                  (v->fps1000+500)/1000,v->stamp.bytes/1048576.);
-        wd_text(c,BOX(left,y+pad+66,tw,28),text,14,WD_NORMAL,WD_LEFT,p.muted);
+        if (!compare || !narrow) wd_text(c,BOX(left,y+pad+66,room,28),text,14,WD_NORMAL,WD_LEFT,p.muted);
+    }
+    if (compare) {
+        int bx=narrow && !dense ? left : right-pad-preview_width;
+        int by=narrow && !dense ? y+pad+66 : y+(card-40)/2;
+        button(ui,UI_SCALE_COMPARE,BOX(bx,by,preview_width,narrow && !dense ? 35 : 40),
+               0,narrow ? L"Сравнить" : L"Сравнить кадр",false);
     }
     y+=card+(dense ? 8 : 18);
     int label=dense ? 24 : 32,height=dense ? 38 : 45;
@@ -1250,6 +1377,10 @@ static void scale_view(Library *ui,int bottom)
     if (page->thread) {
         LONG progress=InterlockedCompareExchange(&page->work->progress,0,0);
         LONG frames=InterlockedCompareExchange(&page->work->frames,0,0);
+        if (page->work->sample) {
+            wd_text(c,BOX(x+pad,y,width-2*pad,box),L"Закрываем просмотр…",14,WD_NORMAL,WD_LEFT,p.muted);
+            return;
+        }
         swprintf(text,WD_LEN(text),L"Обработка   ·   %ld %%",progress/10);
         wd_text(c,BOX(x+pad,y+9,available,26),page->stopping ? L"Остановка…" :
                 progress>=990 ? L"Проверка копии…" : text,15,WD_BOLD,WD_LEFT,p.ink);
@@ -1346,7 +1477,7 @@ static void footer(Library *ui,int top)
     int pause_w=paused ? 145 : 111;
     int px=w-pause_w-74;
     int limit=px;
-    if (ui->scale.thread && !ui->scale.visible) {
+    if (ui->scale.thread && !ui->scale.work->sample && !ui->scale.visible) {
         int width=ui->width<650 ? 76 : 142;
         LONG progress=InterlockedCompareExchange(&ui->scale.work->progress,0,0);
         WCHAR progress_text[60];

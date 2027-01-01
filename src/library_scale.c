@@ -32,9 +32,45 @@ static WdScaleTarget initial_target(const WdItem *v,const WdScreen *s)
     return choice;
 }
 
+static void release_images(ScalePanel *p)
+{
+    for (unsigned i=0;i<WD_LEN(p->images);i++) {
+        wd_texture_free(p->images[i]);
+        p->images[i]=nullptr;
+    }
+    p->patch_w=p->patch_h=0;
+}
+
+static void end_compare(ScalePanel *p)
+{
+    if (p->thread && p->work->sample) {
+        p->stopping=true;
+        InterlockedExchange(&p->work->cancel,1);
+    }
+    p->comparing=false;
+    release_images(p);
+}
+
+void ui_scale_leave(Library *ui)
+{
+    end_compare(&ui->scale);
+    ui->scale.visible=false;
+}
+
+void ui_scale_lost(Library *ui)
+{
+    ScalePanel *p=&ui->scale;
+    release_images(p);
+    if (p->comparing && !p->thread) p->sample_error=E_FAIL;
+}
+
 void ui_scale_open(Library *ui,WdItem *v)
 {
     ScalePanel *p=&ui->scale;
+    if (p->thread && p->work->sample && p->stopping) {
+        ui_toast(ui,L"Завершается просмотр кадра. Попробуйте ещё раз.",false);
+        return;
+    }
     bool from_list=ui->playlists;
     if (from_list) {
         if (ui->list_busy || ui->step<0 || ui->step>=(int)ui->list.info.count) return;
@@ -63,17 +99,37 @@ void ui_scale_open(Library *ui,WdItem *v)
     ui->focus=0;
 }
 
-static void start(Library *ui)
+static void start(Library *ui,bool preview)
 {
     ScalePanel *p=&ui->scale;
     WdItem *v=wd_find_item(ui,p->source);
     int w,h;
-    if (p->thread || !v || v->missing || v->kind!=WD_VIDEO ||
-        !wd_scale_dimensions(v->width,v->height,p->target,&w,&h)) return;
+    if (p->thread) return;
+    if (!v || v->missing || v->kind!=WD_VIDEO ||
+        !wd_scale_dimensions(v->width,v->height,p->target,&w,&h)) {
+        if (preview) {
+            release_images(p);
+            p->sample_error=WD_E_MOVED;
+        }
+        return;
+    }
     p->work=calloc(1,sizeof(*p->work));
-    p->output=0;
     p->stopping=false;
-    p->cached=false;
+    if (preview) {
+        p->sample_error=S_OK;
+        if (p->work) {
+            p->work->sample=p->sample;
+            p->work->pair=malloc(sizeof(*p->work->pair));
+            if (!p->work->pair) {
+                free(p->work);
+                p->work=nullptr;
+            }
+        }
+    } else {
+        p->output=0;
+        p->cached=false;
+        p->error=S_OK;
+    }
     if (p->work) {
         p->work->source=p->source;
         p->work->target=p->target;
@@ -81,13 +137,41 @@ static void start(Library *ui)
         p->thread=CreateThread(nullptr,0,render,p->work,0,nullptr);
     }
     if (!p->thread) {
-        p->error=p->work ? HRESULT_FROM_WIN32(GetLastError()) : E_OUTOFMEMORY;
+        HRESULT hr=p->work ? HRESULT_FROM_WIN32(GetLastError()) : E_OUTOFMEMORY;
+        if (preview) {
+            release_images(p);
+            p->sample_error=hr;
+        }
+        else p->error=hr;
+        if (p->work) free(p->work->pair);
         free(p->work);
         p->work=nullptr;
-    } else {
-        p->error=S_OK;
-        SetTimer(ui->window,UI_SCALE_TIMER,120,nullptr);
-    }
+    } else SetTimer(ui->window,UI_SCALE_TIMER,preview ? 30 : 120,nullptr);
+}
+
+static void divide(Library *ui,int at)
+{
+    ScalePanel *p=&ui->scale;
+    if (!p->comparing || !p->images[0]) return;
+    int next=at<0 ? 0 : at>1000 ? 1000 : at;
+    if (p->split==next) return;
+    p->split=next;
+    ui_redraw(ui);
+}
+
+void ui_scale_slide(Library *ui,int x)
+{
+    const Action *a=wd_action(ui,UI_SCALE_SPLIT);
+    if (a && a->bounds.w>0) divide(ui,MulDiv(x-a->bounds.x,1000,a->bounds.w));
+}
+
+void ui_scale_key(Library *ui,WPARAM key)
+{
+    ScalePanel *p=&ui->scale;
+    if (!p->comparing) return;
+    if (key==VK_HOME || key==VK_END) divide(ui,key==VK_HOME ? 0 : 1000);
+    if (key==VK_LEFT || key==VK_RIGHT) divide(ui,p->split+(key==VK_RIGHT ? 25 : -25));
+    if (key>='1' && key<='3') ui_activate(ui,UI_SCALE_FRAME+(int)(key-'1'));
 }
 
 void ui_scale_action(Library *ui,int id)
@@ -95,8 +179,13 @@ void ui_scale_action(Library *ui,int id)
     ScalePanel *p=&ui->scale;
     if (id==UI_SCALE) {
         if (!p->visible) ui_scale_open(ui,wd_selected(ui));
-    } else if (id==UI_SCALE_BACK) {
-        p->visible=false;
+    } else if (id==UI_SCALE_BACK || id==UI_SCALE_DONE) {
+        if (p->comparing) {
+            end_compare(p);
+            ui->focus=0;
+            return;
+        }
+        ui_scale_leave(ui);
         ui->focus=0;
         if (p->playlist) {
             if (ui_lists_can_replace(ui)) ui->step=p->step;
@@ -109,16 +198,33 @@ void ui_scale_action(Library *ui,int id)
         ui->toast[0]=0;
         ui->focus=0;
     } else if (!p->visible) return;
+    else if (id==UI_SCALE_SPLIT && p->comparing) divide(ui,500);
+    else if (id==UI_SCALE_ZOOM && p->comparing) p->zoom=!p->zoom;
     else if (id==UI_SCALE_CANCEL && p->thread) {
         p->stopping=true;
         InterlockedExchange(&p->work->cancel,1);
     } else if (p->thread) return;
-    else if (id==UI_SCALE_START) start(ui);
-    else if (id==UI_SCALE_USE && p->output) {
+    else if (id==UI_SCALE_COMPARE) {
+        if (!p->comparing) {
+            p->sample=50;
+            p->split=500;
+            p->comparing=true;
+            ui->focus=0;
+        }
+        start(ui,true);
+    }
+    else if (id>=UI_SCALE_FRAME && id<UI_SCALE_FRAME_END && p->comparing) {
+        unsigned sample=15+35*(unsigned)(id-UI_SCALE_FRAME);
+        if (p->sample==sample && p->images[0] && SUCCEEDED(p->sample_error)) return;
+        p->sample=sample;
+        start(ui,true);
+    }
+    else if (id==UI_SCALE_START && !p->comparing) start(ui,false);
+    else if (id==UI_SCALE_USE && p->output && !p->comparing) {
         if (ui_lists_use_copy(ui)) *p=(ScalePanel){};
         else ui_toast(ui,L"Шаг изменился или копия недоступна. Проверьте плейлист.",true);
     }
-    else if (id==UI_SCALE_RESULT && p->output) {
+    else if (id==UI_SCALE_RESULT && p->output && !p->comparing) {
         int64_t output=p->output;
         if (!wd_find_item(ui,output)) {
             ui_catalog(ui,0);
@@ -144,6 +250,7 @@ void ui_scale_action(Library *ui,int id)
             p->detail=detail;
             p->output=0;
             p->error=S_OK;
+            if (p->comparing) start(ui,true);
         }
     }
 }
@@ -152,9 +259,33 @@ static void close_job(ScalePanel *p)
 {
     CloseHandle(p->thread);
     p->thread=nullptr;
+    free(p->work->pair);
     free(p->work);
     p->work=nullptr;
     p->stopping=false;
+}
+
+static void show_pair(Library *ui)
+{
+    ScalePanel *p=&ui->scale;
+    if (!p->comparing || p->stopping) return;
+    WdComparison *pair=p->work->pair;
+    p->sample_error=p->work->result;
+    release_images(p);
+    if (FAILED(p->sample_error)) return;
+    if (!ui->draw || !pair) { p->sample_error=E_FAIL; return; }
+    for (unsigned i=0;i<WD_LEN(p->images);i++) {
+        WdImage view={.w=pair->width,.h=pair->height,.pixels=pair->pixels[i]};
+        p->images[i]=wd_texture(ui->draw,&view);
+        if (!p->images[i]) {
+            p->sample_error=E_OUTOFMEMORY;
+            release_images(p);
+            return;
+        }
+    }
+    p->patch_w=pair->width;
+    p->patch_h=pair->height;
+    p->sample_ms=p->work->sample_ms;
 }
 
 void ui_scale_tick(Library *ui)
@@ -162,7 +293,11 @@ void ui_scale_tick(Library *ui)
     ScalePanel *p=&ui->scale;
     if (!p->thread) return;
     if (WaitForSingleObject(p->thread,0)==WAIT_TIMEOUT) {
-        SetTimer(ui->window,UI_SCALE_TIMER,120,nullptr);
+        SetTimer(ui->window,UI_SCALE_TIMER,p->work->sample ? 30 : 120,nullptr);
+        if (p->work->sample) return;
+    } else if (p->work->sample) {
+        show_pair(ui);
+        close_job(p);
     } else {
         p->output=p->work->output;
         p->error=p->work->result;
@@ -179,7 +314,7 @@ void ui_scale_tick(Library *ui)
 
 bool ui_scale_confirm_close(Library *ui)
 {
-    if (!ui->scale.thread || ui->testing || ui->scale.stopping) return true;
+    if (!ui->scale.thread || ui->testing || ui->scale.stopping || ui->scale.work->sample) return true;
     return MessageBoxW(ui->window,L"Отменить обработку и закрыть окно?\n\n"
         L"Чтобы продолжить обработку в фоне, оставьте окно открытым или сверните его.",
         L"Апскейл видео",MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES;
@@ -188,6 +323,7 @@ bool ui_scale_confirm_close(Library *ui)
 void ui_scale_close(Library *ui)
 {
     ScalePanel *p=&ui->scale;
+    release_images(p);
     if (p->thread) {
         InterlockedExchange(&p->work->cancel,1);
         WaitForSingleObject(p->thread,INFINITE);
