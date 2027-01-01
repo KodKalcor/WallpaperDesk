@@ -1,5 +1,5 @@
 #include "desk.h"
-#include "export.h"
+#include "sheet.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -341,11 +341,23 @@ static void export_thread(void *context)
 
 void mac_cancel_export(void)
 {
-    if (!export_job.group) return;
-    atomic_store(&export_job.work.cancel,true);
-    dispatch_group_wait(export_job.group,DISPATCH_TIME_FOREVER);
-    dispatch_release(export_job.group);
-    export_job.group=nullptr;
+    mac_compare_command(COMPARE_CLOSE);
+    if (export_job.group) {
+        atomic_store(&export_job.work.cancel,true);
+        dispatch_group_wait(export_job.group,DISPATCH_TIME_FOREVER);
+        dispatch_release(export_job.group);
+        export_job.group=nullptr;
+    }
+    free(export_job.work.path);
+    free(export_job.work.comparison);
+    free(export_job.source);
+    export_job.work=(WdExport){};
+    export_job.source=nullptr;
+}
+
+void mac_export_cancel_preview(void)
+{
+    if (export_job.group && export_job.work.comparison) atomic_store(&export_job.work.cancel,true);
 }
 
 static void export_tick(void *context)
@@ -353,24 +365,61 @@ static void export_tick(void *context)
     (void)context;
     if (!export_job.group) return;
     Obj pool=NEW("NSAutoreleasePool");
+    WdComparison *pair=export_job.work.comparison;
     if (dispatch_group_wait(export_job.group,DISPATCH_TIME_NOW)) {
-        char text[64];
-        snprintf(text,sizeof(text),"Отмена · %d %%",atomic_load(&export_job.work.permille)/10);
-        PUT(mac.upscale,"setTitle:",wd_string(text));
-        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,150*NSEC_PER_MSEC),dispatch_get_main_queue(),
+        if (!pair) {
+            char text[64];
+            snprintf(text,sizeof(text),"Отмена · %d %%",atomic_load(&export_job.work.permille)/10);
+            PUT(mac.upscale,"setTitle:",wd_string(text));
+        }
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,(pair ? 32 : 150)*NSEC_PER_MSEC),dispatch_get_main_queue(),
                          nullptr,export_tick);
     } else {
         dispatch_release(export_job.group);
         export_job.group=nullptr;
         bool success=export_job.result==WD_EXPORT_READY;
-        PUT(mac.upscale,"setTitle:",wd_string(success ? "Копия готова" : "Апскейл видео"));
-        PUT(mac.upscale,"setToolTip:",wd_string(success ? export_job.work.path :
-            "Создать отдельную копию видео на этом Mac"));
-        mac_info(success && export_job.work.cached ? "Использована готовая копия" : wd_export_message(export_job.result));
+        if (pair) {
+            export_job.work.comparison=nullptr;
+            if (!atomic_load(&export_job.work.cancel))
+                mac_compare_result(pair,export_job.work.width,export_job.work.height,
+                                   success ? nullptr : wd_export_message(export_job.result));
+            free(pair);
+        } else {
+            PUT(mac.upscale,"setTitle:",wd_string(success ? "Копия готова" : "Апскейл видео"));
+            PUT(mac.upscale,"setToolTip:",wd_string(success ? export_job.work.path :
+                "Создать отдельную копию видео на этом Mac"));
+            mac_info(success && export_job.work.cached ? "Использована готовая копия" : wd_export_message(export_job.result));
+        }
         int i=mac.selected;
-        FLAG(mac.upscale,"setEnabled:",success || (i>=0 && (unsigned)i<mac.draft.plan.deck.count && mac.draft.video[i]));
+        FLAG(mac.upscale,"setEnabled:",export_job.work.path ||
+             (i>=0 && (unsigned)i<mac.draft.plan.deck.count && mac.draft.video[i]));
     }
     wd_drop(pool);
+}
+
+bool mac_export_start(int item,int target,int detail,int sample)
+{
+    WdPlan *plan=&mac.draft.plan;
+    if (export_job.group || export_job.work.path || item<0 || (unsigned)item>=plan->deck.count ||
+        !mac.draft.video[item] || !plan->paths[item] || (unsigned)target>=WD_SCALE_COUNT ||
+        (unsigned)detail>=WD_DETAIL_COUNT || sample < -1 || sample>2) return false;
+    char *source=strdup(plan->paths[item]);
+    WdComparison *pair=sample<0 ? nullptr : malloc(sizeof(WdComparison));
+    if (!source || (sample>=0 && !pair) || !(export_job.group=dispatch_group_create())) {
+        free(source);
+        free(pair);
+        return false;
+    }
+    free(export_job.source);
+    export_job.source=source;
+    export_job.step=item;
+    export_job.work=(WdExport){.input=source,.target=(WdScaleTarget)target,.detail=(WdDetail)detail,
+                               .comparison=pair,.sample=sample<0 ? 0u : (unsigned)sample};
+    if (pair) FLAG(mac.upscale,"setEnabled:",false);
+    dispatch_group_async_f(export_job.group,dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW,0),
+                           nullptr,export_thread);
+    export_tick(nullptr);
+    return true;
 }
 
 static void upscale(void)
@@ -424,32 +473,23 @@ static void upscale(void)
     PUT(alert,"setInformativeText:",wd_string("На этом Mac будет создана копия MP4. Оригинал сохранится. Для некоторых форматов нужен FFmpeg."));
     (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Создать копию"));
     (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Отмена"));
+    (void)A1(Obj,alert,"addButtonWithTitle:",Obj,wd_string("Сравнить кадр"));
     Obj panel=A1(Obj,GET(CLS("NSView"),"alloc"),"initWithFrame:",Box,box(0,0,310,72));
-    const char *sizes[]={"Увеличить в 2 раза","HD · 720p","Full HD · 1080p","QHD · 1440p","4K · 2160p"};
-    const char *details[]={"Мягко","Баланс","Чётко"};
-    Obj size=export_choice(panel,40,sizes,WD_SCALE_COUNT,0);
-    Obj detail=export_choice(panel,3,details,WD_DETAIL_COUNT,1);
+    Obj size=export_choice(panel,40,mac_sizes,WD_SCALE_COUNT,0);
+    Obj detail=export_choice(panel,3,mac_details,WD_DETAIL_COUNT,1);
     PUT(alert,"setAccessoryView:",panel);
     long response=A0(long,alert,"runModal");
     int target=selected(size),sharpness=selected(detail);
     wd_drop(panel);
     wd_drop(alert);
-    if (response!=1000) return;
-    free(export_job.source);
-    export_job.source=strdup(plan->paths[i]);
-    if (!export_job.source || !(export_job.group=dispatch_group_create())) {
-        mac_error("Не удалось запустить обработку.");
-        return;
-    }
-    export_job.step=i;
-    export_job.work=(WdExport){.input=export_job.source,.target=(WdScaleTarget)target,.detail=(WdDetail)sharpness};
-    dispatch_group_async_f(export_job.group,dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW,0),
-                           nullptr,export_thread);
-    export_tick(nullptr);
+    if (response==1002) mac_compare_open(i,target,sharpness);
+    else if (response==1000 && !mac_export_start(i,target,sharpness,-1)) mac_error("Не удалось запустить обработку.");
 }
 
 void mac_command(long command)
 {
+    if (command>=COMPARE_SIZE && command<=COMPARE_CLOSE) { mac_compare_command(command); return; }
+    if (mac.proof_window) return;
     if (mac.syncing) return;
     if (command==UPSCALE) { upscale(); return; }
     if (command==TIMING) {

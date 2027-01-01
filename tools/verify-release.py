@@ -18,6 +18,7 @@ required = {
                    {f"lib/{abi}/libwallpaperdesk.so" for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")},
     "ios-source.zip": {"WallpaperDesk.xcodeproj/project.pbxproj", "LICENSE", "README.md",
                        "src/update_public.h", "src/update.c", "src/upscale.c", "platforms/apple/avexport.c",
+                       "src/compare.c", "src/compare.h", "platforms/apple/proof.c", "platforms/apple/proof.h",
                        "platforms/apple/stage.c", "platforms/apple/updates.c", "platforms/ios/enlarge.c"},
     "macos-universal.zip": {"WallpaperDesk.app/Contents/MacOS/WallpaperDesk",
                             "WallpaperDesk.app/Contents/_CodeSignature/CodeResources"},

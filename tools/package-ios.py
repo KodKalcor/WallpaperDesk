@@ -13,9 +13,9 @@ privacy = "platforms/ios/PrivacyInfo.xcprivacy"
 assets = "platforms/ios/Assets.xcassets"
 icon = assets + "/AppIcon.appiconset"
 sources = {
-    "src": "core playlist deck plan update upscale",
+    "src": "core playlist deck plan update upscale compare",
     "platforms/posix": "options local release export",
-    "platforms/apple": "album native stage net updates avexport",
+    "platforms/apple": "album native stage net updates avexport proof",
     "platforms/ios": "main editor files share enlarge",
 }
 code = [f"{folder}/{name}.c" for folder, names in sources.items() for name in names.split()]

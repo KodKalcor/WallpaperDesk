@@ -260,6 +260,10 @@ static void window_event(Obj self,Sel selector,Obj note)
 {
     (void)self;
     Obj window=GET(note,"object");
+    if (window && window==mac.proof_window) {
+        if (selector==SEL("windowDidChangeBackingProperties:")) mac_command(COMPARE_MOVE);
+        return;
+    }
     for (unsigned i=0;i<=WD_MAX_OUTPUTS;i++) {
         MacHost *host=&mac.hosts[i];
         if (!window || window!=host->window || !host->stage.root) continue;
@@ -272,8 +276,10 @@ static void window_event(Obj self,Sel selector,Obj note)
 static bool close_window(Obj self,Sel selector,Obj window)
 {
     (void)self; (void)selector;
-    if (window==mac.info_window) mac_info_command(CLOSE_INFO);
+    if (window==mac.proof_window) mac_command(COMPARE_CLOSE);
+    else if (window==mac.info_window) mac_info_command(CLOSE_INFO);
     else if (window==mac.window) {
+        if (mac.proof_window) mac_command(COMPARE_CLOSE);
         mac_info_command(CLOSE_INFO);
         PUT(window,"orderOut:",nullptr);
         (void)A1(bool,mac.app,"setActivationPolicy:",long,1);

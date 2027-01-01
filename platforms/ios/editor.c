@@ -175,6 +175,21 @@ void mobile_editor(void)
     A1(void,ui.controls[SCALE_DETAIL],"setSelectedSegmentIndex:",long,1);
     PUT(ui.controls[SCALE_TARGET],"setAccessibilityLabel:",wd_string("Разрешение копии"));
     PUT(ui.controls[SCALE_DETAIL],"setAccessibilityLabel:",wd_string("Резкость"));
+    button(ui.scroll,SCALE_COMPARE,"Сравнить кадр");
+    const char *moments[]={"15 %","50 %","85 %"};
+    bind(segments(moments,3),SCALE_SAMPLE,true);
+    A1(void,ui.controls[SCALE_SAMPLE],"setSelectedSegmentIndex:",long,1);
+    PUT(ui.controls[SCALE_SAMPLE],"setAccessibilityLabel:",wd_string("Момент в видео"));
+    ui.proof_title=label(ui.scroll,"До фильтра               После фильтра",14,true);
+    A1(void,ui.proof_title,"setTextAlignment:",long,1);
+    ui.proof=attach(ui.scroll,NEW("UIView"));
+    rounded(ui.proof,10);
+    PUT(ui.proof,"setBackgroundColor:",color("blackColor"));
+    Obj split=attach(ui.scroll,NEW("UISlider"));
+    PUT(split,"setAccessibilityLabel:",wd_string("Граница до и после обработки"));
+    A1(void,split,"setValue:",float,0.5f);
+    bind(split,SCALE_SPLIT,true);
+    button(ui.scroll,SCALE_ZOOM,"1:1");
     ui.scale_hint=label(ui.scroll,"",14,false);
     A1(void,ui.scale_hint,"setNumberOfLines:",long,3);
     button(ui.scroll,SCALE_START,"Создать копию");
@@ -309,16 +324,37 @@ void mobile_size(void)
     frame(ui.time,content/2+5,426,content/2-5,42);
     frame(ui.fit,0,482,content,36);
     frame(ui.controls[UPSCALE],0,524,content,44);
-    for (int i=SCALE_TARGET;i<=SCALE_USE;i++) FLAG(ui.controls[i],"setHidden:",!ui.scale_open);
+    bool comparing=ui.scale_open && ui.compare_open;
+    for (int i=SCALE_TARGET;i<=SCALE_USE;i++) {
+        bool detail=i>=SCALE_SAMPLE && i<=SCALE_ZOOM;
+        FLAG(ui.controls[i],"setHidden:",detail ? !comparing : !ui.scale_open);
+    }
+    FLAG(ui.proof,"setHidden:",!comparing);
+    FLAG(ui.proof_title,"setHidden:",!comparing);
     FLAG(ui.scale_hint,"setHidden:",!ui.scale_open);
+    double extra=48;
     if (ui.scale_open) {
         frame(ui.controls[SCALE_TARGET],0,575,content,36);
         frame(ui.controls[SCALE_DETAIL],0,618,content,36);
-        frame(ui.scale_hint,0,660,content,60);
-        frame(ui.controls[SCALE_START],0,722,content,44);
-        frame(ui.controls[SCALE_USE],0,768,content,44);
+        frame(ui.controls[SCALE_COMPARE],0,660,content,44);
+        double at=706;
+        if (comparing) {
+            double pixels=content*9/16;
+            if (pixels>330) pixels=330;
+            if (pixels<128) pixels=128;
+            frame(ui.controls[SCALE_SAMPLE],0,at,content,36);
+            frame(ui.proof_title,0,at+40,content,26);
+            frame(ui.proof,0,at+68,content,pixels);
+            frame(ui.controls[SCALE_SPLIT],3,at+72+pixels,content-96,44);
+            frame(ui.controls[SCALE_ZOOM],content-88,at+72+pixels,88,44);
+            at+=120+pixels;
+            mobile_scale_layout();
+        }
+        frame(ui.scale_hint,0,at,content,60);
+        frame(ui.controls[SCALE_START],0,at+62,content,44);
+        frame(ui.controls[SCALE_USE],0,at+108,content,44);
+        extra=at-370;
     }
-    double extra=ui.scale_open ? 290 : 48;
     frame(ui.level,0,532+extra,108,48);
     frame(ui.controls[VOLUME],112,532+extra,content-116,48);
     frame(ui.unload,0,588+extra,content,26);
@@ -487,7 +523,8 @@ static void information(int action)
         ui.information=ui.information==action ? 0 : action;
         mobile_size();
         wd_updates_refresh();
-        Box target=box(0,981,1,ui.information ? 275 : 44);
+        Box target=wd_box(ui.controls[ABOUT],"frame");
+        if (ui.information) target.size.h=275;
         A2(void,ui.scroll,"scrollRectToVisible:animated:",Box,target,bool,true);
         return;
     }
@@ -517,7 +554,8 @@ static void command(Obj self,Sel cmd,Obj view)
         information(action);
         return;
     }
-    if (action==UPSCALE || action==SCALE_TARGET || action==SCALE_DETAIL) {
+    if (action>=UPSCALE && action<SCALE_START) {
+        if (action!=SCALE_SPLIT) (void)A1(bool,ui.root,"endEditing:",bool,true);
         mobile_scale(action);
         return;
     }
