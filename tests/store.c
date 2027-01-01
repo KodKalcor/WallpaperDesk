@@ -1,8 +1,113 @@
 #include "bindings.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <sqlite3.h>
+#include <string.h>
 
 #define CHECK(test) do { if (!(test)) { fprintf(stderr, "%s:%d %s\n",__FILE__,__LINE__,#test); return 1; } } while (0)
+// Count row changes on this test connection only. A replacement can
+// delete the previous membership by cascade even if its final value matches.
+typedef struct {
+    unsigned assignments,cursors,groups,replacements;
+} Writes;
+
+static void changes(void *context,int operation,const char *schema,const char *table,sqlite3_int64 row)
+{
+    (void)schema; (void)row;
+    Writes *writes=context;
+    if (!strcmp(table,"assignment")) ++writes->assignments;
+    else if (!strcmp(table,"playing")) ++writes->cursors;
+    else if (!strcmp(table,"grouping")) ++writes->groups;
+    else return;
+    if (operation!=SQLITE_UPDATE) ++writes->replacements;
+}
+
+static int check_group_updates(WdStore *db,int64_t asset)
+{
+    enum { count=WD_MAX_OUTPUTS, all=(1u<<count)-1 };
+    WdOutput outputs[count]={};
+    WdBinding rows[count]={},read[count]={};
+    WdPlaylist list={.info={.name=L"Positions",.mode=WD_LOOP,.count=3},
+        .steps={{asset,10,0,WD_COVER},{asset,20,0,WD_COVER},{asset,10,0,WD_CONTAIN}}};
+    CHECK(wd_list_save(db,&list)==S_OK);
+    WdBinding start={.asset={asset,WD_COVER,0x443322},.group=wd_group_id(),.mode=WD_SPAN,
+        .playing={list.info.id,list.info.revision,0,1,77}};
+    for (int i=0;i<count;i++) {
+        swprintf(outputs[i].key,WD_LEN(outputs[i].key),L"Screen-%d",i);
+        rows[i]=start;
+    }
+    CHECK(wd_layout_write(db,outputs,count,rows,all)==S_OK);
+    Writes w={};
+    sqlite3_update_hook(db,changes,&w);
+    for (int i=0;i<count;i++) {
+        rows[i].playing.position=1;
+        rows[i].playing.seed=UINT32_MAX-i;
+        rows[i].playing.marker=INT64_C(9000000000)+i;
+    }
+    CHECK(wd_layout_write(db,outputs,count,rows,all)==S_OK);
+    CHECK(!w.assignments && !w.groups && !w.replacements && w.cursors==count);
+    unsigned mask=0;
+    CHECK(wd_layout_read(db,outputs,count,0,read,&mask)==S_OK && mask==all);
+    for (int i=0;i<count;i++) {
+        CHECK(read[i].group==start.group && read[i].mode==WD_SPAN);
+        CHECK(read[i].playing.position==1 && read[i].playing.seed==UINT32_MAX-i &&
+              read[i].playing.marker==INT64_C(9000000000)+i);
+        rows[i].playing.position=2;
+        rows[i].asset.fit=WD_CONTAIN;
+        rows[i].asset.matte=0x102030;
+    }
+    w=(Writes){};
+    CHECK(wd_layout_write(db,outputs,count,rows,all)==S_OK);
+    CHECK(w.assignments==count && !w.groups && !w.replacements && w.cursors==count);
+    int64_t other=wd_group_id();
+    for (int i=0;i<count;i++) {
+        rows[i]=start;
+        rows[i].mode=WD_DUPLICATE;
+        rows[i].group=other;
+    }
+    // Fail on the last monitor after updating every preceding one.
+    rows[count-1].playing.revision++;
+    CHECK(wd_layout_write(db,outputs,count,rows,all)==WD_E_STALE);
+    rows[count-1].playing.revision--;
+    rows[count-1].asset.fit=WD_CONTAIN;
+    CHECK(wd_layout_write(db,outputs,count,rows,all)==WD_E_STALE);
+    rows[count-1].asset.fit=WD_COVER;
+    CHECK(wd_layout_read(db,outputs,count,0,read,&mask)==S_OK && mask==all);
+    for (int i=0;i<count;i++) {
+        CHECK(read[i].group==start.group && read[i].mode==WD_SPAN);
+        CHECK(read[i].asset.fit==WD_CONTAIN && read[i].asset.matte==0x102030);
+        CHECK(read[i].playing.position==2 && read[i].playing.seed==UINT32_MAX-i &&
+              read[i].playing.marker==INT64_C(9000000000)+i);
+    }
+    w=(Writes){};
+    CHECK(wd_layout_write(db,outputs,count,rows,all)==S_OK);
+    CHECK(w.assignments==count && w.groups==count && !w.replacements && w.cursors==count);
+    CHECK(sqlite3_update_hook(db,nullptr,nullptr)==&w);
+
+    // Invalid requests must never detach an existing group, even when
+    // the caller supplies the same display key in a different case.
+    CHECK(wd_list_play(db,L"",start.asset,start.playing)==WD_E_DISPLAY);
+    CHECK(wd_list_play(db,L"",(WdAssignment){},(WdPlayback){})==WD_E_DISPLAY);
+    CHECK(wd_list_play(db,L"screen-0",(WdAssignment){},start.playing)==WD_E_STALE);
+    CHECK(wd_list_play(db,L"screen-0",start.asset,(WdPlayback){})==WD_E_STALE);
+    CHECK(wd_layout_read(db,outputs,count,0,read,&mask)==S_OK && mask==all);
+    CHECK(read[0].group==other && read[0].mode==WD_DUPLICATE);
+    CHECK(read[0].playing.id==start.playing.id);
+
+    // Releasing one member must detach just that display, including on
+    // case-insensitive lookup. A plain assignment drops its playlist too.
+    CHECK(wd_list_play(db,L"screen-0",start.asset,start.playing)==S_OK);
+    CHECK(wd_store_assign(db,outputs[1].key,start.asset)==S_OK);
+    CHECK(wd_layout_read(db,outputs,count,0,read,&mask)==S_OK && mask==all);
+    CHECK(!read[0].group && read[0].mode==WD_SINGLE && read[0].playing.id==start.playing.id);
+    CHECK(!read[1].group && read[1].mode==WD_SINGLE && !read[1].playing.id);
+    for (int i=2;i<count;i++) CHECK(read[i].mode==WD_DUPLICATE && read[i].group==other);
+    memset(rows,0,sizeof(rows));
+    CHECK(wd_layout_write(db,outputs,count,rows,all)==S_OK);
+    CHECK(wd_list_delete(db,list.info.id,list.info.revision)==S_OK);
+    return 0;
+}
+
 static int check_rules(WdStore *db,int64_t profile)
 {
     WdBindings b={};
@@ -143,6 +248,7 @@ int wmain(void)
     CHECK(!wcscmp(s->path,list.items[0].path));
     wd_catalog_free(&list);
     CHECK(wd_store_assign(db,L"display-A",(WdAssignment){})==S_OK);
+    CHECK(check_group_updates(db,1)==0);
     WdPlaylist playlist={.info={.name=L"Весна 🌲",.mode=WD_SHUFFLE,.count=2},
                          .steps={{1,2,60,WD_CONTAIN},{1,45,300,WD_COVER}}};
     CHECK(wd_list_save(db,&playlist)==S_OK && playlist.info.id>0 && playlist.info.revision==1);

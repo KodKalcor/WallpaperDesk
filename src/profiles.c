@@ -94,32 +94,112 @@ HRESULT wd_layout_read(WdStore *db,const WdOutput *outputs,int count,int64_t pro
     return SUCCEEDED(hr) && profile && !found ? WD_E_DISPLAY : hr;
 }
 
+// An existing assignment can have two dependent rows. Replacing it for
+// each playlist step would delete and recreate both rows and their indexes.
+// Keep the statements local to a transaction, including all its displays.
+typedef struct {
+    sqlite3_stmt *asset,*cursor,*group,*detach;
+} BindingWriter;
+
+static void close_writer(BindingWriter *w)
+{
+    sqlite3_finalize(w->asset);
+    sqlite3_finalize(w->cursor);
+    sqlite3_finalize(w->group);
+    sqlite3_finalize(w->detach);
+}
+
+static sqlite3_stmt *statement(WdStore *db,sqlite3_stmt **slot,const char *sql,const WCHAR *key)
+{
+    if (!*slot) *slot=prepare(db,sql);
+    sqlite3_stmt *q=*slot;
+    if (!q || sqlite3_reset(q)!=SQLITE_OK ||
+        sqlite3_bind_text16(q,1,key,-1,SQLITE_STATIC)!=SQLITE_OK) return nullptr;
+    return q;
+}
+
+static HRESULT write_playing(WdStore *db,BindingWriter *w,const WCHAR *key,WdAssignment a,WdPlayback p)
+{
+    sqlite3_stmt *q=statement(db,&w->asset,
+        "INSERT INTO assignment(display,asset,fit,matte) VALUES(?1,?2,?3,?4) "
+        "ON CONFLICT(display) DO UPDATE SET asset=?2,fit=?3,matte=?4 "
+        "WHERE asset!=?2 OR fit!=?3 OR matte!=?4",key);
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_int64(q,2,a.id);
+    sqlite3_bind_int(q,3,a.fit);
+    sqlite3_bind_int(q,4,(int)a.matte);
+    if (sqlite3_step(q)!=SQLITE_DONE) return WD_E_STORE;
+
+    // Check revision, file and fit on every step, even when only the
+    // shuffle seed or the schedule marker has changed. A stale selection
+    // must roll back every assignment in this transaction.
+    q=statement(db,&w->cursor,
+        "INSERT INTO playing(display,playlist,revision,ordinal,seed,marker) "
+        "SELECT ?1,p.id,p.revision,s.ordinal,?2,?8 FROM playlist p JOIN step s ON s.playlist=p.id "
+        "WHERE p.id=?3 AND p.revision=?4 AND s.ordinal=?5 AND s.asset=?6 AND s.fit=?7 "
+        "ON CONFLICT(display) DO UPDATE SET playlist=?3,revision=?4,ordinal=?5,seed=?2,marker=?8",key);
+    if (!q) return WD_E_STORE;
+    sqlite3_bind_int64(q,2,p.seed);
+    sqlite3_bind_int64(q,3,p.id);
+    sqlite3_bind_int64(q,4,p.revision);
+    sqlite3_bind_int(q,5,p.position);
+    sqlite3_bind_int64(q,6,a.id);
+    sqlite3_bind_int(q,7,a.fit);
+    sqlite3_bind_int64(q,8,p.marker);
+    if (sqlite3_step(q)!=SQLITE_DONE) return WD_E_STORE;
+    return sqlite3_changes(db) ? S_OK : WD_E_STALE;
+}
+
+static HRESULT write_binding(WdStore *db,BindingWriter *w,const WCHAR *key,WdBinding b)
+{
+    if (!key[0]) return WD_E_DISPLAY;
+    HRESULT hr=b.playing.id ? write_playing(db,w,key,b.asset,b.playing) : wd_store_assign(db,key,b.asset);
+    if (FAILED(hr)) return hr;
+    sqlite3_stmt *q;
+    if (b.group) {
+        q=statement(db,&w->group,
+            "INSERT INTO grouping(display,cluster,layout) VALUES(?1,?2,?3) "
+            "ON CONFLICT(display) DO UPDATE SET cluster=?2,layout=?3 WHERE cluster!=?2 OR layout!=?3",key);
+        if (!q) return WD_E_STORE;
+        sqlite3_bind_int64(q,2,b.group);
+        sqlite3_bind_int(q,3,b.mode);
+    } else {
+        // Standalone assignments still cascade. A standalone playlist
+        // explicitly removes just the membership of this one display.
+        if (!b.playing.id) return S_OK;
+        q=statement(db,&w->detach,"DELETE FROM grouping WHERE display=?1",key);
+        if (!q) return WD_E_STORE;
+    }
+    return sqlite3_step(q)==SQLITE_DONE ? S_OK : WD_E_STORE;
+}
+
+HRESULT wd_list_play(WdStore *db,const WCHAR *key,WdAssignment a,WdPlayback playing)
+{
+    if (!key[0]) return WD_E_DISPLAY;
+    if (!a.id || !playing.id) return WD_E_STALE;
+    bool own=sqlite3_get_autocommit(db)!=0;
+    if (own && !execute(db,"BEGIN IMMEDIATE")) return WD_E_STORE;
+    BindingWriter writer={};
+    HRESULT hr=write_binding(db,&writer,key,(WdBinding){.asset=a,.playing=playing});
+    close_writer(&writer);
+    return own ? finish(db,hr) : hr;
+}
+
 HRESULT wd_layout_write(WdStore *db,const WdOutput *outputs,int count,
                         const WdBinding *rows,unsigned mask)
 {
     if (!db || !outputs || !rows || count<1 || count>WD_MAX_OUTPUTS || !mask || mask>=(1u<<count))
         return E_INVALIDARG;
     if (!execute(db,"BEGIN IMMEDIATE")) return WD_E_STORE;
-    sqlite3_stmt *q=nullptr;
+    BindingWriter writer={};
     HRESULT hr=S_OK;
     for (int i=0;i<count;i++) {
         if (!(mask&(1u<<i))) continue;
-        WdBinding b=rows[i];
-        if (!valid(b) || !unique(outputs,i,mask)) { hr=E_INVALIDARG; break; }
-        const WCHAR *key=outputs[i].key;
-        // Replacing an assignment cascades to the old playlist and group.
-        hr=b.playing.id ? wd_list_play(db,key,b.asset,b.playing) : wd_store_assign(db,key,b.asset);
+        if (!valid(rows[i]) || !unique(outputs,i,mask)) { hr=E_INVALIDARG; break; }
+        hr=write_binding(db,&writer,outputs[i].key,rows[i]);
         if (FAILED(hr)) break;
-        if (!b.group) continue;
-        if (!q) q=prepare(db,"INSERT INTO grouping(display,cluster,layout) VALUES(?,?,?)");
-        if (!q) { hr=WD_E_STORE; break; }
-        sqlite3_reset(q);
-        sqlite3_bind_text16(q,1,key,-1,SQLITE_STATIC);
-        sqlite3_bind_int64(q,2,b.group);
-        sqlite3_bind_int(q,3,b.mode);
-        if (sqlite3_step(q)!=SQLITE_DONE) { hr=WD_E_STORE; break; }
     }
-    sqlite3_finalize(q);
+    close_writer(&writer);
     return finish(db,hr);
 }
 
