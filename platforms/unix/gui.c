@@ -37,7 +37,12 @@ static const unsigned char theme[]={
     F(gtk_spin_button_get_value_as_int) F(gtk_spin_button_get_value) F(gtk_range_set_value) F(gtk_range_get_value) \
     F(gtk_progress_bar_set_fraction) F(gtk_popover_popdown) F(g_thread_try_new) F(g_thread_join) F(g_timeout_add) \
     F(gtk_show_uri_on_window) F(g_filename_to_uri) F(gtk_widget_set_visible) F(g_timeout_add_seconds) \
-    F(gtk_widget_grab_focus) \
+    F(gtk_widget_grab_focus) F(gtk_widget_queue_draw) F(gtk_widget_add_events) \
+    F(gtk_widget_get_allocated_width) F(gtk_widget_get_allocated_height) F(gtk_widget_get_scale_factor) \
+    F(gtk_window_set_transient_for) F(gtk_window_present) F(gtk_popover_popup) \
+    F(cairo_image_surface_create_for_data) F(cairo_surface_destroy) F(cairo_save) F(cairo_restore) \
+    F(cairo_paint) F(cairo_translate) F(cairo_scale) F(cairo_set_source_rgb) F(cairo_set_source_surface) \
+    F(cairo_rectangle) F(cairo_clip) F(cairo_fill) F(cairo_get_source) F(cairo_pattern_set_filter) \
     F(gtk_toggle_button_set_active) F(gtk_toggle_button_get_active) \
     F(gtk_label_new) F(gtk_label_set_text) F(gtk_label_set_xalign) F(gtk_label_set_ellipsize) \
     F(gtk_label_set_max_width_chars) F(gtk_list_box_insert) F(gtk_list_box_get_row_at_index) \
@@ -97,7 +102,8 @@ typedef struct {
     guint fd_source;
     bool updating,paused,stopping,quitting,restart,ready;
     char *session;
-    Export *render;
+    Export *render,*proof;
+    bool comparing;
     WdUserPrefs prefs;
     guint save_prefs;
     Releases updates;
@@ -166,6 +172,7 @@ static void render_controls(Panel *p)
     ui.gtk_widget_set_sensitive(WIDGET("upscale"),active || path);
     ui.gtk_widget_set_sensitive(WIDGET("scale_size"),!active);
     ui.gtk_widget_set_sensitive(WIDGET("scale_detail"),!active);
+    ui.gtk_widget_set_sensitive(WIDGET("scale_compare"),path && !active && !p->proof);
     ui.gtk_widget_set_sensitive(WIDGET("scale_use"),match);
     ui.gtk_widget_set_sensitive(WIDGET("scale_run"),!match && (active || path));
     ui.gtk_button_set_label(BUTTON("scale_run"),active ? "Отменить обработку" :
@@ -684,6 +691,7 @@ static void release_export(Export *e)
     }
     free(e->source);
     free(e->work.path);
+    free(e->work.comparison);
     free(e);
 }
 
@@ -693,6 +701,188 @@ static gpointer render_thread(gpointer data)
     e->result=wd_export(&e->work);
     atomic_store(&e->done,true);
     return nullptr;
+}
+
+// Compare in RAM on a separate worker. The completed MP4, if any, stays
+// selected in the editor even when a preview is cancelled or fails.
+static WdComparison *proof_pixels(Panel *p)
+{
+    Export *e=p->proof;
+    return p->comparing && e && !e->thread && e->result==WD_EXPORT_READY ? e->work.comparison : nullptr;
+}
+
+typedef struct { double x,y,width,height,scale; } ProofBox;
+
+static ProofBox proof_box(Panel *p,GtkWidget *widget,const WdComparison *pair)
+{
+    int w=ui.gtk_widget_get_allocated_width(widget),h=ui.gtk_widget_get_allocated_height(widget);
+    double scale=(double)w/pair->width;
+    if (scale*pair->height>h) scale=(double)h/pair->height;
+    if (ui.gtk_toggle_button_get_active((GtkToggleButton *)GET("proof_zoom")))
+        scale=1./ui.gtk_widget_get_scale_factor(widget);
+    double x=(w-pair->width*scale)/2,y=(h-pair->height*scale)/2;
+    return (ProofBox){x,y,x>0 ? w-2*x : w,y>0 ? h-2*y : h,scale};
+}
+
+static gboolean proof_draw(GtkWidget *widget,cairo_t *cr,Panel *p)
+{
+    ui.cairo_set_source_rgb(cr,0.06,0.09,0.14);
+    ui.cairo_paint(cr);
+    WdComparison *pair=proof_pixels(p);
+    if (!pair) return TRUE;
+    ProofBox b=proof_box(p,widget,pair);
+    if (b.width<1 || b.height<1) return TRUE;
+    double left=b.x>0 ? b.x : 0,top=b.y>0 ? b.y : 0;
+    double split=left+b.width*ui.gtk_range_get_value((GtkRange *)GET("proof_split"))/100;
+    for (int i=0;i<2;i++) {
+        double x=i ? split : left,width=i ? left+b.width-split : split-left;
+        if (width<=0) continue;
+        cairo_surface_t *image=ui.cairo_image_surface_create_for_data((unsigned char *)pair->pixels[i],
+            CAIRO_FORMAT_ARGB32,pair->width,pair->height,pair->width*4);
+        ui.cairo_save(cr);
+        ui.cairo_rectangle(cr,x,top,width,b.height);
+        ui.cairo_clip(cr);
+        ui.cairo_translate(cr,b.x,b.y);
+        ui.cairo_scale(cr,b.scale,b.scale);
+        ui.cairo_set_source_surface(cr,image,0,0);
+        if (ui.gtk_toggle_button_get_active((GtkToggleButton *)GET("proof_zoom")))
+            ui.cairo_pattern_set_filter(ui.cairo_get_source(cr),CAIRO_FILTER_NEAREST);
+        ui.cairo_paint(cr);
+        ui.cairo_restore(cr);
+        ui.cairo_surface_destroy(image);
+    }
+    if (split>left && split<left+b.width) {
+        ui.cairo_set_source_rgb(cr,0.12,0.32,0.79);
+        ui.cairo_rectangle(cr,(int)split-1,top,3,b.height);
+        ui.cairo_fill(cr);
+        ui.cairo_set_source_rgb(cr,1,1,1);
+        ui.cairo_rectangle(cr,(int)split,top,1,b.height);
+        ui.cairo_fill(cr);
+    }
+    return TRUE;
+}
+
+static gboolean proof_drag(GtkWidget *widget,GdkEvent *event,Panel *p)
+{
+    WdComparison *pair=proof_pixels(p);
+    if (!pair || (event->type==GDK_MOTION_NOTIFY ? !(event->motion.state&GDK_BUTTON1_MASK) :
+                  event->button.button!=1)) return FALSE;
+    ProofBox b=proof_box(p,widget,pair);
+    if (b.width<1) return FALSE;
+    double x=event->type==GDK_MOTION_NOTIFY ? event->motion.x : event->button.x;
+    ui.gtk_widget_grab_focus(WIDGET("proof_split"));
+    ui.gtk_range_set_value((GtkRange *)GET("proof_split"),100*(x-(b.x>0 ? b.x : 0))/b.width);
+    return TRUE;
+}
+
+static void proof_redraw(GtkWidget *widget,Panel *p)
+{
+    (void)widget;
+    ui.gtk_widget_queue_draw(WIDGET("proof_image"));
+}
+
+static void proof_note(Panel *p,const char *note)
+{
+    bool idle=!p->proof || !p->proof->thread;
+    ui.gtk_label_set_text((GtkLabel *)GET("proof_note"),note);
+    ui.gtk_widget_set_sensitive(WIDGET("proof_sample"),idle);
+    ui.gtk_widget_set_sensitive(WIDGET("proof_detail"),idle);
+    ui.gtk_widget_set_sensitive(WIDGET("proof_split"),proof_pixels(p)!=nullptr);
+    ui.gtk_widget_set_sensitive(WIDGET("proof_zoom"),proof_pixels(p)!=nullptr);
+    ui.gtk_button_set_label(BUTTON("proof_ok"),!idle ? "Отменить" : proof_pixels(p) ? "Готово" : "Закрыть");
+    proof_redraw(nullptr,p);
+}
+
+static gboolean proof_ready(gpointer data)
+{
+    Panel *p=data;
+    Export *e=p->proof;
+    if (!atomic_load(&e->done)) return G_SOURCE_CONTINUE;
+    ui.g_thread_join(e->thread);
+    e->thread=nullptr;
+    e->timer=0;
+    if (!p->comparing) {
+        release_export(e);
+        p->proof=nullptr;
+        render_controls(p);
+    } else if (e->result==WD_EXPORT_READY) {
+        char text[256];
+        snprintf(text,sizeof(text),"%d × %d   ·   Фрагмент до сжатия H.264. Перемещайте границу мышью или стрелками.",
+                 e->work.width,e->work.height);
+        proof_note(p,text);
+        ui.gtk_widget_grab_focus(WIDGET("proof_split"));
+    } else proof_note(p,wd_export_message(e->result));
+    return G_SOURCE_REMOVE;
+}
+
+static void proof_change(GtkWidget *widget,Panel *p)
+{
+    (void)widget;
+    if (!p->comparing || (p->proof && p->proof->thread) || !selected(p)) return;
+    release_export(p->proof);
+    Export *e=p->proof=calloc(1,sizeof(*e));
+    if (e && (e->source=strdup(p->o->plan.paths[p->selected])) &&
+            (e->work.comparison=malloc(sizeof(*e->work.comparison)))) {
+        e->work.input=e->source;
+        e->work.target=(WdScaleTarget)ui.gtk_combo_box_get_active(COMBO("scale_size"));
+        e->work.detail=(WdDetail)ui.gtk_combo_box_get_active(COMBO("proof_detail"));
+        e->work.sample=(unsigned)ui.gtk_combo_box_get_active(COMBO("proof_sample"));
+        e->thread=ui.g_thread_try_new("WD-Preview",render_thread,e,nullptr);
+        if (e->thread) e->timer=ui.g_timeout_add(40,proof_ready,p);
+    }
+    if (!e || !e->timer) {
+        release_export(e);
+        p->proof=nullptr;
+        proof_note(p,"Не удалось подготовить сравнение");
+    } else proof_note(p,"Получаем кадр…");
+}
+
+static void proof_open(GtkWidget *widget,Panel *p)
+{
+    (void)widget;
+    if (p->quitting || p->proof || (p->render && p->render->thread) || !selected(p) ||
+        !p->o->video[p->selected] || !p->o->plan.paths[p->selected]) return;
+    ui.gtk_popover_popdown((GtkPopover *)GET("scale_popup"));
+    ui.gtk_range_set_value((GtkRange *)GET("proof_split"),50);
+    ui.gtk_combo_box_set_active(COMBO("proof_sample"),1);
+    ui.gtk_combo_box_set_active(COMBO("proof_detail"),ui.gtk_combo_box_get_active(COMBO("scale_detail")));
+    p->comparing=true;
+    proof_change(nullptr,p);
+    ui.gtk_widget_show_all(WIDGET("comparison"));
+    ui.gtk_window_present((GtkWindow *)GET("comparison"));
+}
+
+static void proof_close(GtkWidget *accept,Panel *p)
+{
+    if (!p->comparing) return;
+    bool use=accept && proof_pixels(p);
+    p->comparing=false;
+    ui.gtk_widget_set_visible(WIDGET("comparison"),FALSE);
+    if (p->proof && p->proof->thread) atomic_store(&p->proof->work.cancel,true);
+    else {
+        release_export(p->proof);
+        p->proof=nullptr;
+    }
+    if (use) ui.gtk_combo_box_set_active(COMBO("scale_detail"),ui.gtk_combo_box_get_active(COMBO("proof_detail")));
+    render_controls(p);
+    if (!p->quitting) ui.gtk_popover_popup((GtkPopover *)GET("scale_popup"));
+}
+
+static gboolean proof_delete(GtkWidget *widget,GdkEvent *event,Panel *p)
+{
+    (void)widget; (void)event;
+    proof_close(nullptr,p);
+    return TRUE;
+}
+
+static gboolean proof_key(GtkWidget *widget,GdkEventKey *key,Panel *p)
+{
+    (void)widget;
+    if (key->keyval==GDK_KEY_Escape) proof_close(nullptr,p);
+    else if (key->keyval>=GDK_KEY_1 && key->keyval<=GDK_KEY_3 && (!p->proof || !p->proof->thread))
+        ui.gtk_combo_box_set_active(COMBO("proof_sample"),key->keyval-GDK_KEY_1);
+    else return FALSE;
+    return TRUE;
 }
 
 static gboolean render_progress(gpointer data)
@@ -1060,6 +1250,19 @@ int wd_gui(int argc,char **argv,WdOptions *initial)
     CONNECT("scale_detail","changed",render_change);
     CONNECT("scale_run","clicked",render_change);
     CONNECT("scale_use","clicked",render_change);
+    ui.gtk_window_set_transient_for((GtkWindow *)GET("comparison"),(GtkWindow *)GET("window"));
+    ui.gtk_widget_add_events(WIDGET("proof_image"),GDK_BUTTON_PRESS_MASK|GDK_BUTTON1_MOTION_MASK);
+    CONNECT("scale_compare","clicked",proof_open);
+    CONNECT("proof_image","draw",proof_draw);
+    CONNECT("proof_image","button-press-event",proof_drag);
+    CONNECT("proof_image","motion-notify-event",proof_drag);
+    CONNECT("proof_sample","changed",proof_change);
+    CONNECT("proof_detail","changed",proof_change);
+    CONNECT("proof_split","value-changed",proof_redraw);
+    CONNECT("proof_zoom","toggled",proof_redraw);
+    CONNECT("proof_ok","clicked",proof_close);
+    CONNECT("comparison","delete-event",proof_delete);
+    CONNECT("comparison","key-press-event",proof_key);
     redraw(p,0);
     if (mate) status(p,"MATE сохранит последнее фото на рабочем столе после выхода.");
     ui.gtk_widget_show_all(WIDGET("window"));
@@ -1079,6 +1282,9 @@ int wd_gui(int argc,char **argv,WdOptions *initial)
     wd_release_clear(&p->updates.job,false);
     release_export(p->render);
     p->render=nullptr;
+    release_export(p->proof);
+    p->proof=nullptr;
+    ui.gtk_widget_destroy(WIDGET("comparison"));
     ui.gtk_widget_destroy(WIDGET("window"));
     ui.g_object_unref(p->builder);
     return 0;

@@ -13,6 +13,67 @@
   <object class="GtkAdjustment" id="fade_range">
     <property name="value">5</property><property name="lower">0</property><property name="upper">10</property><property name="step-increment">0.5</property><property name="page-increment">1</property>
   </object>
+  <object class="GtkAdjustment" id="divider">
+    <property name="value">50</property><property name="lower">0</property><property name="upper">100</property>
+    <property name="step-increment">1</property><property name="page-increment">10</property>
+  </object>
+  <object class="GtkWindow" id="comparison">
+    <property name="title">Сравнение кадра · WallpaperDesk</property>
+    <property name="modal">1</property><property name="window-position">center-on-parent</property>
+    <property name="default-width">840</property><property name="default-height">570</property>
+    <child>
+      <object class="GtkBox">
+        <property name="orientation">vertical</property><property name="margin">16</property><property name="spacing">9</property>
+        <child>
+          <object class="GtkBox">
+            <property name="spacing">12</property>
+            <child><object class="GtkLabel">
+              <property name="label">Обычное увеличение</property><property name="xalign">0</property>
+              <property name="hexpand">1</property><style><class name="title"/></style>
+            </object></child>
+            <child><object class="GtkLabel">
+              <property name="label">После апскейла</property><property name="xalign">1</property>
+              <style><class name="title"/></style>
+            </object></child>
+          </object>
+        </child>
+        <child><object class="GtkDrawingArea" id="proof_image">
+          <property name="vexpand">1</property><property name="hexpand">1</property>
+          <property name="height-request">155</property>
+        </object></child>
+        <child><object class="GtkScale" id="proof_split">
+          <property name="orientation">horizontal</property><property name="adjustment">divider</property>
+          <property name="can-focus">1</property><property name="draw-value">0</property>
+          <property name="tooltip-text">Разделитель между исходным кадром и результатом фильтра</property>
+          <child internal-child="accessible"><object class="AtkObject">
+            <property name="accessible-name">Граница сравнения</property>
+          </object></child>
+        </object></child>
+        <child><object class="GtkLabel" id="proof_note">
+          <property name="xalign">0</property><property name="wrap">1</property>
+          <property name="max-width-chars">60</property><style><class name="hint"/></style>
+        </object></child>
+        <child><object class="GtkBox">
+          <property name="spacing">10</property>
+          <child><object class="GtkComboBoxText" id="proof_sample">
+            <property name="active">1</property><property name="tooltip-text">Момент ролика · клавиши 1, 2, 3</property>
+            <items><item>Начало · 15 %</item><item>Середина · 50 %</item><item>Конец · 85 %</item></items>
+          </object></child>
+          <child><object class="GtkComboBoxText" id="proof_detail">
+            <property name="active">1</property><property name="tooltip-text">Резкость</property>
+            <items><item>Мягко</item><item>Баланс</item><item>Чётко</item></items>
+          </object></child>
+          <child><object class="GtkCheckButton" id="proof_zoom">
+            <property name="label">Масштаб 1:1</property><property name="hexpand">1</property>
+            <property name="tooltip-text">Показать центральную часть в натуральную величину</property>
+          </object></child>
+          <child><object class="GtkButton" id="proof_ok">
+            <property name="label">Готово</property><style><class name="suggested-action"/></style>
+          </object></child>
+        </object></child>
+      </object>
+    </child>
+  </object>
   <object class="GtkPopover" id="scale_popup">
     <child>
       <object class="GtkBox" id="scale_body">
@@ -50,6 +111,12 @@
             <property name="label">FFmpeg создаст копию MP4 на этом компьютере. Оригинал сохранится.</property>
             <property name="xalign">0</property><property name="wrap">1</property><property name="max-width-chars">33</property>
             <style><class name="hint"/></style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkButton" id="scale_compare">
+            <property name="label">Сравнить кадр</property>
+            <property name="tooltip-text">Посмотреть разницу до создания копии</property>
           </object>
         </child>
         <child>
