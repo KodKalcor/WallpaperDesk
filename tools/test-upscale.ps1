@@ -51,9 +51,12 @@ try {
         $gui=(Resolve-Path "$Build/wd_gui_test.exe").Path
         Push-Location -LiteralPath $dir
         try {
-            & $gui --save-as $inputFile
-            if ($LASTEXITCODE) {throw 'Save As or playlist UI failed'}
+            $messages=& $gui --save-as $inputFile 2>&1
+            $exitCode=$LASTEXITCODE
         } finally {Pop-Location}
+        # Downstream logging may use paths relative to the caller.
+        $messages
+        if ($exitCode) {throw 'Save As or playlist UI failed'}
     }
     $id=(Invoke-ScaleCommand add $inputFile).id
     $master=Invoke-ScaleCommand upscale $id 2x
