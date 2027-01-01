@@ -14,7 +14,7 @@ typedef struct {
     int daily, direction, restore_next;
     int64_t marker;
     unsigned tried, restore_intro;
-    bool ended, preserve;
+    bool ended, preserve, launch;
 } Show;
 
 typedef struct {

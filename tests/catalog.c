@@ -9,11 +9,84 @@ static int compare(const void *p,const void *q)
     int64_t a=*(const int64_t *)p,b=*(const int64_t *)q;
     return (a>b)-(a<b);
 }
+// Hold the worker's queue locally so intermediate edits cannot finish
+// between clicks. This exercises the real list actions without a window.
+static Task *take(Library *ui)
+{
+    Task *job=ui->worker.first;
+    if (job) {
+        ui->worker.first=job->next;
+        if (!job->next) ui->worker.last=nullptr;
+        job->next=nullptr;
+    }
+    return job;
+}
+
+static int queued_start(void)
+{
+    static Library ui;
+    ui.playlists=true;
+    ui.list.info=(WdListInfo){.id=42,.revision=3,.count=1};
+    ui.status.topology=9;
+    ui.index=2;
+    InitializeCriticalSection(&ui.worker.lock);
+    ui.worker.event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    CHECK(ui.worker.event);
+    ui_lists_action(&ui,UI_LIST_MODE+WD_SHUFFLE);
+    ui_lists_action(&ui,UI_LIST_MODE+WD_LOOP);
+    ui_lists_action(&ui,UI_LIST_MODE+WD_ORDER_COUNT+WD_ON_SIGNIN-1);
+    ui_lists_action(&ui,UI_LIST_PLAY);
+    ui_lists_action(&ui,UI_LIST_PLAY);
+    ui.index=0;
+    ui.status.topology=10;
+    Task *job=take(&ui);
+    CHECK(job && job->type==JOB_LIST_SAVE && !ui.worker.first);
+    CHECK(job->list->info.mode==WD_SHUFFLE && job->list->info.revision==3);
+    job->list->info.revision++;
+    ui_lists_received(&ui,job);
+    wd_dispose(job);
+    job=take(&ui);
+    CHECK(job && job->type==JOB_LIST_SAVE && !ui.worker.first);
+    CHECK(job->list->info.trigger==WD_ON_SIGNIN && job->list->info.revision==4);
+    job->list->info.revision++;
+    ui_lists_received(&ui,job);
+    wd_dispose(job);
+    job=take(&ui);
+    CHECK(job && job->type==JOB_COMMAND && job->command.op==WD_PLAY_LIST);
+    CHECK(job->command.asset.id==42 && job->command.index==2 && job->command.topology==9);
+    CHECK(!ui.worker.first && !ui.list_busy && ui.list.info.revision==5);
+    wd_dispose(job);
+
+    ui_lists_action(&ui,UI_LIST_MODE+WD_LOOP);
+    ui_lists_action(&ui,UI_LIST_PLAY);
+    ui_lists_action(&ui,UI_LIST_STOP);
+    job=take(&ui);
+    CHECK(job && job->type==JOB_LIST_SAVE);
+    ui_lists_received(&ui,job);
+    wd_dispose(job);
+    job=take(&ui);
+    CHECK(job && job->type==JOB_COMMAND && job->command.op==WD_STOP_LIST && !ui.worker.first);
+    wd_dispose(job);
+    ui_lists_load(&ui,42);
+    ui_lists_action(&ui,UI_LIST_PLAY);
+    job=take(&ui);
+    CHECK(job && job->type==JOB_LIST_OPEN);
+    job->list->info=(WdListInfo){.id=99,.count=1};
+    ui_lists_received(&ui,job);
+    wd_dispose(job);
+    CHECK(!ui.worker.first && ui.play_after_edit.op==WD_STATUS);
+    CloseHandle(ui.worker.event);
+    DeleteCriticalSection(&ui.worker.lock);
+    puts("Play follows the last saved mode and preserves its display, cancellation and playlist identity");
+    return 0;
+}
+
 int wmain(void)
 {
     enum { count=10000,samples=200 };
     static Library ui;
     wd_initialize();
+    CHECK(!queued_start());
     ui.active=-1;
     ui.library.count=count;
     ui.visible=calloc(count,sizeof(*ui.visible));

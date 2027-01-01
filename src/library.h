@@ -139,6 +139,7 @@ typedef struct {
     WdLists lists;
     WdPlaylist list;
     int64_t add_media, mode_list;
+    WdCommand play_after_edit;
     int list_scroll,list_max,step,requested_mode;
     bool playlists, list_busy, list_reveal;
     Worker worker;

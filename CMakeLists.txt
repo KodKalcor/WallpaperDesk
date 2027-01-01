@@ -484,8 +484,9 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING)
-    add_executable(wd_catalog_test tests/catalog.c)
-    target_link_libraries(wd_catalog_test PRIVATE wd_library)
+    add_executable(wd_catalog_test tests/catalog.c src/library.c res/app.rc)
+    target_include_directories(wd_catalog_test PRIVATE res)
+    target_link_libraries(wd_catalog_test PRIVATE wd_library wd_update_win)
     add_test(NAME catalog COMMAND wd_catalog_test)
 endif()
 

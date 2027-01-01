@@ -40,6 +40,18 @@ void ui_toast(Library *ui,const WCHAR *text,bool error)
 
 void ui_request(Library *ui,JobType type,WdCommand command)
 {
+    // The last mode selection may not yet be a worker task. Wait for the
+    // whole edit sequence while keeping the display the user clicked on.
+    if (type==JOB_COMMAND) {
+        if (command.op==WD_PLAY_LIST && ui->list_busy) {
+            ui->play_after_edit=command;
+            return;
+        }
+        if (command.op==WD_PLAY_LIST || command.op==WD_STOP_LIST || command.op==WD_CANCEL ||
+            command.op==WD_GROUP || command.op==WD_PROFILE || command.op==WD_CLEAR_ALL ||
+            command.op==WD_SET || command.op==WD_CLEAR || command.op==WD_NEXT ||
+            command.op==WD_PREVIOUS) ui->play_after_edit=(WdCommand){};
+    }
     if (type==JOB_STATUS && ui->status_pending) {
         ui->status_again=true;
         return;

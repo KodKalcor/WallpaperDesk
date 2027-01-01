@@ -314,6 +314,16 @@ static void select_mode(Library *ui,int id)
     }
 }
 
+static void play_saved(Library *ui,int mode)
+{
+    WdCommand c=ui->play_after_edit;
+    if (c.op!=WD_PLAY_LIST || ui->list_busy) return;
+    ui->play_after_edit=(WdCommand){};
+    if (!ui->list.info.count || c.asset.id!=ui->list.info.id) return;
+    if (mode && mode!=UI_LIST_MODE+ui_list_mode(&ui->list.info)) return;
+    ui_request(ui,JOB_COMMAND,c);
+}
+
 void ui_lists_received(Library *ui,Task *job)
 {
     int mode=ui->requested_mode;
@@ -327,9 +337,11 @@ void ui_lists_received(Library *ui,Task *job)
             FAILED(job->result) ? wd_error(job->result) : L"Плейлист сохранён в файл";
         ui_toast(ui,text,FAILED(job->result));
         if (mode && ui->list.info.id==target) select_mode(ui,mode);
+        play_saved(ui,mode);
         return;
     }
     if (FAILED(job->result)) {
+        ui->play_after_edit=(WdCommand){};
         ui_toast(ui,wd_error(job->result),true);
         ui->add_media=0;
         if (job->result==WD_E_STALE && job->type!=JOB_LIST_OPEN) ui_lists_load(ui,ui->list.info.id);
@@ -348,6 +360,7 @@ void ui_lists_received(Library *ui,Task *job)
     if (ui->step>=(int)ui->list.info.count) ui->step=ui->list.info.count ? (int)ui->list.info.count-1 : 0;
     if (job->type==JOB_LIST_SAVE) ui->list_reveal=true;
     if (mode && ui->list.info.id==target) select_mode(ui,mode);
+    play_saved(ui,mode);
     if (ui->add_media && ui->playlists) {
         if (job->enabled) ui_lists_action(ui,UI_LIST_CHOOSE);
         else ui_lists_action(ui,ui->list.info.id ? UI_LIST_ADD : UI_LIST_NEW);

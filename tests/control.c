@@ -173,6 +173,36 @@ int wmain(int argc,WCHAR **argv)
     free(repeat);
     CHECK(dispatch((WdCommand){.op=WD_PROFILE,.asset={.id=base}},nullptr) && wait_for(0,1,1));
     CHECK(!app.slots[0].active);
+    // A final mode edit can commit while the first player is opening. The
+    // notification about the change can arrive after the host is ready.
+    WdPlaylist changing={.info={.name=L"Быстрый старт",.count=2},
+                         .steps={{1,30,0,WD_COVER},{2,30,1,WD_COVER}}};
+    CHECK(wd_list_save(app.db,&changing)==S_OK);
+    for (int replace=0;replace<2;replace++) {
+        CHECK(dispatch((WdCommand){.op=WD_PLAY_LIST,.asset={.id=changing.info.id}},nullptr));
+        CHECK(app.slots[0].pending && app.slots[0].queued);
+        changing.info.trigger=replace ? WD_TIMED : WD_ON_SIGNIN;
+        changing.steps[0].asset=replace ? 2 : 1;
+        CHECK(wd_list_save(app.db,&changing)==S_OK);
+        CHECK(wait_for(0,changing.steps[0].asset,1));
+        Slot *slot=&app.slots[0];
+        CHECK(slot->active && slot->error==S_OK);
+        CHECK(slot->active->list.info.revision==changing.info.revision);
+        CHECK(slot->active->list.info.trigger==changing.info.trigger);
+        CHECK(wd_list_playing(app.db,app.displays[0].key).revision==changing.info.revision);
+        CHECK(dispatch((WdCommand){.op=WD_LIST_CHANGED},nullptr));
+        CHECK(!slot->pending && slot->active);
+        CHECK(dispatch((WdCommand){.op=WD_STOP_LIST},nullptr) && !slot->active);
+    }
+    CHECK(dispatch((WdCommand){.op=WD_PROFILE,.asset={.id=base}},nullptr) && wait_for(0,1,1));
+    CHECK(dispatch((WdCommand){.op=WD_PLAY_LIST,.asset={.id=changing.info.id}},nullptr));
+    CHECK(app.slots[0].pending && app.slots[0].queued);
+    CHECK(wd_list_delete(app.db,changing.info.id,changing.info.revision)==S_OK);
+    CHECK(wait_for(0,1,1) && app.slots[0].error==WD_E_STALE && !app.slots[0].active);
+    CHECK(!wd_list_playing(app.db,app.displays[0].key).id);
+    CHECK(dispatch((WdCommand){.op=WD_CANCEL},nullptr));
+    puts("Concurrent playlist mode, first item and deletion checked at first presentation");
+
     // Check an OS registration conflict on our own message-only window. No
     // input is synthesized. The temporary registration is removed on exit.
     WdShortcut key={.action=WD_KEY_TOGGLE};

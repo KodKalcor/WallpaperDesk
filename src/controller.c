@@ -153,6 +153,7 @@ void wd_reset_slot(Slot *s)
 }
 
 static HRESULT begin_list(int i,WdPlayback playing);
+static HRESULT queue_step(int i,Show *show);
 static HRESULT move_list(int i,int direction);
 static void playlist_tick(int i,uint64_t now);
 static void follow_time(int i,uint64_t now);
@@ -377,6 +378,27 @@ static void correct_return(int i,Slot *s,uint64_t now)
     s->blend_wake=now;
 }
 
+// A playlist can be edited between the user's Play command and the first
+// frame. On a revision conflict only, reload that same list once. Reuse
+// the already visible player if the new starting item still matches. A
+// second conflict, a deleted list or an empty list remains an error.
+static HRESULT refresh_launch(int i,Slot *s)
+{
+    Show *fresh=nullptr;
+    HRESULT hr=wd_show_load((WdPlayback){.id=s->queued->list.info.id},0,&fresh);
+    if (FAILED(hr)) return hr;
+    const WdStep *step=&fresh->list.steps[wd_current(&fresh->sequence)];
+    if (step->asset!=s->wanted.id || step->fit!=s->wanted.fit) {
+        hr=queue_step(i,fresh);
+        if (FAILED(hr)) return hr;
+        app.refresh=true;
+        return S_FALSE;
+    }
+    free(s->queued);
+    s->queued=fresh;
+    return wd_group_write(i,s->wanted,fresh);
+}
+
 static void reconcile(int i,uint64_t now)
 {
     Slot *s=&app.slots[i];
@@ -514,7 +536,18 @@ static void reconcile(int i,uint64_t now)
     if (s->pending) {
         Show *next=s->queued;
         hr=wd_group_write(i,s->wanted,next);
+        if (hr==WD_E_STALE && next && next->launch) {
+            hr=refresh_launch(i,s);
+            if (hr==S_FALSE) return;
+            if (FAILED(hr)) {
+                wd_clear_stage(s);
+                s->error=hr;
+                return;
+            }
+            next=s->queued;
+        }
         if (FAILED(hr)) { failure(s,hr,true); return; }
+        if (next) next->launch=false;
         if (s->transition) {
             wd_child_close(&s->player,false);
             reset_blend(s);
@@ -1157,7 +1190,11 @@ static HRESULT execute(const WdCommand *c)
         app.rescan=true;
         return hr;
     }
-    case WD_PLAY_LIST: return begin_list(i,(WdPlayback){.id=c->asset.id});
+    case WD_PLAY_LIST: {
+        HRESULT hr=begin_list(i,(WdPlayback){.id=c->asset.id});
+        if (SUCCEEDED(hr)) app.slots[i].queued->launch=true;
+        return hr;
+    }
     case WD_STOP_LIST: {
         Slot *s=&app.slots[i];
         if (!s->active && !s->queued) return WD_E_REJECT;
