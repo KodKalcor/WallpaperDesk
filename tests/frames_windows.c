@@ -195,6 +195,14 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     if (audio) {
         CHECK(!s->player.shared->volume && sent(&s->player)==lower);
         CHECK(top && !s->stage.shared->volume && sent(&s->stage)==upper);
+        if (!started) {
+            WdTimings *t=metrics(&s->stage);
+            CHECK(t && !upper && !InterlockedCompareExchange64(&t->endpoint_ms,0,0));
+            int64_t opened=InterlockedCompareExchange64(&t->decoder_ms,0,0);
+            int64_t closed=InterlockedCompareExchange64(&t->decoder_closed_ms,0,0);
+            printf("  Covered preroll: decoder %lld, released %lld, no device or samples\n",opened,closed);
+            CHECK(opened && closed>=opened);
+        }
     }
     if (!resident) {
         until(hide+1150);
@@ -383,22 +391,39 @@ int wmain(int argc,WCHAR **argv)
             CHECK(ready>0 && (uint64_t)ready<=start);
             CHECK(!postpone || !s->stage.prepared);
             CHECK(!s->blend.started && s->blend.end.deadline==deadline);
+            if (audio) {
+                WdTimings *before=metrics(&s->stage);
+                CHECK(before && !sent(&s->stage) && !InterlockedCompareExchange64(&before->first_audio_ms,0,0)
+                      && !InterlockedCompareExchange64(&before->endpoint_ms,0,0));
+            }
             until(edge+lag[i]);
             uint64_t delayed=wd_clock_ms()-start;
             CHECK(wait_for(row,true));
+            uint64_t observed=wd_clock_ms()-start;
             CHECK(s->stage.prepared==(uint64_t)ready);
             CHECK(check_picture(&s->stage,1-row,edge,true));
             uint64_t visible=picture(&s->stage,true);
+            printf("  cue +%llu ms, first frame %+lld ms, observed +%llu ms, requested delay %d ms\n",
+                   delayed,(int64_t)(visible>>16)-(int64_t)start,observed,lag[i]);
             until(edge+300+(late_test ? lag[i] : 0));
             wd_refresh();
             CHECK(s->early && s->stage.shared && s->blend.started);
             CHECK(check_picture(&s->stage,1-row,edge,false));
             if (audio) {
                 int64_t outgoing=sent(&s->player),incoming=sent(&s->stage);
+                WdTimings *sound=metrics(&s->stage);
+                CHECK(sound);
+                int64_t decoder=InterlockedCompareExchange64(&sound->decoder_ms,0,0);
+                int64_t device=InterlockedCompareExchange64(&sound->endpoint_ms,0,0);
+                int64_t pcm=InterlockedCompareExchange64(&sound->first_audio_ms,0,0);
+                int64_t shown=(int64_t)(visible>>16);
+                printf("  sound offsets from picture: decoder %+lld, device %+lld, PCM %+lld ms\n",
+                       decoder ? decoder-shown : 0,device ? device-shown : 0,pcm ? pcm-shown : 0);
                 printf("  audio %lld/%lld frames, status %ld/%#lx at %llu ms after first picture\n",
                        outgoing,incoming,s->stage.shared->sound,(DWORD)s->stage.shared->sound_error,
                        wd_clock_ms()-(visible>>16));
                 CHECK(incoming>0 && outgoing>0);
+                CHECK(decoder && decoder<shown && device>=shown && pcm>=device);
             }
             CHECK(picture(&s->stage,false)!=visible);
             int64_t actual=InterlockedCompareExchange64(&s->stage.shared->media_origin_ms,0,0);

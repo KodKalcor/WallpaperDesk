@@ -97,6 +97,7 @@ typedef struct {
     // Test binaries only. Pair each visible marker with its own QPC time.
     alignas(8) volatile LONG64 picture,first_picture;
     alignas(8) volatile LONG64 recovered_picture;
+    alignas(8) volatile LONG64 decoder_ms,decoder_closed_ms,endpoint_ms,first_audio_ms;
     volatile LONG stall_ms,seek_stall_ms;
 #endif
 } WdTimings;

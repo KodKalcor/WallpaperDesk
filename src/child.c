@@ -114,7 +114,11 @@ fail:
 void wd_child_volume(WdChild *c,unsigned volume)
 {
     if (!c->shared || volume>100) return;
-    if (InterlockedExchange(&c->shared->volume,(LONG)volume)!=(LONG)volume) SetEvent(c->control);
+    // Until the first frame arrives the control event cancels the read.
+    // The host checks volume just after publishing WD_PREPARED, so changes
+    // made while loading need no signal and cannot cancel that frame.
+    if (InterlockedExchange(&c->shared->volume,(LONG)volume)!=(LONG)volume &&
+        c->shared->state!=WD_LOADING) SetEvent(c->control);
 }
 
 void wd_child_envelope(WdChild *c,uint64_t envelope)

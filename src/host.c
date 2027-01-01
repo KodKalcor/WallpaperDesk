@@ -428,6 +428,10 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
     InterlockedExchange64(&ch->first_us,(ready-started)/10);
     InterlockedExchange64(&ch->prepared_ms,ready/WD_MS_100NS);
     report(p,WD_PREPARED,S_OK);
+#ifdef WD_VIDEO_HOST
+    if (ch->volume && (ch->control&255)==WD_STAGE)
+        wd_audio_update(&p->audio,file,ch,p->status,0,WD_AUDIO_PREPARE);
+#endif
     WdControl current=WD_STAGE;
     unsigned previous=0;
     DWORD delay=INFINITE;
@@ -461,6 +465,10 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
 #endif
             return S_OK;
         }
+#ifdef WD_VIDEO_HOST
+        if (command==WD_STAGE && (p->audio || ch->sound!=WD_SOUND_ERROR))
+            wd_audio_update(&p->audio,file,ch,p->status,0,WD_AUDIO_PREPARE);
+#endif
         if (command!=WD_SHOW && command!=WD_FREEZE) continue;
         if (ch->translucent && (delay!=INFINITE || result==WAIT_OBJECT_0 || !p->shown)) {
             hr=opacity(p,&delay);
@@ -575,7 +583,7 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
         if ((current!=command || result==WAIT_OBJECT_0 || ch->volume) &&
             (p->audio || ch->sound!=WD_SOUND_ERROR))
             wd_audio_update(&p->audio,file,ch,p->status,p->origin+wd_video_epoch(p->video),
-                            command==WD_SHOW && !p->seeking);
+                            command!=WD_SHOW ? WD_AUDIO_DROP : p->seeking ? WD_AUDIO_PREPARE : WD_AUDIO_PLAY);
         if (command==WD_SHOW && p->seeking) {
             if (current!=command) report(p,WD_SEEKING,S_OK);
             current=command;

@@ -462,7 +462,7 @@ if(BUILD_TESTING)
     add_dependencies(wd_follow_test DeskVideo DeskPhoto)
     # The readback is preprocessed out of DeskVideo. Only an isolated test
     # profile starts this variant, with its own, larger timing payload.
-    add_executable(wd_clock_host WIN32 src/host.c src/encode.c src/video.c tests/clock_gfx.c)
+    add_executable(wd_clock_host WIN32 src/host.c src/encode.c src/video.c src/audio.c tests/clock_gfx.c)
     target_compile_definitions(wd_clock_host PRIVATE WD_VIDEO_HOST WD_CLOCK_TEST)
     target_include_directories(wd_clock_host PRIVATE tests)
     target_link_libraries(wd_clock_host PRIVATE wd_desktop wd_video wd_scale)

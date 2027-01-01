@@ -11,6 +11,9 @@
 #include <audioclient.h>
 #include <stdlib.h>
 
+// A negative request prepares only the decoder. A positive request is
+// the actual playback volume. Zero closes both decoder and endpoint.
+enum { WAIT_FOR_CUE=-1 };
 struct WdAudio {
     HANDLE source, notify, change, ready, thread;
     WdChannel *shared;
@@ -206,7 +209,7 @@ static HRESULT mix(Stream *s,WdAudio *a,UINT frames,int64_t heard_at)
     unsigned attempts=0,blanks=0,decoded=0;
     uint64_t envelope=(uint64_t)InterlockedCompareExchange64(&a->shared->envelope,0,0);
     if (!envelope && a->shared->gain!=WD_UNITY) InterlockedExchange(&a->shared->gain,WD_UNITY);
-    while (left && !a->stopping && a->requested) {
+    while (left && !a->stopping && a->requested>0) {
         if (!s->available && !s->end) {
             // Seeking may land at the preceding cluster. At 2.5 ms per
             // Opus packet a valid two-second pre-roll needs 800 reads.
@@ -235,7 +238,9 @@ static HRESULT mix(Stream *s,WdAudio *a,UINT frames,int64_t heard_at)
                 s->at+=skip;
             }
             if (s->available<n) n=s->available;
-            unsigned volume=(unsigned)a->requested;
+            LONG requested=a->requested;
+            if (requested<=0) return S_FALSE;
+            unsigned volume=(unsigned)requested;
             if (envelope) {
                 int64_t start=heard_at+(frames-left)*WD_SECOND/s->rate;
                 int64_t stop=heard_at+(frames-left+n)*WD_SECOND/s->rate;
@@ -277,14 +282,26 @@ static HRESULT align_audio(Stream *s,int64_t previous,int64_t origin,int64_t off
 static HRESULT render(Stream *s,WdAudio *a)
 {
     HRESULT hr=decoder(s,a->source);
+#ifdef WD_CLOCK_TEST
+    WdTimings *test=a->shared->mode==WD_MODE_TEST ? (WdTimings *)(a->shared+1) : nullptr;
+    if (test && hr==S_OK) InterlockedExchange64(&test->decoder_ms,(LONG64)wd_clock_ms());
+#endif
+    // Keep the file reader asleep until the video is visible. A muted,
+    // covered or discarded layer must release it without opening WASAPI.
+    while (a->requested==WAIT_FOR_CUE && !a->stopping)
+        if (WaitForSingleObject(a->change,INFINITE)!=WAIT_OBJECT_0) return E_FAIL;
+    if (a->requested<=0 || a->stopping) return S_OK;
     if (hr!=S_OK) return hr;
-    if (!a->requested || a->stopping) return S_OK;
+    state(a,WD_SOUND_OPENING,S_OK);
     hr=output(s,a->ready);
     if (FAILED(hr)) return hr;
+#ifdef WD_CLOCK_TEST
+    if (test) InterlockedExchange64(&test->endpoint_ms,(LONG64)wd_clock_ms());
+#endif
     int64_t last=0;
     unsigned stale=0;
     HANDLE events[]={a->change,a->ready};
-    while (!a->stopping && a->requested) {
+    while (!a->stopping && a->requested>0) {
         UINT32 padding;
         hr=IAudioClient_GetCurrentPadding(s->client,&padding);
         if (FAILED(hr)) return hr;
@@ -299,7 +316,7 @@ static HRESULT render(Stream *s,WdAudio *a)
         if (frames) {
             hr=mix(s,a,frames,wd_clock()+padding*WD_SECOND/s->rate);
             if (FAILED(hr)) return hr;
-            if (hr==S_FALSE || a->stopping || !a->requested) return S_OK;
+            if (hr==S_FALSE || a->stopping || a->requested<=0) return S_OK;
             // Seeking or looping while mix() was reading invalidates the
             // entire buffer. Never queue that sound on the new timeline.
             if (origin!=InterlockedCompareExchange64(&a->origin,0,0)) continue;
@@ -318,6 +335,9 @@ static HRESULT render(Stream *s,WdAudio *a)
                 hr=IAudioClient_Start(s->client);
                 if (FAILED(hr)) return hr;
                 s->started=true;
+#ifdef WD_CLOCK_TEST
+                if (test) InterlockedExchange64(&test->first_audio_ms,(LONG64)wd_clock_ms());
+#endif
                 state(a,WD_SOUND_PLAYING,S_OK);
             }
             InterlockedExchangeAdd64(&a->shared->audio_frames,frames);
@@ -344,11 +364,15 @@ static DWORD WINAPI run_audio(void *data)
             state(a,WD_SOUND_OFF,S_OK);
             continue;
         }
-        state(a,WD_SOUND_OPENING,S_OK);
+        if (a->requested>0) state(a,WD_SOUND_OPENING,S_OK);
         Stream stream={};
         HRESULT hr=render(&stream,a);
         close_stream(&stream);
-        if (!a->requested || a->stopping) state(a,WD_SOUND_OFF,S_OK);
+#ifdef WD_CLOCK_TEST
+        if (a->shared->mode==WD_MODE_TEST)
+            InterlockedExchange64(&((WdTimings *)(a->shared+1))->decoder_closed_ms,(LONG64)wd_clock_ms());
+#endif
+        if (a->requested<=0 || a->stopping) state(a,WD_SOUND_OFF,S_OK);
         else if (hr==S_FALSE) state(a,WD_SOUND_MISSING,S_OK);
         else if (FAILED(hr)) {
             state(a,WD_SOUND_ERROR,hr);
@@ -365,10 +389,11 @@ static DWORD WINAPI run_audio(void *data)
 }
 
 void wd_audio_update(WdAudio **slot,HANDLE file,WdChannel *shared,HANDLE status,
-                     int64_t origin,bool playing)
+                     int64_t origin,WdAudioRoute route)
 {
-    LONG volume=playing ? shared->volume : 0;
+    LONG volume=route==WD_AUDIO_DROP ? 0 : shared->volume;
     if (volume<0 || volume>100 || shared->mode==WD_MODE_PREVIEW) volume=0;
+    if (volume && route==WD_AUDIO_PREPARE) volume=WAIT_FOR_CUE;
     WdAudio *a=*slot;
     if (!a && !volume) return;
     if (!a) {
@@ -392,7 +417,7 @@ void wd_audio_update(WdAudio **slot,HANDLE file,WdChannel *shared,HANDLE status,
     }
     InterlockedExchange64(&a->origin,origin);
     LONG old=InterlockedExchange(&a->requested,volume);
-    if (!!old!=!!volume) SetEvent(a->change);
+    if (old!=volume && (old<=0 || volume<=0)) SetEvent(a->change);
 }
 
 void wd_audio_close(WdAudio *a)

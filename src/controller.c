@@ -296,6 +296,7 @@ static bool blend_ready(Slot *s,Route route,uint64_t now,int fps)
 {
     WdChannel *ch=s->stage.shared;
     WdBlend *mix=&s->blend;
+    if (s->next_kind==WD_VIDEO) wd_child_volume(&s->stage,wd_group_volume(route.run));
     if (!mix->started) {
         if (ch->state!=WD_PREPARED) return false;
         const Show *show=s->queued;
@@ -326,7 +327,6 @@ static bool blend_ready(Slot *s,Route route,uint64_t now,int fps)
         s->blend_at=((int64_t)now-intro)*WD_MS_100NS;
         sync_blend(s);
     }
-    if (s->next_kind==WD_VIDEO) wd_child_volume(&s->stage,wd_group_volume(route.run));
     wd_child_route(&s->stage,route.run,route.retain,fps);
     if (now<mix->end.deadline) {
         s->blend_wake=mix->end.deadline;
@@ -465,8 +465,8 @@ static void reconcile(int i,uint64_t now)
     }
     if (s->transition && !current.run) {
         s->retry_at=0;
+        wd_child_volume(&s->stage,0);
         if (s->blend.started) {
-            wd_child_volume(&s->stage,0);
             wd_child_route(&s->stage,0,current.retain,fps);
         }
         return;
@@ -505,6 +505,8 @@ static void reconcile(int i,uint64_t now)
         }
         hr=wd_stage(i,s,app.links,s->pending ? s->wanted : s->saved,next_route.run);
         if (FAILED(hr)) failure(s,hr,s->pending);
+        else if (s->transition && s->next_kind==WD_VIDEO)
+            wd_child_volume(&s->stage,wd_group_volume(next_route.run));
         else if (!s->transition) {
             s->decision.reason=WD_STARTING;
             prepare_companion(i,s,next_route.run);

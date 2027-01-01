@@ -58,9 +58,34 @@ static int64_t movie(const WCHAR *path)
     return id;
 }
 
+static bool volume_during_startup(void)
+{
+    bool ok=false;
+    WdChannel *shared=calloc(1,sizeof(*shared));
+    WdChild player={.shared=shared,.control=CreateEventW(nullptr,FALSE,FALSE,nullptr)};
+    CHECK(shared && player.control && shared->state==WD_LOADING);
+    wd_child_volume(&player,55);
+    CHECK(shared->volume==55 && WaitForSingleObject(player.control,0)==WAIT_TIMEOUT);
+    wd_child_volume(&player,0);
+    CHECK(!shared->volume && WaitForSingleObject(player.control,0)==WAIT_TIMEOUT);
+    InterlockedExchange(&shared->state,WD_PREPARED);
+    wd_child_volume(&player,40);
+    CHECK(shared->volume==40 && WaitForSingleObject(player.control,0)==WAIT_OBJECT_0);
+    wd_child_volume(&player,40);
+    CHECK(WaitForSingleObject(player.control,0)==WAIT_TIMEOUT);
+    wd_child_volume(&player,0);
+    CHECK(!shared->volume && WaitForSingleObject(player.control,0)==WAIT_OBJECT_0);
+    ok=true;
+cleanup:
+    if (player.control) CloseHandle(player.control);
+    free(shared);
+    return ok;
+}
+
 int wmain(int argc,WCHAR **argv)
 {
     wd_initialize();
+    if (!volume_during_startup()) return 1;
     if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 1;
     int result=1;
     WCHAR dir[WD_PATH],temp[WD_PATH],name[120];
