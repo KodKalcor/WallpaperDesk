@@ -1,4 +1,5 @@
 #include "scale_job.h"
+#include "frame_pool.h"
 #include "stream.h"
 #include "com.h"
 #include "pcm_clock.h"
@@ -21,6 +22,7 @@ typedef struct {
     DWORD video_index;
     int64_t origin;
     WdUpscale *filter;
+    WdFramePool *buffers;
     DWORD video,audio;
     WdPcmClock timeline;
     WdMp4Edit edit;
@@ -239,7 +241,8 @@ static HRESULT frame(Encoder *p,IMFSample *sample,int64_t timestamp)
         uv=y+w*h;
         stride=(UINT)w;
     }
-    WD_TRY(MFCreateMemoryBuffer(p->output_bytes,&buffer));
+    WD_TRY(p->pair ? MFCreateMemoryBuffer(p->output_bytes,&buffer) :
+                      wd_frame_buffer(&p->buffers,p->output_bytes,&buffer));
     WD_TRY(IMFMediaBuffer_Lock(buffer,&dest,&length,nullptr));
     WD_REQUIRE(wd_upscale_nv12(p->filter,y,uv,stride,dest,length),WD_E_FORMAT);
     if (p->pair) {
@@ -607,6 +610,7 @@ cleanup:
     WD_RELEASE_COM(p.reader);
     WD_RELEASE_COM(attrs);
     WD_RELEASE_COM(bytes);
+    wd_frame_pool_release(p.buffers);
     wd_upscale_free(p.filter);
     free(p.copy);
     free(p.rotated);
