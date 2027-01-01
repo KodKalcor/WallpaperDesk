@@ -1,4 +1,5 @@
 #include "mp4_time.h"
+#include <stdlib.h>
 #include <string.h>
 
 // The QuickTime/ISO BMFF track header is in the movie's time scale,
@@ -88,6 +89,7 @@ static uint64_t track_duration(Reader *r,Box box)
 typedef struct {
     Box moov,mvhd,video,audio;
     unsigned sounds;
+    bool media,other;
 } Tracks;
 
 static bool tracks(Reader *r,Tracks *out)
@@ -96,6 +98,7 @@ static bool tracks(Reader *r,Tracks *out)
     if (!r->input.read_at || !next(r,root,&top) || !is(top,"ftyp")) return false;
     while (next(r,root,&top)) {
         if (is(top,"moof")) return false;
+        if (is(top,"mdat")) out->media=true;
         if (is(top,"moov")) {
             if (out->moov.end) return false;
             out->moov=top;
@@ -120,7 +123,7 @@ static bool tracks(Reader *r,Tracks *out)
         } else if (!memcmp(kind,"soun",4)) {
             ++out->sounds;
             out->audio=box;
-        }
+        } else out->other=true;
     }
     return box.end==moov.end && out->mvhd.end && out->video.end;
 }
@@ -141,4 +144,156 @@ int64_t wd_mp4_video_time(WdMp4Input input,int64_t movie_100ns)
     // implausible headers retain the platform's timing.
     if (ticks<SECOND/60 || ticks>=movie_100ns || movie_100ns-ticks>SECOND/3) return movie_100ns;
     return ticks;
+}
+
+enum { AAC_SAMPLES=1024, MAX_TRAILER=16*1024*1024, EDIT_BYTES=36 };
+
+typedef struct {
+    Box tkhd,edts,mdhd;
+    uint32_t rate,packets;
+} Audio;
+
+static bool get32(Reader *r,Box box,uint64_t pos,uint32_t *value)
+{
+    unsigned char data[4];
+    if (!field(r,box,pos,data,sizeof(data))) return false;
+    *value=u32(data);
+    return true;
+}
+
+static bool audio_table(Reader *r,Box track,Audio *audio,bool original)
+{
+    Box child={},media={},minf,stbl,stsd,stsz,stts;
+    while (next(r,track,&child)) {
+        Box *target=nullptr;
+        if (is(child,"tkhd")) target=&audio->tkhd;
+        else if (is(child,"mdia")) target=&media;
+        else if (is(child,"edts")) target=&audio->edts;
+        if (target) {
+            if (target->end) return false;
+            *target=child;
+        }
+    }
+    if (child.end!=track.end || !audio->tkhd.end || !media.end ||
+        (audio->edts.end!=0)!=original || !find(r,media,"mdhd",&audio->mdhd) ||
+        !find(r,media,"minf",&minf) || !find(r,minf,"stbl",&stbl) ||
+        !find(r,stbl,"stsd",&stsd) || !find(r,stbl,"stsz",&stsz) ||
+        !find(r,stbl,"stts",&stts)) return false;
+    if (!original && audio->tkhd.end>media.start) return false;
+    audio->rate=timescale(r,audio->mdhd);
+    unsigned char type[4];
+    uint32_t count,groups,packets,delta;
+    if (audio->rate<8000 || audio->rate>96000 ||
+        !get32(r,stsd,4,&count) || count!=1 ||
+        !field(r,stsd,12,type,4) || memcmp(type,"mp4a",4) ||
+        !get32(r,stsz,8,&audio->packets) || !audio->packets ||
+        audio->packets>3600*audio->rate/AAC_SAMPLES+32 ||
+        !get32(r,stts,4,&groups) || !get32(r,stts,8,&packets) ||
+        !get32(r,stts,12,&delta) || delta!=AAC_SAMPLES) return false;
+    if (groups==1) return packets==audio->packets;
+    // Some writers already shorten the last packet in the time table.
+    return original && groups==2 && packets && packets==audio->packets-1 &&
+           get32(r,stts,16,&count) && count==1 && get32(r,stts,20,&delta) &&
+           delta && delta<=AAC_SAMPLES;
+}
+
+static bool valid(WdMp4Edit edit)
+{
+    if (edit.rate<8000 || edit.rate>96000 || !edit.packets ||
+        edit.packets>3600*edit.rate/AAC_SAMPLES+32 || edit.skip>edit.rate/4 ||
+        !edit.duration || edit.duration>3600*edit.rate) return false;
+    uint32_t raw=edit.packets*AAC_SAMPLES;
+    uint32_t end=edit.skip+edit.duration;
+    return raw>=end && raw-end<=AAC_SAMPLES;
+}
+
+WdMp4Edit wd_mp4_audio_edit(WdMp4Input source)
+{
+    Reader r={source,192};
+    Tracks t={};
+    Audio a={};
+    Box edit={};
+    if (!tracks(&r,&t) || t.sounds!=1 || !audio_table(&r,t.audio,&a,true) ||
+        !next(&r,a.edts,&edit) || !is(edit,"elst") || edit.end!=a.edts.end)
+        return (WdMp4Edit){};
+    uint32_t version,count,rate;
+    if (!get32(&r,edit,0,&version) || (version && version!=0x01000000) ||
+        !get32(&r,edit,4,&count) || count!=1) return (WdMp4Edit){};
+    unsigned bytes=version ? 8 : 4;
+    unsigned char length[8],start[8];
+    if (edit.end-edit.body!=12+2*bytes ||
+        !field(&r,edit,8,length,bytes) || !field(&r,edit,8+bytes,start,bytes) ||
+        !get32(&r,edit,8+2*bytes,&rate) || rate!=65536) return (WdMp4Edit){};
+    uint64_t skip=version ? u64(start) : u32(start);
+    uint64_t duration=version ? u64(length) : u32(length);
+    uint64_t scale=timescale(&r,t.mvhd);
+    if (!scale || !duration || duration>3600*scale || skip>a.rate/4 ||
+        duration!=track_duration(&r,a.tkhd)) return (WdMp4Edit){};
+    uint32_t samples=(uint32_t)((duration*a.rate+scale/2)/scale);
+    WdMp4Edit result={a.rate,a.packets,(uint32_t)skip,samples};
+    return valid(result) ? result : (WdMp4Edit){};
+}
+
+static void put32(unsigned char *dst,uint32_t value)
+{
+    dst[0]=(unsigned char)(value>>24);
+    dst[1]=(unsigned char)(value>>16);
+    dst[2]=(unsigned char)(value>>8);
+    dst[3]=(unsigned char)value;
+}
+
+static bool version_zero(Reader *r,Box box,uint64_t minimum)
+{
+    unsigned char version;
+    return box.end-box.body>=minimum && field(r,box,0,&version,1) && !version;
+}
+
+WdMp4Patch wd_mp4_restore_edit(WdMp4Input output,WdMp4Edit edit)
+{
+    Reader r={output,192};
+    Tracks t={};
+    Audio a={};
+    Box video;
+    // Only the simple, final moov written by the Media Foundation file
+    // sink. In particular, never move an mdat or write inside the input.
+    if (!valid(edit) || !tracks(&r,&t) || !t.media || t.other || t.sounds!=1 ||
+        t.moov.end!=output.length || t.moov.body-t.moov.start!=8 ||
+        t.moov.end-t.moov.start>MAX_TRAILER || t.audio.body-t.audio.start!=8 ||
+        !audio_table(&r,t.audio,&a,false) || edit.rate!=a.rate || edit.packets!=a.packets ||
+        !find(&r,t.video,"tkhd",&video) || !version_zero(&r,t.mvhd,100) ||
+        !version_zero(&r,a.tkhd,84) || !version_zero(&r,a.mdhd,24))
+        return (WdMp4Patch){};
+    uint64_t scale=timescale(&r,t.mvhd),picture=track_duration(&r,video);
+    uint32_t raw=edit.packets*AAC_SAMPLES,media;
+    if (!scale || !picture || picture>=UINT32_MAX || picture>3600*scale ||
+        !get32(&r,a.mdhd,16,&media) || (media!=raw && media!=raw-1))
+        return (WdMp4Patch){};
+    uint64_t span=(scale*edit.duration+edit.rate/2)/edit.rate;
+    if (!span || span>=UINT32_MAX) return (WdMp4Patch){};
+
+    uint64_t base=t.moov.start;
+    uint32_t size=(uint32_t)(output.length-base);
+    unsigned char *data=malloc(size+EDIT_BYTES);
+    if (!data || !output.read_at(output.context,base,data,size)) {
+        free(data);
+        return (WdMp4Patch){};
+    }
+    put32(data,size+EDIT_BYTES);
+    put32(data+(t.audio.start-base),(uint32_t)(t.audio.end-t.audio.start)+EDIT_BYTES);
+    put32(data+(t.mvhd.body-base)+16,(uint32_t)(picture>span ? picture : span));
+    put32(data+(a.tkhd.body-base)+20,(uint32_t)span);
+    put32(data+(a.mdhd.body-base)+16,raw);
+    size_t pos=(size_t)(a.tkhd.end-base);
+    unsigned char *at=data+pos;
+    memmove(at+EDIT_BYTES,at,size-pos);
+    put32(at,EDIT_BYTES);
+    memcpy(at+4,"edts",4);
+    put32(at+8,EDIT_BYTES-8);
+    memcpy(at+12,"elst",4);
+    put32(at+16,0);
+    put32(at+20,1);
+    put32(at+24,(uint32_t)span);
+    put32(at+28,edit.skip);
+    put32(at+32,65536);
+    return (WdMp4Patch){base,data,size+EDIT_BYTES};
 }

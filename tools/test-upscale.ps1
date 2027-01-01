@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([string]$Build='out\x64',[switch]$Uhd)
+param([string]$Build='out\x64',[switch]$Uhd,[switch]$AudioMatrix)
 
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
@@ -51,6 +51,7 @@ try {
     $master=Invoke-ScaleCommand upscale $id 2x
     Test-ScaleVideo $master 1280 720 48 $true
     if ((Read-ScaleAudio $inputFile) -ne (Read-ScaleAudio $master.path)) {throw 'AAC packets changed'}
+    & "$PSScriptRoot/test-aac-packets.ps1" $inputFile $master.path
     $when=(Get-Item -LiteralPath $master.path).LastWriteTimeUtc
     $cached=Invoke-ScaleCommand upscale $id 720 balanced
     if (!$cached.cached -or $cached.frames -or $cached.id -ne $master.id -or $cached.path -ne $master.path -or
@@ -92,6 +93,29 @@ try {
     if ($Uhd) {
         $large=Invoke-ScaleCommand upscale $id 2160 soft
         Test-ScaleVideo $large 3840 2160 48 $true
+        & "$PSScriptRoot/test-aac-packets.ps1" $inputFile $large.path
+    }
+    if ($AudioMatrix) {
+        foreach ($rate in 44100,48000) {
+            foreach ($seconds in 1,2,10) {
+                $path=Join-Path $dir "audio-$rate-$seconds.mp4"
+                $scale=if ($seconds -eq 2) {1000} else {$rate}
+                & ffmpeg.exe -nostdin -loglevel error -n -f lavfi -i "color=c=gray:size=320x180:r=25:d=$seconds" `
+                    -f lavfi -i "anullsrc=cl=stereo:r=$($rate):d=$seconds" -c:v libx264 -preset fast -threads 2 `
+                    -c:a aac -movie_timescale $scale $path
+                if ($LASTEXITCODE) {throw 'Cannot generate AAC fixture'}
+                $before=(Get-FileHash -LiteralPath $path).Hash
+                $asset=Invoke-ScaleCommand add $path
+                $copy=Invoke-ScaleCommand upscale $asset.id 2x
+                if ($copy.frames -ne 25*$seconds -or $copy.cached -or !$copy.path) {throw 'Missing AAC export'}
+                & "$PSScriptRoot/test-aac-packets.ps1" $path $copy.path
+                $time=& ffprobe.exe -v error -show_entries format=duration -of csv=p=0 $copy.path
+                if ($LASTEXITCODE -or [Math]::Abs([double]$time-$seconds) -gt 0.00005) {
+                    throw "Container duration $time differs from the intended $seconds seconds"
+                }
+                if ((Get-FileHash -LiteralPath $path).Hash -ne $before) {throw 'Changed AAC fixture'}
+            }
+        }
     }
     Invoke-ScaleCommand start | Out-Null
     Invoke-ScaleCommand apply 1 $master.id | Out-Null

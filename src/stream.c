@@ -1,5 +1,4 @@
 #include "stream.h"
-#include "mp4_time.h"
 #include <stdlib.h>
 
 // Declared in mfidl.h by the Windows SDK, exported by mfplat on Windows 11.
@@ -117,17 +116,35 @@ static bool read_at(void *file,uint64_t offset,void *dst,size_t bytes)
            ReadFile(file,dst,(DWORD)bytes,&got,nullptr) && got==bytes;
 }
 
-int64_t wd_stream_duration(HANDLE file,int64_t movie)
+static WdMp4Input metadata(HANDLE file)
 {
     // The source reader can still be reading from the shared file pointer.
     // Reopen the same file object with an independent position, not by name.
     HANDLE copy=ReOpenFile(file,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,0);
-    if (copy==INVALID_HANDLE_VALUE) return movie;
+    if (copy==INVALID_HANDLE_VALUE) return (WdMp4Input){};
     LARGE_INTEGER size;
     if (GetFileSizeEx(copy,&size) && size.QuadPart>0)
-        movie=wd_mp4_video_time((WdMp4Input){copy,(uint64_t)size.QuadPart,read_at},movie);
+        return (WdMp4Input){copy,(uint64_t)size.QuadPart,read_at};
     CloseHandle(copy);
+    return (WdMp4Input){};
+}
+
+int64_t wd_stream_duration(HANDLE file,int64_t movie)
+{
+    WdMp4Input input=metadata(file);
+    if (input.context) {
+        movie=wd_mp4_video_time(input,movie);
+        CloseHandle(input.context);
+    }
     return movie;
+}
+
+WdMp4Edit wd_stream_audio_edit(HANDLE file)
+{
+    WdMp4Input input=metadata(file);
+    WdMp4Edit edit=wd_mp4_audio_edit(input);
+    if (input.context) CloseHandle(input.context);
+    return edit;
 }
 
 HRESULT wd_stream(HANDLE file,IMFByteStream **out,bool *matroska)

@@ -57,6 +57,9 @@ try {
                 throw "No new 250-frame MP4 for $name"
             }
             Write-Output "$name copy"
+            if ($case.encoder -eq 'aac') {
+                & "$PSScriptRoot/test-aac-packets.ps1" $movie $copy.path
+            }
             & $program --check $rate $copy.path
             if ($LASTEXITCODE) {throw "Audio timing failed on copy of $name"}
             if ($case.encoder -eq 'libvorbis') {

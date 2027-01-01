@@ -23,6 +23,7 @@ typedef struct {
     WdUpscale *filter;
     DWORD video,audio;
     WdPcmClock timeline;
+    WdMp4Edit edit;
     UINT sample_rate,channels;
     UINT width,height,x,y,rotation;
     UINT color[4];
@@ -274,6 +275,35 @@ cleanup:
     return hr;
 }
 
+static bool exported_read(void *context,uint64_t offset,void *dst,size_t bytes)
+{
+    IMFByteStream *stream=context;
+    ULONG got=0;
+    return bytes<=MAXDWORD && SUCCEEDED(IMFByteStream_SetCurrentPosition(stream,offset)) &&
+           SUCCEEDED(IMFByteStream_Read(stream,dst,(ULONG)bytes,&got)) && got==bytes;
+}
+
+// The MP4 sink does not copy an AAC edit list. Restore a verified trim on
+// the same exclusively created temporary stream, before publishing it.
+static HRESULT finish_audio(IMFByteStream *output,WdMp4Edit edit)
+{
+    QWORD length=0;
+    HRESULT hr=IMFByteStream_Flush(output);
+    if (FAILED(hr)) return hr;
+    if (FAILED(IMFByteStream_GetLength(output,&length))) return S_OK;
+    WdMp4Input file={output,length,exported_read};
+    WdMp4Patch patch=wd_mp4_restore_edit(file,edit);
+    if (!patch.data) return S_OK;
+    ULONG wrote=0;
+    WD_TRY(IMFByteStream_SetCurrentPosition(output,patch.offset));
+    WD_TRY(IMFByteStream_Write(output,patch.data,patch.size,&wrote));
+    WD_REQUIRE(wrote==patch.size,HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
+    WD_TRY(IMFByteStream_Flush(output));
+cleanup:
+    free(patch.data);
+    return hr;
+}
+
 static HRESULT iterate(Encoder *p)
 {
     IMFSample *sample=nullptr;
@@ -345,6 +375,8 @@ static HRESULT iterate(Encoder *p)
     WD_REQUIRE(t->frames && (!t->audio || audio_packets),WD_E_MEDIA);
     InterlockedExchange(&t->progress,990);
     WD_TRY(IMFSinkWriter_Finalize(p->writer));
+    if (t->passthrough && audio_packets && p->edit.packets==audio_packets)
+        WD_TRY(finish_audio(p->output,p->edit));
 cleanup:
     WD_RELEASE_COM(type);
     WD_RELEASE_COM(sample);
@@ -405,7 +437,7 @@ static HRESULT encode(WdEncode *task,WdComparison *pair)
     HRESULT hr=wd_source_file(&task->source,&file);
     if (FAILED(hr)) return hr;
     IMFAttributes *attrs=nullptr;
-    IMFByteStream *bytes=nullptr;
+    IMFByteStream *bytes=nullptr,*sink=nullptr;
     WD_TRY(wd_stream(file,&bytes,nullptr));
     WD_TRY(MFCreateSourceReaderFromByteStream(bytes,nullptr,&p.reader));
     WD_TRY(IMFSourceReader_SetStreamSelection(p.reader,MF_SOURCE_READER_ALL_STREAMS,FALSE));
@@ -414,21 +446,27 @@ static HRESULT encode(WdEncode *task,WdComparison *pair)
         hr=compare_frame(&p);
         goto cleanup;
     }
-    WD_TRY(MFCreateFile(MF_ACCESSMODE_WRITE,MF_OPENMODE_FAIL_IF_EXIST,MF_FILEFLAGS_NONE,
+    hr=IMFSourceReader_SetStreamSelection(p.reader,MF_SOURCE_READER_FIRST_AUDIO_STREAM,TRUE);
+    if (FAILED(hr) && hr!=MF_E_INVALIDSTREAMNUMBER && hr!=MF_E_NO_MORE_TYPES) goto cleanup;
+    if (SUCCEEDED(hr)) p.edit=wd_stream_audio_edit(file);
+    MF_FILE_ACCESSMODE mode=p.edit.packets ? MF_ACCESSMODE_READWRITE : MF_ACCESSMODE_WRITE;
+    WD_TRY(MFCreateFile(mode,MF_OPENMODE_FAIL_IF_EXIST,MF_FILEFLAGS_NONE,
                         task->temporary,&p.output));
     InterlockedExchange(&task->created,1);
+    // Finalize closes the sink. Keep the underlying file open until its
+    // sample table has been checked and the edit has been restored.
+    if (p.edit.packets) WD_TRY(MFCreateMFByteStreamWrapper(p.output,&sink));
     WD_TRY(MFCreateAttributes(&attrs,2));
     WD_TRY(IMFAttributes_SetUINT32(attrs,&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,TRUE));
     WD_TRY(IMFAttributes_SetGUID(attrs,&MF_TRANSCODE_CONTAINERTYPE,&MFTranscodeContainerType_MPEG4));
-    WD_TRY(MFCreateSinkWriterFromURL(nullptr,p.output,attrs,&p.writer));
-    hr=IMFSourceReader_SetStreamSelection(p.reader,MF_SOURCE_READER_FIRST_AUDIO_STREAM,TRUE);
-    if (FAILED(hr) && hr!=MF_E_INVALIDSTREAMNUMBER && hr!=MF_E_NO_MORE_TYPES) goto cleanup;
+    WD_TRY(MFCreateSinkWriterFromURL(nullptr,sink ? sink : p.output,attrs,&p.writer));
     WD_TRY(configure_video(&p));
     WD_TRY(configure_audio(&p));
     WD_TRY(IMFSinkWriter_BeginWriting(p.writer));
     WD_TRY(iterate(&p));
 cleanup:
     WD_RELEASE_COM(p.writer);
+    WD_RELEASE_COM(sink);
     WD_RELEASE_COM(p.output);
     WD_RELEASE_COM(p.first);
     WD_RELEASE_COM(p.source);
