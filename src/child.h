@@ -1,7 +1,7 @@
 #pragma once
 #include "image.h"
 
-enum { WD_CHANNEL_VERSION=0x5744000e, WD_READY_MS=12000 };
+enum { WD_CHANNEL_VERSION=0x5744000f, WD_READY_MS=12000 };
 typedef enum { WD_MODE_DESKTOP, WD_MODE_PROBE, WD_MODE_TEST, WD_MODE_PREVIEW } WdHostMode;
 typedef enum { WD_STAGE, WD_SHOW, WD_FREEZE, WD_STOP } WdControl;
 typedef enum { WD_LOADING, WD_PREPARED, WD_PLAYING, WD_FROZEN, WD_SEEKING, WD_FAILED, WD_FINISHED } WdState;
@@ -63,6 +63,9 @@ typedef struct {
     alignas(8) volatile LONG64 audio_frames;
     volatile LONG state, result;
     volatile LONG64 frames, requests, last_pts, first_us;
+    // QPC time when the host finished preparing, independent of how late
+    // the controller receives the event.
+    alignas(8) volatile LONG64 prepared_ms;
     volatile LONG64 position;
     int64_t resume_at;
     alignas(8) volatile LONG64 first_position;

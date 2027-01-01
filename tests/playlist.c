@@ -106,6 +106,24 @@ int main(void)
     wd_timer_due(&mix.end,400,false);
     wd_blend_allow_late(&mix,420,false);
     CHECK(!mix.end.running && wd_timer_left(&mix.end,800)==500);
+    // A prepared player needs a seek only when the scheduled callback
+    // missed more than one low-rate frame and most of the fade remains.
+    wd_blend_plan(&mix,2000,6000,3000,4000);
+    CHECK(!wd_blend_lag(&mix,4999,4000) && !wd_blend_lag(&mix,5000,4000));
+    CHECK(!wd_blend_lag(&mix,5067,4900) && wd_blend_lag(&mix,5068,5000)==68);
+    CHECK(!wd_blend_lag(&mix,5100,0) && !wd_blend_lag(&mix,5100,5001));
+    CHECK(wd_blend_lag(&mix,5500,4800)==500 && !wd_blend_lag(&mix,5501,4800));
+    CHECK(!wd_blend_lag(&mix,7000,4800) && !wd_blend_lag(&mix,UINT64_MAX,4800));
+    CHECK(!wd_timer_due(&mix.end,5200,false) && !wd_blend_lag(&mix,5210,4700));
+    CHECK(!wd_timer_due(&mix.end,6200,true) && wd_blend_lag(&mix,6210,4700)==210);
+    mix.started=true;
+    CHECK(!wd_blend_lag(&mix,6220,4700));
+    wd_blend_plan(&mix,2000,5000,20,1);
+    CHECK(!wd_blend_lag(&mix,10,1));
+    wd_blend_plan(&mix,2000,5000,3000,4000);
+    wd_blend_limit(&mix,800);
+    CHECK(!wd_blend_lag(&mix,5100,4800) && wd_blend_lag(&mix,6700,4800)==100);
+    CHECK(!wd_blend_lag(&mix,6701,4800));
     WdHidden gap={};
     wd_hidden_clock(&gap,100,true);
     wd_hidden_clock(&gap,800,true);

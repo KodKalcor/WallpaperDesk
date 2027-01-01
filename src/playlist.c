@@ -201,6 +201,18 @@ static bool near_start(const WdBlend *mix,uint64_t left)
     return late<=67 && late<=mix->span/4;
 }
 
+// A scene that was ready before its cue may still be held at its first
+// frame when the scheduler wakes. Return a seek offset only for a missed
+// cue, never for a late decoder or after most of the fade has expired.
+unsigned wd_blend_lag(const WdBlend *mix,uint64_t now,uint64_t prepared)
+{
+    if (!prepared || mix->started || !mix->end.running || mix->end.deadline<mix->span) return 0;
+    uint64_t start=mix->end.deadline-mix->span;
+    if (prepared>start || now<=start || now>=mix->end.deadline) return 0;
+    uint64_t late=now-start;
+    return late<=mix->span/4 && !near_start(mix,mix->span-late) ? (unsigned)late : 0;
+}
+
 void wd_blend_allow_late(WdBlend *mix,uint64_t now,bool outgoing_photo)
 {
     // Relative playlists only. A still can wait for the full dissolve. If

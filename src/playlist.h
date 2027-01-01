@@ -51,6 +51,7 @@ unsigned wd_fade_lead(unsigned request_ms,uint64_t outgoing_ms);
 unsigned wd_preroll_budget(unsigned previous,uint64_t prepared_ms);
 void wd_blend_plan(WdBlend *mix,unsigned request_ms,uint64_t outgoing_ms,uint64_t left,uint64_t now);
 void wd_blend_limit(WdBlend *mix,uint64_t incoming_ms);
+unsigned wd_blend_lag(const WdBlend *mix,uint64_t now,uint64_t prepared);
 void wd_blend_allow_late(WdBlend *mix,uint64_t now,bool outgoing_photo);
 int wd_blend_wait(const WdBlend *mix,uint64_t now);
 bool wd_blend_start(WdBlend *mix,uint64_t now);

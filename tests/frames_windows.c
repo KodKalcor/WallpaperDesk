@@ -295,7 +295,8 @@ int wmain(int argc,WCHAR **argv)
     if (windows) --argc;
     audio=argc>3 && !wcscmp(argv[argc-1],L"--silent-track");
     if (audio) --argc;
-    bool cadence=argc>3 && !wcscmp(argv[argc-1],L"--cadence");
+    bool late_test=argc>3 && !wcscmp(argv[argc-1],L"--late-cadence");
+    bool cadence=late_test || (argc>3 && !wcscmp(argv[argc-1],L"--cadence"));
     if (cadence) --argc;
     bool uncued=argc>3 && !wcscmp(argv[argc-1],L"--uncued");
     if (uncued) --argc;
@@ -352,10 +353,13 @@ int wmain(int argc,WCHAR **argv)
         // Force a late callback on each prepared layer. Both real decoders
         // and the audio envelopes must start from the planned time. Delay
         // the completion callback as well, as a busy compositor would.
-        static const int lag[]={3,9,17,25,33,41,5,11,23,29,39,7};
+        static const int regular[]={3,9,17,25,33,41,5,11,23,29,39,7};
+        static const int long_lag[]={89,153,222,295,352,440,113,184,257,312,380,420};
+        static_assert(WD_LEN(regular)==WD_LEN(long_lag));
+        const int *lag=late_test ? long_lag : regular;
         uint64_t deadline=s->active->timer.deadline;
         CHECK(s->active->timer.running);
-        for (int i=0;i<(int)WD_LEN(lag);i++) {
+        for (int i=0;i<(int)WD_LEN(regular);i++) {
             int row=i%2;
             uint64_t start=deadline-2000;
             int edge=(int)(start-origin);
@@ -363,22 +367,44 @@ int wmain(int argc,WCHAR **argv)
             until(edge-1900);
             wd_refresh();
             until(edge-180);
-            wd_refresh();
+            // Sometimes the decoder is already ready but the controller
+            // does not receive its event until after the scheduled start.
+            bool postpone=late_test && i%4<2;
+            if (!postpone) wd_refresh();
+            WdChannel *ch=s->stage.shared;
+            uint64_t checked=wd_clock_ms();
+            int64_t ready=ch ? InterlockedCompareExchange64(&ch->prepared_ms,0,0) : 0;
+            printf("  preparation %d, check %+lld ms, ready %+lld ms, host %ld, elapsed %llu ms, "
+                   "decode %lld us, observed %d\n",i+1,(int64_t)checked-(int64_t)start,
+                   ready ? ready-(int64_t)start : 0,ch ? ch->state : -1L,
+                   s->stage.started ? checked-s->stage.started : 0,
+                   ch ? InterlockedCompareExchange64(&ch->first_us,0,0) : 0,!!s->stage.prepared);
             CHECK(s->early && s->stage.shared && s->stage.shared->state==WD_PREPARED);
+            CHECK(ready>0 && (uint64_t)ready<=start);
+            CHECK(!postpone || !s->stage.prepared);
             CHECK(!s->blend.started && s->blend.end.deadline==deadline);
             until(edge+lag[i]);
             uint64_t delayed=wd_clock_ms()-start;
             CHECK(wait_for(row,true));
+            CHECK(s->stage.prepared==(uint64_t)ready);
             CHECK(check_picture(&s->stage,1-row,edge,true));
-            until(edge+300);
+            uint64_t visible=picture(&s->stage,true);
+            until(edge+300+(late_test ? lag[i] : 0));
             wd_refresh();
             CHECK(s->early && s->stage.shared && s->blend.started);
             CHECK(check_picture(&s->stage,1-row,edge,false));
-            if (audio) CHECK(sent(&s->stage)>0 && sent(&s->player)>0);
+            if (audio) {
+                int64_t outgoing=sent(&s->player),incoming=sent(&s->stage);
+                printf("  audio %lld/%lld frames, status %ld/%#lx at %llu ms after first picture\n",
+                       outgoing,incoming,s->stage.shared->sound,(DWORD)s->stage.shared->sound_error,
+                       wd_clock_ms()-(visible>>16));
+                CHECK(incoming>0 && outgoing>0);
+            }
+            CHECK(picture(&s->stage,false)!=visible);
             int64_t actual=InterlockedCompareExchange64(&s->stage.shared->media_origin_ms,0,0);
             int64_t intro=s->blend_at/WD_MS_100NS-(int64_t)start;
             int64_t error=actual-(int64_t)start;
-            until(edge+2000+lag[(i+3)%WD_LEN(lag)]);
+            until(edge+2000+regular[(i+3)%WD_LEN(regular)]);
             CHECK(wait_for(1-row,false));
             deadline+=4000;
             const WdTimer *timer=s->early ? &s->blend.end : &s->active->timer;

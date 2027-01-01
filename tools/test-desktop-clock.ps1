@@ -4,9 +4,10 @@
 [CmdletBinding()]
 param([string]$Build='out\x64',[switch]$Upscale,[switch]$ShortLoop,[switch]$Windows,
       [switch]$Stall,[switch]$PastEnd,[switch]$Resident,[switch]$Preroll,[switch]$Audio,
-      [string]$ExistingBuild,[switch]$Uncued,[switch]$Cadence,[switch]$DelayedSeek)
+      [string]$ExistingBuild,[switch]$Uncued,[switch]$Cadence,[switch]$DelayedSeek,[switch]$LateCadence)
 $ErrorActionPreference='Stop'
 if ($DelayedSeek) { $Resident=$true }
+if ($LateCadence) { $Cadence=$true }
 if ($Cadence -and ($Uncued -or $Stall -or $Preroll -or $Resident -or $PastEnd)) {
     throw 'Use -Cadence as a separate scenario'
 }
@@ -50,7 +51,8 @@ try {
     if ($DelayedSeek) { $movies+='--delayed-seek' }
     if ($Preroll) { $movies+='--preroll' }
     if ($Uncued) { $movies+='--uncued' }
-    if ($Cadence) { $movies+='--cadence' }
+    if ($LateCadence) { $movies+='--late-cadence' }
+    elseif ($Cadence) { $movies+='--cadence' }
     if ($Audio) { $movies+='--silent-track' }
     if ($Windows) { $movies+='--windows' }
     & $program @movies 2>&1 | Tee-Object -FilePath "$dir/frames.log"

@@ -424,7 +424,9 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
     HRESULT hr=route_panels(p,file,p->active,p->active);
 #endif
     if (FAILED(hr)) return hr;
-    InterlockedExchange64(&ch->first_us,(wd_clock()-started)/10);
+    int64_t ready=wd_clock();
+    InterlockedExchange64(&ch->first_us,(ready-started)/10);
+    InterlockedExchange64(&ch->prepared_ms,ready/WD_MS_100NS);
     report(p,WD_PREPARED,S_OK);
     WdControl current=WD_STAGE;
     unsigned previous=0;

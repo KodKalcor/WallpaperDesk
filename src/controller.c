@@ -299,15 +299,22 @@ static bool blend_ready(Slot *s,Route route,uint64_t now,int fps)
     if (!mix->started) {
         if (ch->state!=WD_PREPARED) return false;
         const Show *show=s->queued;
+        unsigned intro=s->early ? s->active->restore_intro : 0;
         if (show->list.info.trigger==WD_TIMED && show->list.info.mode!=WD_DAILY) {
             unsigned seconds=show->list.steps[wd_current(&show->sequence)].seconds;
             wd_blend_limit(mix,wd_step_ms(seconds,s->next_kind==WD_VIDEO,ch->source.duration/WD_MS_100NS));
-            if (s->early && !s->active->restore_intro) wd_blend_allow_late(mix,now,s->kind==WD_PHOTO);
+            if (s->early && !intro) {
+                unsigned lag=wd_blend_lag(mix,now,s->stage.prepared);
+                int64_t duration=ch->source.duration/WD_MS_100NS;
+                if (lag && (s->next_kind==WD_PHOTO || (duration>0 &&
+                    wd_child_seek(&s->stage,lag%(uint64_t)duration,(int64_t)now))))
+                    intro=lag;
+                else wd_blend_allow_late(mix,now,s->kind==WD_PHOTO);
+            }
         }
-        unsigned intro=s->early ? s->active->restore_intro : 0;
         if (intro && mix->end.running && wd_timer_left(&mix->end,now)<=mix->span) {
-            // Both decoders used this deadline for their cold seeks. Include
-            // the entire time spent opening them, even if the overlap ended.
+            // Both layers use this deadline for catch-up. Include the
+            // entire time spent opening them, even if the overlap ended.
             intro=mix->span-(unsigned)wd_timer_left(&mix->end,now);
             if (now>mix->end.deadline) intro+=(unsigned)(now-mix->end.deadline);
             mix->started=true;
@@ -505,7 +512,8 @@ static void reconcile(int i,uint64_t now)
         return;
     }
     if (!s->stage.prepared && s->stage.shared->state==WD_PREPARED) {
-        s->stage.prepared=now;
+        uint64_t ready=(uint64_t)InterlockedCompareExchange64(&s->stage.shared->prepared_ms,0,0);
+        s->stage.prepared=ready>=s->stage.started && ready<=now ? ready : now;
         if (s->pending && s->next_kind==WD_VIDEO) {
             bool changed=wd_show_media(s->active,&s->stage.shared->source);
             if (changed && s->catching_up && s->queued) {
@@ -514,8 +522,8 @@ static void reconcile(int i,uint64_t now)
             }
             wd_show_media(s->queued,&s->stage.shared->source);
         }
-        if ((s->pending ? s->next_kind : s->kind)==WD_VIDEO && now>=s->stage.started)
-            s->video_reserve=wd_preroll_budget(s->video_reserve,now-s->stage.started);
+        if ((s->pending ? s->next_kind : s->kind)==WD_VIDEO && s->stage.prepared>=s->stage.started)
+            s->video_reserve=wd_preroll_budget(s->video_reserve,s->stage.prepared-s->stage.started);
     }
     unsigned played=0;
     if (s->transition) {
