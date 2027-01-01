@@ -11,6 +11,7 @@ enum { TRAY_MESSAGE=WM_APP+1, REFRESH=WM_APP+2, TIMER_WINDOWS=2,
 
 Controller app;
 static uint64_t completed_token;
+static uint64_t last_window_scan;
 static bool completed_ok;
 
 static const GUID savings={0xe00958c0,0xc213,0x4ace,{0xac,0x77,0xfe,0xcc,0xed,0x2e,0xee,0xa5}};
@@ -1213,9 +1214,9 @@ static void context_menu(void)
 static void CALLBACK window_event(HWINEVENTHOOK hook,DWORD event,HWND w,LONG obj,LONG child,DWORD tid,DWORD tick)
 {
     (void)hook; (void)tid; (void)tick;
-    if (!w || app.hook_pending || inactive() || app.manual==WD_UNLOAD ||
+    if ((!w && event!=EVENT_SYSTEM_DESKTOPSWITCH) || app.hook_pending || inactive() || app.manual==WD_UNLOAD ||
         (event>=EVENT_OBJECT_CREATE && (obj!=OBJID_WINDOW || child!=CHILDID_SELF)) ||
-        (GetWindowLongPtrW(w,GWL_STYLE)&WS_CHILD)) return;
+        (w && (GetWindowLongPtrW(w,GWL_STYLE)&WS_CHILD))) return;
     if (!app.bindings.count && !app.prefs.pause_covered && app.prefs.preset!=WD_GAME) return;
     bool active=app.bindings.count!=0;
     for (int i=0;i<app.count;i++) {
@@ -1224,7 +1225,22 @@ static void CALLBACK window_event(HWINEVENTHOOK hook,DWORD event,HWND w,LONG obj
     }
     if (!active) return;
     app.hook_pending=true;
-    SetTimer(app.window,TIMER_WINDOWS,event==EVENT_SYSTEM_FOREGROUND ? 15 : 45,nullptr);
+    // Queue the first scan immediately. A continuous drag still has only
+    // one timer, and gets a final scan for the last window position.
+    unsigned gap=event==EVENT_SYSTEM_FOREGROUND ? 15 : 45;
+    if ((!last_window_scan || wd_clock_ms()-last_window_scan>=gap) &&
+        PostMessageW(app.window,REFRESH,0,0)) return;
+    if (!SetTimer(app.window,TIMER_WINDOWS,gap,nullptr)) {
+        app.hook_pending=false;
+        app.refresh=app.rescan=true;
+    }
+}
+
+static void window_scan(void)
+{
+    last_window_scan=wd_clock_ms();
+    app.hook_pending=false;
+    app.refresh=app.rescan=true;
 }
 
 static void listen(void)
@@ -1262,6 +1278,9 @@ static LRESULT CALLBACK controller_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp
         return 0;
     }
     switch (msg) {
+    case REFRESH:
+        if (app.hook_pending) window_scan();
+        return 0;
     case WM_HOTKEY:
         wd_hotkey(wp,lp);
         return 0;
@@ -1272,10 +1291,7 @@ static LRESULT CALLBACK controller_proc(HWND window,UINT msg,WPARAM wp,LPARAM lp
             completed_token=0;
         }
         if (wp==TIMER_CLOSE) app.ending=true;
-        if (wp==TIMER_WINDOWS) {
-            app.hook_pending=false;
-            app.refresh=app.rescan=true;
-        }
+        if (wp==TIMER_WINDOWS) window_scan();
         if (wp==TIMER_DISPLAY || wp==TIMER_EXPLORER) {
             topology(wp==TIMER_EXPLORER);
             app.refresh=true;
