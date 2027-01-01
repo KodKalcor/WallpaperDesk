@@ -22,6 +22,7 @@ typedef struct {
     size_t (*planes)(Obj),(*width)(Obj,size_t),(*height)(Obj,size_t),(*stride)(Obj,size_t);
     uint32_t (*format)(Obj);
     void *(*base)(Obj,size_t);
+    Obj (*copy_attachment)(Obj,Obj,uint32_t *);
     int (*allocate)(Obj,Obj,Obj *);
     bool (*finish)(Obj);
     bool available;
@@ -64,6 +65,9 @@ static void load(void)
     LOAD(format,CVPixelBufferGetPixelFormatType);
     LOAD(base,CVPixelBufferGetBaseAddressOfPlane);
     LOAD(allocate,CVPixelBufferPoolCreatePixelBuffer);
+    // Missing colour metadata must not disable encoding on older systems.
+    void *copy=dlsym(RTLD_DEFAULT,"CVBufferCopyAttachment");
+    memcpy(&api.copy_attachment,&copy,sizeof(copy));
 #undef LOAD
     api.finish=finish;
     api.available=CLS("AVAssetReader") && CLS("AVAssetWriter") &&
@@ -237,6 +241,25 @@ static bool compatible(Obj frame,int w,int h)
     return true;
 }
 
+static WdMatrix matrix_of(Obj source,int w,int h)
+{
+    WdMatrix matrix=(w>=1280 || h>576) ? WD_BT709 : WD_BT601;
+    if (!api.copy_attachment) return matrix;
+    Obj key=wd_constant("kCVImageBufferYCbCrMatrixKey");
+    Obj tag=key ? api.copy_attachment(source,key,nullptr) : nullptr;
+    if (tag) {
+        const char *names[]={"kCVImageBufferYCbCrMatrix_ITU_R_601_4",
+                             "kCVImageBufferYCbCrMatrix_ITU_R_709_2",
+                             "kCVImageBufferYCbCrMatrix_ITU_R_2020"};
+        for (int i=0;i<3;i++) {
+            Obj name=wd_constant(names[i]);
+            if (name && A1(bool,tag,"isEqual:",Obj,name)) { matrix=(WdMatrix)i; break; }
+        }
+        oc.release_cf(tag);
+    }
+    return matrix;
+}
+
 static bool scale_frame(Render *r,Obj source)
 {
     const WdMovie *m=r->before;
@@ -253,7 +276,36 @@ static bool scale_frame(Render *r,Obj source)
         stride=m->w;
     }
     if (ok) ok=wd_upscale_nv12(r->filter,y,uv,stride,r->scaled,r->packed);
+    if (ok && r->job->comparison && !atomic_load(&r->job->cancel)) {
+        int width=r->job->width,height=r->job->height;
+        WdPixels frames[]={{y,uv,stride,m->w,m->h},
+                           {r->scaled,r->scaled+width*height,(size_t)width,width,height}};
+        ok=wd_compare_nv12(frames,matrix_of(source,w,h),false,r->job->comparison);
+    }
     return !api.unlock(source,1) && ok;
+}
+
+static bool read_frame(Render *r,const char *file)
+{
+    Obj asset=wd_media_asset(file),track=track_of(asset,false);
+    if (!asset || !track || r->job->sample>2) return false;
+    r->reader=A2(Obj,CLS("AVAssetReader"),"assetReaderWithAsset:error:",Obj,asset,Obj *,nullptr);
+    Obj source=GET(CLS("NSMutableDictionary"),"dictionary");
+    if (!r->reader || !set(source,"kCVPixelBufferPixelFormatTypeKey",number(NV12))) return false;
+    Obj output=A2(Obj,CLS("AVAssetReaderTrackOutput"),"assetReaderTrackOutputWithTrack:outputSettings:",
+                  Obj,track,Obj,source);
+    if (!output || !A1(bool,r->reader,"canAddOutput:",Obj,output)) return false;
+    FLAG(output,"setAlwaysCopiesSampleData:",false);
+    PUT(r->reader,"addOutput:",output);
+    int64_t ms=(int64_t)wd_export_time(r->before->ms,r->job->sample);
+    WdTimeRange range={{ms,1000,1,0},{(int64_t)r->before->ms-ms,1000,1,0}};
+    A1(void,r->reader,"setTimeRange:",WdTimeRange,range);
+    if (atomic_load(&r->job->cancel) || !A0(bool,r->reader,"startReading")) return false;
+    Obj sample=GET(output,"copyNextSampleBuffer");
+    if (!sample) return false;
+    bool ok=!atomic_load(&r->job->cancel) && scale_frame(r,api.image(sample));
+    oc.release_cf(sample);
+    return ok && !atomic_load(&r->job->cancel);
 }
 
 static bool append_frame(Render *r,Obj sample)
@@ -332,7 +384,7 @@ static bool transcode(Render *r)
 bool wd_av_encode(WdExport *job,const WdMovie *before,const char *input,const char *output)
 {
     if (!api.available || !job || !before || !before->ms || (before->audio && !before->aac) ||
-        atomic_load(&job->cancel)) return false;
+        !input || (job->comparison ? output!=nullptr : !output) || atomic_load(&job->cancel)) return false;
     Obj pool=NEW("NSAutoreleasePool");
     Render r={.job=job,.before=before,.last=-1,.packed=(size_t)job->width*job->height*3/2};
     r.filter=wd_upscale_new(before->w,before->h,job->width,job->height,job->detail);
@@ -340,9 +392,9 @@ bool wd_av_encode(WdExport *job,const WdMovie *before,const char *input,const ch
         r.scaled=malloc(r.packed);
         if (before->turn) r.rotated=malloc((size_t)before->w*before->h*3/2);
     }
-    bool ok=r.filter && r.scaled && (!before->turn || r.rotated) &&
-            open_writer(&r,input,output) && transcode(&r);
-    if (!ok) {
+    bool ok=r.filter && r.scaled && (!before->turn || r.rotated);
+    if (ok) ok=job->comparison ? read_frame(&r,input) : open_writer(&r,input,output) && transcode(&r);
+    if (!ok || job->comparison) {
         if (r.reader && A0(long,r.reader,"status")==READING) ACTION(r.reader,"cancelReading");
         if (r.writer && A0(long,r.writer,"status")==WRITING) ACTION(r.writer,"cancelWriting");
     }

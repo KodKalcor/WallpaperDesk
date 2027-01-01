@@ -12,6 +12,8 @@ typedef struct { Point origin; Extent size; } Box;
 typedef struct { double a,b,c,d,tx,ty; } WdTransform;
 static_assert(sizeof(WdTransform)==48);
 typedef struct { int64_t value; int32_t scale; uint32_t flags; int64_t epoch; } MediaTime;
+typedef struct { MediaTime start,duration; } WdTimeRange;
+static_assert(sizeof(WdTimeRange)==48);
 static_assert(sizeof(Obj)==8 && sizeof(Box)==32 && sizeof(MediaTime)==24);
 
 typedef struct {

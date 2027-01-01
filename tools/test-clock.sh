@@ -1,5 +1,5 @@
 #!/bin/sh
-# sh tools/test-clock.sh ./build/wallpaperdesk ./build/wd_frames_x11 [directory of clock0.ogv and clock1.ogv]
+# sh tools/test-clock.sh ./build/wallpaperdesk ./build/wd_frames_x11 [clock directory or -] [./build/wd_compare_posix]
 set -eu
 app=$1
 probe=$2
@@ -18,7 +18,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 media=$dir
-if [ "$#" -gt 2 ]; then
+if [ "$#" -gt 2 ] && [ "$3" != - ]; then
     media=$3
 else
     for row in 0 1; do
@@ -28,6 +28,11 @@ else
     done
 fi
 test -s "$media/clock0.ogv" && test -s "$media/clock1.ogv"
+if [ "$#" -gt 3 ]; then
+    test -x "$4"
+    HOME="$dir" XDG_DATA_HOME="$dir" XDG_STATE_HOME="$dir" XDG_CACHE_HOME="$dir" \
+        "$4" "$media/clock0.ogv" "$media/clock1.ogv"
+fi
 Xvfb -displayfd 3 -screen 0 320x180x24 -nolisten tcp -noreset -ac 3>"$dir/display" >"$dir/server" 2>&1 &
 xserver=$!
 i=0

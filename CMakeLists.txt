@@ -185,6 +185,12 @@ if(NOT WIN32)
             add_test(NAME options COMMAND wallpaperdesk --volume 101 --check -- test.png)
             set_tests_properties(options PROPERTIES WILL_FAIL TRUE)
             if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                add_executable(wd_compare_posix tests/compare_posix.c platforms/posix/export.c
+                    platforms/posix/local.c platforms/posix/options.c)
+                target_link_libraries(wd_compare_posix PRIVATE wd_core wd_scale)
+                target_include_directories(wd_compare_posix PRIVATE platforms/posix)
+                target_compile_definitions(wd_compare_posix PRIVATE
+                    _POSIX_C_SOURCE=200809L _XOPEN_SOURCE=700 _FILE_OFFSET_BITS=64)
                 add_executable(wd_release_test tests/release.c platforms/posix/release.c
                     platforms/posix/local.c platforms/posix/options.c platforms/unix/settings.c)
                 target_link_libraries(wd_release_test PRIVATE wd_core)

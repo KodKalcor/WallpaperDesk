@@ -142,14 +142,71 @@ static bool progress(void *context,const void *bytes,size_t size)
     return true;
 }
 
+static void video_filter(const WdExport *job,char *filters,size_t capacity)
+{
+    const char *detail[]={"",",unsharp=5:5:0.35:3:3:0",",unsharp=5:5:0.7:3:3:0"};
+    snprintf(filters,capacity,"scale=%d:%d:flags=lanczos+accurate_rnd,setsar=1%s",
+             job->width,job->height,detail[job->detail]);
+}
+
+typedef struct {
+    WdComparison *pair;
+    size_t bytes,received;
+} Patches;
+
+static bool patches(void *context,const void *data,size_t size)
+{
+    Patches *p=context;
+    const unsigned char *src=data;
+    if (size>2*p->bytes-p->received) return false;
+    // A single pipe read can straddle the two images. Their destinations
+    // are fixed-capacity arrays even when the visible rectangles are small.
+    while (size) {
+        size_t index=p->received/p->bytes,offset=p->received%p->bytes;
+        size_t n=size<p->bytes-offset ? size : p->bytes-offset;
+        memcpy((unsigned char *)p->pair->pixels[index]+offset,src,n);
+        p->received+=n;
+        src+=n;
+        size-=n;
+    }
+    return true;
+}
+
+static WdToolResult preview_external(WdExport *job,const Movie *before,char *input)
+{
+    int w=job->width<WD_PATCH_WIDTH ? job->width : WD_PATCH_WIDTH;
+    int h=job->height<WD_PATCH_HEIGHT ? job->height : WD_PATCH_HEIGHT;
+    uint64_t ms=wd_export_time(before->ms,job->sample);
+    char at[32],filters[196],both[768];
+    snprintf(at,sizeof(at),"%llu.%03u",(unsigned long long)(ms/1000),(unsigned)(ms%1000));
+    video_filter(job,filters,sizeof(filters));
+    // Split a single decoded picture. Match the encoder's output format
+    // before cropping so even a 4K unsharp pass sees its true neighbours.
+    snprintf(both,sizeof(both),
+             "[0:v:0]split=2[a][b];"
+             "[a]scale=%d:%d:flags=bilinear,setsar=1,format=yuv420p,crop=%d:%d,format=bgra[l];"
+             "[b]%s,format=yuv420p,crop=%d:%d,format=bgra[r];[l][r]vstack=inputs=2[pair]",
+             job->width,job->height,w,h,filters,w,h);
+    char *argv[]={"ffmpeg","-v","error","-nostdin","-nostats","-ss",at,
+        "-threads","2",INPUT_OPTIONS,"-i",input,"-filter_complex_threads","2",
+        "-filter_complex",both,"-map","[pair]","-frames:v","1","-an","-threads:v","1",
+        "-c:v","rawvideo","-pix_fmt","bgra","-f","rawvideo","pipe:1",nullptr};
+    Patches p={.pair=job->comparison,.bytes=(size_t)w*h*4};
+    WdToolResult run=wd_tool(argv,30000,&job->cancel,patches,&p);
+    if (run!=WD_TOOL_OK) return run;
+    if (p.received!=2*p.bytes) return WD_TOOL_FAILED;
+    p.pair->width=w;
+    p.pair->height=h;
+    return WD_TOOL_OK;
+}
+
 static WdToolResult encode_external(WdExport *job,const Movie *before,char *input,char *output)
 {
+    if (job->comparison) return preview_external(job,before,input);
     // One decoding path keeps original PTS for variable frame rate material.
     // Tone and chroma are untouched by the optional luma sharpening pass.
     char filters[196];
-    const char *detail[]={"",",unsharp=5:5:0.35:3:3:0",",unsharp=5:5:0.7:3:3:0"};
-    snprintf(filters,sizeof(filters),"scale=%d:%d:flags=lanczos+accurate_rnd,setsar=1%s",
-             job->width,job->height,detail[job->detail]);
+    video_filter(job,filters,sizeof(filters));
     char *argv[]={"ffmpeg","-v","error","-nostdin","-nostats","-progress","pipe:1",
         "-threads","2",INPUT_OPTIONS,"-i",input,"-map","0:v:0","-map","0:a:0?",
         "-map_metadata","-1","-map_chapters","-1","-filter_threads","2","-vf",filters,
@@ -269,6 +326,10 @@ WdExportResult wd_export(WdExport *job)
     job->cached=false;
     job->path=nullptr;
     atomic_store(&job->permille,0);
+    if (job->comparison) {
+        job->comparison->width=job->comparison->height=0;
+        if (job->sample>2 || job->destination) return WD_EXPORT_FRAME;
+    }
     WdExportResult result=WD_EXPORT_MEDIA;
     char *input=realpath(job->input,nullptr),*output=nullptr,*folder=nullptr,*temp=nullptr,*work=nullptr;
     struct stat stamp,original;
@@ -281,6 +342,15 @@ WdExportResult wd_export(WdExport *job)
     if (movie.native && movie.audio && !movie.aac) { result=WD_EXPORT_AUDIO; goto done; }
     if (!wd_scale_dimensions(movie.w,movie.h,job->target,&job->width,&job->height)) {
         result=WD_EXPORT_SIZE;
+        goto done;
+    }
+    if (job->comparison) {
+        // Do not create a cache directory, hash a movie or open a writer.
+        WdToolResult frame=encode(job,&movie,input,nullptr);
+        result=frame==WD_TOOL_MISSING ? WD_EXPORT_TOOLS : WD_EXPORT_FRAME;
+        if (frame==WD_TOOL_OK && !atomic_load(&job->cancel))
+            result=same_input(input,&stamp) ? WD_EXPORT_READY : WD_EXPORT_CHANGED;
+        if (result!=WD_EXPORT_READY) job->comparison->width=job->comparison->height=0;
         goto done;
     }
     result=WD_EXPORT_STORAGE;
@@ -358,7 +428,8 @@ const char *wd_export_message(WdExportResult result)
         "Не удалось записать MP4. Проверьте свободное место и поддержку кодирования H.264.",
         "Исходное видео изменилось. Повторите обработку.",
         "Проверка готового видео не пройдена. Исходный файл сохранён.",
-        "Для сохранения звука на этом устройстве нужна дорожка AAC."
+        "Для сохранения звука на этом устройстве нужна дорожка AAC.",
+        "Не удалось получить кадр. Выберите другой момент видео."
     };
     return (unsigned)result<sizeof(text)/sizeof(*text) ? text[result] : text[WD_EXPORT_ENCODE];
 }

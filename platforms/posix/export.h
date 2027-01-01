@@ -1,11 +1,12 @@
 #pragma once
 #include "upscale.h"
+#include "compare.h"
 #include <stdatomic.h>
 
 typedef enum {
     WD_EXPORT_READY, WD_EXPORT_CANCELLED, WD_EXPORT_TOOLS, WD_EXPORT_MEDIA, WD_EXPORT_SIZE,
     WD_EXPORT_STORAGE, WD_EXPORT_EXISTS, WD_EXPORT_ENCODE, WD_EXPORT_CHANGED, WD_EXPORT_VALIDATE,
-    WD_EXPORT_AUDIO
+    WD_EXPORT_AUDIO, WD_EXPORT_FRAME
 } WdExportResult;
 
 typedef struct {
@@ -16,8 +17,18 @@ typedef struct {
     atomic_int permille;
     int width,height;
     bool cached;
-    char *path; // ownership passes to caller after a successful run
+    char *path; // ownership passes to caller after a successful export
+    // A non-null comparison requests one frame only. Its storage is owned
+    // by the caller, remains valid through completion and is never cached.
+    WdComparison *comparison;
+    unsigned sample; // 0, 1, 2 = 15%, 50%, 85%
 } WdExport;
+
+static inline uint64_t wd_export_time(uint64_t ms,unsigned sample)
+{
+    unsigned percent=15+35*sample;
+    return (ms/100)*percent+(ms%100)*percent/100;
+}
 
 typedef struct {
     int w,h,turn;

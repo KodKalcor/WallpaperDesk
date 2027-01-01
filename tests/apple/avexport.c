@@ -20,6 +20,7 @@ static unsigned taken[2],appended[2],finished[2],released,aborted,submitted;
 static int fail;
 static WdExport *current;
 static unsigned blocked_steps;
+static unsigned seeks;
 
 static Obj named(const char *s) { (void)s; return &other; }
 static Obj get(Obj obj,const char *s)
@@ -76,6 +77,15 @@ static void fixture_end(Obj obj,const char *s,MediaTime time)
 {
     CHECK(obj==&writer);
     if (!strcmp(s,"endSessionAtSourceTime:")) CHECK(time.value==120 && time.scale==1000);
+}
+static void fixture_range(Obj obj,const char *s,WdTimeRange range)
+{
+    CHECK(obj==&reader && !strcmp(s,"setTimeRange:"));
+    CHECK(current && current->comparison && !taken[0] && !taken[1]);
+    CHECK(range.start.scale==1000 && range.duration.scale==1000);
+    CHECK(range.start.value==18+42*(int)current->sample && range.duration.value+range.start.value==120);
+    CHECK(range.start.flags==1 && range.duration.flags==1 && !range.start.epoch && !range.duration.epoch);
+    ++seeks;
 }
 static Obj create(Obj obj,const char *s,Obj item,...)
 {
@@ -134,7 +144,7 @@ MediaTime wd_duration(Obj obj) { (void)obj; return (MediaTime){120,1000,1,0}; }
 #undef A3
 #define A0(T,obj,s) _Generic((T *)0,Obj *:get,void *:action,bool *:yes,long *:fixture_status)((obj),(s))
 #define A1(T,obj,s,a,x) ((T)_Generic((T *)0,bool *:accept,default: \
-        _Generic((a *)0,MediaTime *:fixture_end,default:simple))((obj),(s),(x)))
+        _Generic((a *)0,MediaTime *:fixture_end,WdTimeRange *:fixture_range,default:simple))((obj),(s),(x)))
 #define A2(T,obj,s,a,x,b,y) ((T)_Generic((T *)0,bool *:submit,default:create)((obj),(s),(x),(y)))
 #define A3(T,obj,s,a,x,b,y,c,z) ((T)make((obj),(s),(x),(y),(z)))
 #define nanosleep(...) ((void)++blocked_steps)
@@ -202,6 +212,28 @@ static void test(int mode,bool audio)
         CHECK(appended[0]==3 && appended[1]==(audio ? 5u : 0u));
         CHECK(finished[0]==1 && finished[1]==(unsigned)audio && !aborted && submitted==1);
         CHECK(released==(audio ? 11u : 6u) && atomic_load(&job.permille)==666);
+        WdComparison *pair=malloc(sizeof(*pair));
+        CHECK(pair);
+        current=&job;
+        job.comparison=pair;
+        seeks=0;
+        for (unsigned i=0;i<3;i++) {
+            taken[0]=taken[1]=released=aborted=0;
+            job.sample=i;
+            CHECK(wd_av_encode(&job,&movie,"/source.mp4",nullptr));
+            CHECK(taken[0]==1 && !taken[1] && released==1 && aborted==1 && seeks==i+1);
+            CHECK(pair->width==4 && pair->height==8 && !fixture_source.locks);
+            for (int j=0;j<2;j++) {
+                CHECK((pair->pixels[j][0]>>24)==255 && (pair->pixels[j][3]>>24)==255);
+                CHECK(((pair->pixels[j][0]>>8)&255)>((pair->pixels[j][3]>>8)&255)+140);
+            }
+        }
+        CHECK(!wd_av_encode(&job,&movie,"/source.mp4","/new.mp4"));
+        atomic_store(&job.cancel,true);
+        CHECK(!wd_av_encode(&job,&movie,"/source.mp4",nullptr) && seeks==3);
+        CHECK(appended[0]==3 && appended[1]==(audio ? 5u : 0u) && submitted==1);
+        free(pair);
+        current=nullptr;
     } else CHECK(aborted==2);
 }
 
@@ -221,6 +253,6 @@ int main(void)
         .finish=finish,.available=true};
     test(0,false);
     for (int i=0;i<=7;i++) test(i,true);
-    puts("Apple export simulation: rotated NV12, padded writes, AAC, timestamps, failures and cancellation OK");
+    puts("Apple export simulation: rotated NV12, three previews, padded writes, AAC, timestamps, failures and cancellation OK");
     return 0;
 }
