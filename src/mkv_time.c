@@ -67,7 +67,7 @@ static bool number(Span s,uint32_t key,uint64_t *value)
     return v!=0;
 }
 
-static bool single_video(Span tracks,uint64_t *video)
+static bool single_video(Span tracks,uint64_t *video,Span *sound)
 {
     bool audio=false;
     uint64_t ids[32];
@@ -82,7 +82,11 @@ static bool single_video(Span tracks,uint64_t *video)
         if (count>=32 || !number(entry,0x83,&type) || !number(entry,0x73c5,&uid)) return false;
         for (unsigned i=0;i<count;i++) if (ids[i]==uid) return false;
         ids[count++]=uid;
-        if (type==2) audio=true;
+        if (type==2) {
+            if (sound && audio) return false;
+            if (sound) *sound=entry;
+            audio=true;
+        }
         if (type!=1) continue;
         if (*video) return false;
         *video=uid;
@@ -107,7 +111,7 @@ static int64_t duration(Span value)
     return seconds*10000000+(digits[3]+50)/100;
 }
 
-static int64_t video_tag(Span tags,uint64_t video)
+static int64_t track_time(Span tags,uint64_t track)
 {
     int64_t time=0;
     while (tags.n) {
@@ -116,7 +120,7 @@ static int64_t video_tag(Span tags,uint64_t video)
         if (!next(&tags,&id,&tag)) return 0;
         if (id!=0x7373) continue;
         uint64_t uid;
-        if (!field(tag,0x63c0,&targets) || !number(targets,0x63c5,&uid) || uid!=video) continue;
+        if (!field(tag,0x63c0,&targets) || !number(targets,0x63c5,&uid) || uid!=track) continue;
         while (tag.n) {
             Span item,name,value;
             if (!next(&tag,&id,&item)) return 0;
@@ -130,32 +134,68 @@ static int64_t video_tag(Span tags,uint64_t video)
     return time;
 }
 
-int64_t wd_mkv_video_time(const unsigned char *data,size_t bytes,uint64_t file_size,int64_t movie)
+static bool sections(const unsigned char *data,size_t bytes,uint64_t file_size,Span *tracks,Span *tags,
+                     bool *checksum)
 {
-    enum { SECOND=10000000 };
-    if (!data || bytes>WD_MKV_PREFIX || bytes>file_size || movie<=0 || movie>3600LL*SECOND) return movie;
-    Span s={data,bytes},body,tracks={},tags={};
+    if (!data || bytes>WD_MKV_PREFIX || bytes>file_size) return false;
+    Span s={data,bytes},body;
     uint32_t id;
     uint64_t length;
     if (!next(&s,&id,&body) || id!=0x1a45dfa3 || !header(&s,&id,&length) ||
-        id!=0x18538067 || length!=file_size-(bytes-s.n)) return movie;
+        id!=0x18538067 || length!=file_size-(bytes-s.n)) return false;
     for (;;) {
-        if (!header(&s,&id,&length)) return movie;
-        if (id==0x1f43b675) {
-            if (length>file_size-(bytes-s.n)) return movie;
-            break;
-        }
-        if (length>s.n) return movie;
+        if (!header(&s,&id,&length)) return false;
+        if (id==0xbf && checksum) *checksum=true;
+        if (id==0x1f43b675) return tracks->p && length<=file_size-(bytes-s.n);
+        if (length>s.n) return false;
         if (id==0x1654ae6b || id==0x1254c367) {
-            Span *element=id==0x1654ae6b ? &tracks : &tags;
-            if (element->p) return movie;
+            Span *element=id==0x1654ae6b ? tracks : tags;
+            if (element->p) return false;
             *element=(Span){s.p,(size_t)length};
         }
         s.p+=length;
         s.n-=length;
     }
+}
+
+int64_t wd_mkv_video_time(const unsigned char *data,size_t bytes,uint64_t file_size,int64_t movie)
+{
+    enum { SECOND=10000000 };
+    Span tracks={},tags={};
+    if (movie<=0 || movie>3600LL*SECOND || !sections(data,bytes,file_size,&tracks,&tags,nullptr)) return movie;
     uint64_t uid;
-    if (!single_video(tracks,&uid)) return movie;
-    int64_t ticks=video_tag(tags,uid);
+    if (!single_video(tracks,&uid,nullptr)) return movie;
+    int64_t ticks=track_time(tags,uid);
     return ticks>=SECOND/60 && ticks<movie && movie-ticks<=SECOND/3 ? ticks : movie;
+}
+
+WdMkvAudio wd_mkv_audio(const unsigned char *data,size_t bytes,uint64_t file_size)
+{
+    Span tracks={},tags={},audio={},codec,header;
+    uint64_t uid,ns;
+    bool checksum=false;
+    if (!sections(data,bytes,file_size,&tracks,&tags,&checksum) || !single_video(tracks,&uid,&audio) ||
+        !number(audio,0x56aa,&ns) || ns>80000000 || !field(audio,0x86,&codec))
+        return (WdMkvAudio){};
+    WdMkvAudio out={.delay=(int64_t)((ns+50)/100)};
+    // The tags of coextensive tracks can differ by CodecDelay and the
+    // rounding of start/end timestamps. Limit only that short audio tail.
+    int64_t video=track_time(tags,uid);
+    if (video>0 && number(audio,0x73c5,&uid)) {
+        int64_t sound=track_time(tags,uid);
+        if (sound>=video && sound-video<=out.delay+20000) out.end=video;
+    }
+    if (codec.n==8 && !memcmp(codec.p,"A_VORBIS",8)) return out;
+    // CRC-32 is the first child of the protected master element (RFC 8794).
+    // Leave the native reader's view intact if a checksum covers OpusHead.
+    if (checksum || tracks.p[0]==0xbf || audio.p[0]==0xbf) return (WdMkvAudio){};
+    // Let our clock perform the pre-skip once. Require matching OpusHead
+    // and CodecDelay, mono/stereo mapping family 0 and a known version.
+    if (codec.n!=6 || memcmp(codec.p,"A_OPUS",6) || !field(audio,0x63a2,&header) ||
+        header.n!=19 || memcmp(header.p,"OpusHead",8) || header.p[8]!=1 ||
+        (header.p[9]!=1 && header.p[9]!=2) || header.p[18]) return (WdMkvAudio){};
+    unsigned skip=header.p[10]+256u*header.p[11];
+    if (!skip || skip!=(ns*48000+500000000)/1000000000) return (WdMkvAudio){};
+    out.skip_at=(size_t)(header.p-data)+10;
+    return out;
 }

@@ -24,6 +24,7 @@ typedef struct {
     DWORD video,audio;
     WdPcmClock timeline;
     WdMp4Edit edit;
+    UINT written,limit;
     UINT sample_rate,channels;
     UINT width,height,x,y,rotation;
     UINT color[4];
@@ -285,15 +286,15 @@ static bool exported_read(void *context,uint64_t offset,void *dst,size_t bytes)
 
 // The MP4 sink does not copy an AAC edit list. Restore a verified trim on
 // the same exclusively created temporary stream, before publishing it.
-static HRESULT finish_audio(IMFByteStream *output,WdMp4Edit edit)
+static HRESULT finish_audio(IMFByteStream *output,WdMp4Edit edit,bool required)
 {
     QWORD length=0;
     HRESULT hr=IMFByteStream_Flush(output);
     if (FAILED(hr)) return hr;
-    if (FAILED(IMFByteStream_GetLength(output,&length))) return S_OK;
+    if (FAILED(IMFByteStream_GetLength(output,&length))) return required ? WD_E_MEDIA : S_OK;
     WdMp4Input file={output,length,exported_read};
     WdMp4Patch patch=wd_mp4_restore_edit(file,edit);
-    if (!patch.data) return S_OK;
+    if (!patch.data) return required ? WD_E_MEDIA : S_OK;
     ULONG wrote=0;
     WD_TRY(IMFByteStream_SetCurrentPosition(output,patch.offset));
     WD_TRY(IMFByteStream_Write(output,patch.data,patch.size,&wrote));
@@ -301,6 +302,111 @@ static HRESULT finish_audio(IMFByteStream *output,WdMp4Edit edit)
     WD_TRY(IMFByteStream_Flush(output));
 cleanup:
     free(patch.data);
+    return hr;
+}
+
+static HRESULT slice_pcm(IMFSample *sample,DWORD offset,DWORD bytes)
+{
+    IMFMediaBuffer *buffer=nullptr,*tail=nullptr;
+    HRESULT hr;
+    WD_TRY(IMFSample_ConvertToContiguousBuffer(sample,&buffer));
+    WD_TRY(MFCreateMediaBufferWrapper(buffer,offset,bytes-offset,&tail));
+    WD_TRY(IMFMediaBuffer_SetCurrentLength(tail,bytes-offset));
+    WD_TRY(IMFSample_RemoveAllBuffers(sample));
+    WD_TRY(IMFSample_AddBuffer(sample,tail));
+cleanup:
+    WD_RELEASE_COM(tail);
+    WD_RELEASE_COM(buffer);
+    return hr;
+}
+
+enum { AAC_BLOCK=1024 };
+
+// Keep the encoder clock in complete samples. Its first half-window does
+// not preserve the start of PCM. Encode one silent packet first, then use
+// a verified edit to skip that packet when presenting the finished file.
+static HRESULT write_pcm(Encoder *p,IMFSample *sample,UINT frames)
+{
+    HRESULT hr;
+    int64_t start=(p->written*WD_SECOND+p->sample_rate/2)/p->sample_rate;
+    p->written+=frames;
+    int64_t end=(p->written*WD_SECOND+p->sample_rate/2)/p->sample_rate;
+    WD_TRY(IMFSample_SetSampleTime(sample,start));
+    WD_TRY(IMFSample_SetSampleDuration(sample,end-start));
+    WD_TRY(IMFSinkWriter_WriteSample(p->writer,p->audio,sample));
+cleanup:
+    return hr;
+}
+
+static HRESULT write_silence(Encoder *p,UINT frames)
+{
+    DWORD length=frames*p->channels*sizeof(int16_t);
+    IMFSample *sample=nullptr;
+    IMFMediaBuffer *buffer=nullptr;
+    BYTE *data=nullptr;
+    HRESULT hr;
+    WD_TRY(MFCreateSample(&sample));
+    WD_TRY(MFCreateMemoryBuffer(length,&buffer));
+    WD_TRY(IMFMediaBuffer_Lock(buffer,&data,nullptr,nullptr));
+    memset(data,0,length);
+    WD_TRY(IMFMediaBuffer_Unlock(buffer));
+    WD_TRY(IMFMediaBuffer_SetCurrentLength(buffer,length));
+    WD_TRY(IMFSample_AddBuffer(sample,buffer));
+    WD_TRY(write_pcm(p,sample,frames));
+cleanup:
+    WD_RELEASE_COM(sample);
+    WD_RELEASE_COM(buffer);
+    return hr;
+}
+
+static HRESULT timed_pcm(Encoder *p,IMFSample *sample,int64_t at,UINT stride,UINT frames)
+{
+    int64_t first=(at*p->sample_rate+(at<0 ? -WD_SECOND/2 : WD_SECOND/2))/WD_SECOND;
+    int64_t cursor=p->written-AAC_BLOCK;
+    if (cursor>=p->limit || first>=p->limit || first+frames<=cursor) return S_FALSE;
+    HRESULT hr;
+    // Preserve gaps in the source explicitly. A simple MP4 edit requires
+    // an unbroken time table with exactly 1,024 samples in each AAC packet.
+    while (first>cursor) {
+        WD_REQUIRE(!InterlockedCompareExchange(&p->task->cancel,0,0),HRESULT_FROM_WIN32(ERROR_CANCELLED));
+        UINT silence=(UINT)(first-cursor);
+        if (silence>8192) silence=8192;
+        WD_TRY(write_silence(p,silence));
+        cursor+=silence;
+    }
+    UINT skip=(UINT)(cursor-first);
+    UINT count=frames-skip;
+    if (count>p->limit-cursor) count=(UINT)(p->limit-cursor);
+    if (count!=frames) WD_TRY(slice_pcm(sample,skip*stride,(skip+count)*stride));
+    WD_TRY(write_pcm(p,sample,count));
+cleanup:
+    return hr;
+}
+
+static HRESULT audio_packet(Encoder *p,IMFSample *sample,int64_t pts)
+{
+    // Native AAC packets and their timing pass through intact.
+    if (p->task->passthrough) return IMFSinkWriter_WriteSample(p->writer,p->audio,sample);
+    HRESULT hr;
+    DWORD bytes=0;
+    WD_TRY(IMFSample_GetTotalLength(sample,&bytes));
+    UINT stride=p->channels*sizeof(int16_t);
+    WD_REQUIRE(stride && bytes && !(bytes%stride) && bytes<=1024*1024 &&
+               pts>=-WD_SECOND && pts<=3602*WD_SECOND,WD_E_MEDIA);
+    int64_t at=wd_pcm_packet(&p->timeline,sample,pts,p->sample_rate,bytes/stride);
+    if (p->written) return timed_pcm(p,sample,at,stride,bytes/stride);
+    if (p->timeline.delay && at<0) {
+        // The AAC writer drops whole negative-time packets. Give it only
+        // the decoded PCM that is audible at and after presentation zero.
+        uint64_t skip=(uint64_t)((-at*p->sample_rate+WD_SECOND/2)/WD_SECOND);
+        if (skip>=bytes/stride) return S_FALSE;
+        if (skip) WD_TRY(slice_pcm(sample,(DWORD)skip*stride,bytes));
+        at=0;
+    }
+    WD_TRY(IMFSample_SetSampleTime(sample,at));
+    WD_TRY(IMFSample_SetSampleDuration(sample,p->timeline.next-at));
+    WD_TRY(IMFSinkWriter_WriteSample(p->writer,p->audio,sample));
+cleanup:
     return hr;
 }
 
@@ -355,20 +461,8 @@ static HRESULT iterate(Encoder *p)
                 WD_TRY(frame(p,sample,pts));
                 last=pts;
             } else {
-                if (!p->task->passthrough) {
-                    // Correct PCM before encoding it to AAC. Native AAC
-                    // packets and their original timing pass through intact.
-                    DWORD bytes=0;
-                    WD_TRY(IMFSample_GetTotalLength(sample,&bytes));
-                    UINT stride=p->channels*sizeof(int16_t);
-                    WD_REQUIRE(stride && bytes && !(bytes%stride) && bytes<=1024*1024 &&
-                               pts>=-WD_SECOND && pts<=3602*WD_SECOND,WD_E_MEDIA);
-                    int64_t at=wd_pcm_packet(&p->timeline,sample,pts,p->sample_rate,bytes/stride);
-                    WD_TRY(IMFSample_SetSampleTime(sample,at));
-                    WD_TRY(IMFSample_SetSampleDuration(sample,p->timeline.next-at));
-                }
-                WD_TRY(IMFSinkWriter_WriteSample(p->writer,p->audio,sample));
-                audio_packets++;
+                WD_TRY(audio_packet(p,sample,pts));
+                if (hr==S_OK) audio_packets++;
             }
             WD_RELEASE_COM(sample);
         }
@@ -381,7 +475,11 @@ static HRESULT iterate(Encoder *p)
     InterlockedExchange(&t->progress,990);
     WD_TRY(IMFSinkWriter_Finalize(p->writer));
     if (t->passthrough && audio_packets && p->edit.packets==audio_packets)
-        WD_TRY(finish_audio(p->output,p->edit));
+        WD_TRY(finish_audio(p->output,p->edit,false));
+    if (p->written) {
+        WdMp4Edit generated={p->sample_rate,(p->written+AAC_BLOCK-1)/AAC_BLOCK,AAC_BLOCK,p->written-AAC_BLOCK};
+        WD_TRY(finish_audio(p->output,generated,true));
+    }
 cleanup:
     WD_RELEASE_COM(type);
     WD_RELEASE_COM(sample);
@@ -462,7 +560,10 @@ static HRESULT encode(WdEncode *task,WdComparison *pair)
     if (FAILED(hr)) return hr;
     IMFAttributes *attrs=nullptr;
     IMFByteStream *bytes=nullptr,*sink=nullptr;
-    WD_TRY(wd_stream(file,&bytes,nullptr));
+    WdMkvAudio timing={};
+    if (pair) WD_TRY(wd_stream(file,&bytes,nullptr));
+    else WD_TRY(wd_stream_pcm(file,&bytes,&timing));
+    p.timeline.delay=timing.delay;
     WD_TRY(MFCreateSourceReaderFromByteStream(bytes,nullptr,&p.reader));
     WD_TRY(IMFSourceReader_SetStreamSelection(p.reader,MF_SOURCE_READER_ALL_STREAMS,FALSE));
     if (pair) {
@@ -473,13 +574,14 @@ static HRESULT encode(WdEncode *task,WdComparison *pair)
     hr=IMFSourceReader_SetStreamSelection(p.reader,MF_SOURCE_READER_FIRST_AUDIO_STREAM,TRUE);
     if (FAILED(hr) && hr!=MF_E_INVALIDSTREAMNUMBER && hr!=MF_E_NO_MORE_TYPES) goto cleanup;
     if (SUCCEEDED(hr)) p.edit=wd_stream_audio_edit(file);
-    MF_FILE_ACCESSMODE mode=p.edit.packets ? MF_ACCESSMODE_READWRITE : MF_ACCESSMODE_WRITE;
+    bool editable=p.edit.packets || timing.delay;
+    MF_FILE_ACCESSMODE mode=editable ? MF_ACCESSMODE_READWRITE : MF_ACCESSMODE_WRITE;
     WD_TRY(MFCreateFile(mode,MF_OPENMODE_FAIL_IF_EXIST,MF_FILEFLAGS_NONE,
                         task->temporary,&p.output));
     InterlockedExchange(&task->created,1);
     // Finalize closes the sink. Keep the underlying file open until its
     // sample table has been checked and the edit has been restored.
-    if (p.edit.packets) WD_TRY(MFCreateMFByteStreamWrapper(p.output,&sink));
+    if (editable) WD_TRY(MFCreateMFByteStreamWrapper(p.output,&sink));
     WD_TRY(MFCreateAttributes(&attrs,2));
     WD_TRY(IMFAttributes_SetUINT32(attrs,&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,TRUE));
     WD_TRY(IMFAttributes_SetGUID(attrs,&MF_TRANSCODE_CONTAINERTYPE,&MFTranscodeContainerType_MPEG4));
@@ -487,6 +589,14 @@ static HRESULT encode(WdEncode *task,WdComparison *pair)
     WD_TRY(configure_video(&p));
     WD_TRY(configure_audio(&p));
     WD_TRY(IMFSinkWriter_BeginWriting(p.writer));
+    if (timing.delay && (p.sample_rate==44100 || p.sample_rate==48000)) {
+        int64_t end=task->source.duration+WD_SECOND;
+        if (end>3600*WD_SECOND) end=3600*WD_SECOND;
+        if (timing.end && timing.end<=task->source.duration+WD_MS_100NS &&
+            task->source.duration-timing.end<=WD_SECOND/3) end=timing.end;
+        p.limit=(UINT)((end*p.sample_rate+WD_SECOND/2)/WD_SECOND);
+        WD_TRY(write_silence(&p,AAC_BLOCK));
+    }
     WD_TRY(iterate(&p));
 cleanup:
     WD_RELEASE_COM(p.writer);

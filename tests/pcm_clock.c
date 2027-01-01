@@ -53,32 +53,86 @@ static int match(const int16_t *wave,const Stream *s,double *score)
 #define OK(call) do { HRESULT result=(call); if (result!=S_OK) { \
     fprintf(stderr,"pcm:%d %s: %08lx\n",__LINE__,#call,(DWORD)result);goto done; } } while (0)
 
-static bool check(HANDLE file,int rate,bool gap,bool edited)
+static bool decoder_view(HANDLE file)
+{
+    unsigned char header[WD_MKV_PREFIX],readback[WD_MKV_PREFIX];
+    LARGE_INTEGER size;
+    DWORD got=0;
+    if (!GetFileSizeEx(file,&size) || size.QuadPart<=0 ||
+        !ReadFile(file,header,sizeof(header),&got,nullptr) ||
+        !SetFilePointerEx(file,(LARGE_INTEGER){},nullptr,FILE_BEGIN)) return false;
+    WdMkvAudio expected=wd_mkv_audio(header,got,(uint64_t)size.QuadPart);
+    if (!expected.delay) return false;
+    IMFByteStream *stream=nullptr;
+    bool ok=false;
+    WdMkvAudio actual;
+    OK(wd_stream_pcm(file,&stream,&actual));
+    if (expected.delay!=actual.delay || expected.skip_at!=actual.skip_at) goto done;
+    if (actual.skip_at) {
+        size_t at=actual.skip_at;
+        if (at+2>=got || !(header[at] || header[at+1])) goto done;
+        header[at]=header[at+1]=0;
+        // Test seeking to the second byte first, then reading across the
+        // pre-skip field in separate calls, with a byte on either side.
+        OK(IMFByteStream_SetCurrentPosition(stream,at+1));
+        ULONG n=0;
+        OK(IMFByteStream_Read(stream,readback,1,&n));
+        if (n!=1 || readback[0]) goto done;
+        OK(IMFByteStream_SetCurrentPosition(stream,at-1));
+        for (size_t i=at-1;i<=at+2;i++) {
+            OK(IMFByteStream_Read(stream,readback,1,&n));
+            if (n!=1 || readback[0]!=header[i]) goto done;
+        }
+    }
+    OK(IMFByteStream_SetCurrentPosition(stream,0));
+    ULONG n=0;
+    OK(IMFByteStream_Read(stream,readback,got,&n));
+    ok=n==got && !memcmp(header,readback,got);
+done:
+    WD_RELEASE_COM(stream);
+    return ok;
+}
+
+static bool check(HANDLE file,int rate,bool gap,bool edited,bool webm,bool converted)
 {
     bool ok=false;
     Stream s={};
     WdChannel channel={};
     WdAudio audio={.shared=&channel,.requested=100};
     int16_t *wave=reference(rate);
+    if (webm && !decoder_view(file)) goto done;
     OK(decoder(&s,file));
     if (!wave || s.rate!=(unsigned)rate || !s.channels || s.channels>2) goto done;
     s.frames=s.rate*BLOCK_MS/1000;
     s.block=calloc(s.frames*s.channels,sizeof(*s.block));
     if (!s.block) goto done;
-    if (edited) {
-        if (s.edit.skip!=1024 || s.edit.duration!=s.rate*SECONDS) goto done;
+    if (edited || webm || converted) {
+        if ((edited || converted) && (s.edit.skip!=1024 || s.edit.duration!=s.rate*SECONDS)) goto done;
+        if (webm && !s.timeline.delay) goto done;
         // Check the first block without seeking. Keep reading through the
         // full recording, including the final partial AAC packet.
         double weakest=1;
         for (int ms=0;ms<SECONDS*1000;ms+=BLOCK_MS) {
             OK(mix(&s,&audio,s.frames,ms*WD_MS_100NS));
+            if (!ms && (webm || converted)) {
+                // Whole-block correlation can conceal an incorrectly
+                // trimmed first Opus packet. Check its first 10 ms too.
+                Stream first=s;
+                first.frames=rate/100;
+                double head=correlation(wave,&first,1);
+                printf("First 10 ms correlation %.3f\n",head);
+                if (head<.90) goto done;
+            }
             double quality=correlation(wave+ms*rate/1000,&s,1);
             if (quality<weakest) weakest=quality;
         }
-        OK(mix(&s,&audio,s.frames,SECONDS*WD_SECOND));
-        for (unsigned j=0;j<s.frames*s.channels;j++) if (s.block[j]) goto done;
-        printf("AAC continuous, %u samples per channel, min correlation %.3f, zero padding after edit\n",
-               SECONDS*s.rate,weakest);
+        if (edited || converted) {
+            OK(mix(&s,&audio,s.frames,SECONDS*WD_SECOND));
+            for (unsigned j=0;j<s.frames*s.channels;j++) if (s.block[j]) goto done;
+        }
+        printf("%s continuous, %u samples per channel, min correlation %.3f%s\n",
+               edited ? "AAC" : webm ? "WebM" : "WebM -> AAC",SECONDS*s.rate,weakest,
+               edited || converted ? ", zero padding after edit" : "");
         if (weakest<.90) goto done;
     }
     if (gap) {
@@ -125,6 +179,28 @@ static bool check(HANDLE file,int rate,bool gap,bool edited)
     printf("  %u zero samples, longest run %u, %u samples examined\n",zeros,longest,CHECKS*s.frames);
     ok=weakest>=.85 && low>=-30 && high<=30 && high-low<=1 && longest<4;
     if (edited) ok=ok && weakest>=.95 && low==0 && high==0;
+    if (webm) ok=ok && weakest>=.95 && low>=-1.0 && high<=1.0;
+    if (converted) ok=ok && weakest>=.95 && low==0 && high==0;
+    if (!ok) goto done;
+    // Simulate a delayed first read after uncovering. The next 20 ms
+    // are already queued, so skip forward once, without restarting an
+    // expensive read from the beginning of the cluster.
+    ok=false;
+    OK(seek(&s,1300*WD_MS_100NS));
+    OK(mix(&s,&audio,s.frames,1300*WD_MS_100NS));
+    int64_t next=s.timeline.next;
+    OK(align_audio(&s,100,100,2120*WD_MS_100NS,s.rate/50));
+    if (!s.timeline.running || s.timeline.next!=next || s.cursor!=2140*rate/1000) goto done;
+    OK(mix(&s,&audio,s.frames,2140*WD_MS_100NS));
+    double fit;
+    int delta=match(wave+2140*rate/1000,&s,&fit);
+    if (fit<.90 || abs(delta)>rate/1000 || ((converted || edited) && delta)) goto done;
+    OK(align_audio(&s,100,200,2120*WD_MS_100NS,s.rate/50));
+    if (s.timeline.running || s.cursor!=2140*rate/1000) goto done;
+    OK(mix(&s,&audio,s.frames,2140*WD_MS_100NS));
+    delta=match(wave+2140*rate/1000,&s,&fit);
+    ok=fit>=.90 && abs(delta)<=rate/1000 && (!(converted || edited) || !delta);
+    if (ok) puts("Late seek, output padding and new loop origin OK");
 done:
     close_stream(&s);
     free(wave);
@@ -186,7 +262,9 @@ int wmain(int argc,WCHAR **argv)
     }
     bool gap=!wcscmp(argv[1],L"--gap");
     bool edited=!wcscmp(argv[1],L"--aac-edit");
-    if (!gap && !edited && wcscmp(argv[1],L"--check")) return 2;
+    bool webm=!wcscmp(argv[1],L"--webm");
+    bool converted=!wcscmp(argv[1],L"--webm-copy");
+    if (!gap && !edited && !webm && !converted && wcscmp(argv[1],L"--check")) return 2;
     wd_initialize();
     if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 3;
     bool ok=false;
@@ -194,7 +272,7 @@ int wmain(int argc,WCHAR **argv)
         HANDLE file=CreateFileW(argv[3],GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,
                                 nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
         if (file!=INVALID_HANDLE_VALUE) {
-            ok=check(file,rate,gap,edited);
+            ok=check(file,rate,gap,edited,webm,converted);
             CloseHandle(file);
         }
         MFShutdown();

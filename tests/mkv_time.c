@@ -98,6 +98,37 @@ static int64_t get(Buffer *b)
     return wd_mkv_video_time(b->data,b->n,b->n,MOVIE);
 }
 
+static void delay_track(Buffer *b,const char *codec,uint64_t ns,unsigned variant)
+{
+    *b=(Buffer){};
+    close_element(b,open_element(b,0x1a45dfa3));
+    b->start=open_element(b,0x18538067);
+    b->tracks=open_element(b,0x1654ae6b);
+    entry(b,1,1);
+    size_t audio=open_element(b,0xae);
+    if (variant==8) number(b,0xbf,0,4);
+    number(b,0x83,2,1);
+    number(b,0x73c5,2,1);
+    string(b,0x86,codec,false);
+    if (variant!=4) {
+        size_t private=open_element(b,0x63a2);
+        put(b,UINT64_C(0x4f70757348656164),8); // OpusHead
+        put(b,1,1);
+        put(b,variant==5 ? 7 : 2,1);
+        put(b,variant==6 ? 0x3701 : 0x3801,2);
+        put(b,0,6);
+        put(b,variant==7 ? 1 : 0,1);
+        close_element(b,private);
+    }
+    if (variant!=1) number(b,0x56aa,ns,8);
+    if (variant==2) number(b,0x56aa,ns,4);
+    close_element(b,audio);
+    if (variant==3) entry(b,2,3);
+    close_element(b,b->tracks);
+    close_element(b,open_element(b,0x1f43b675));
+    close_element(b,b->start);
+}
+
 #ifdef _WIN32
 int wmain(void)
 #else
@@ -142,6 +173,24 @@ int main(void)
     }
     make(&b,"00:00:01.001000051",false,0);
     CHECK(get(&b)==SECOND+10001);
+    for (unsigned i=0;i<9;i++) {
+        delay_track(&b,"A_OPUS",6500000,i);
+        WdMkvAudio audio=wd_mkv_audio(b.data,b.n,b.n);
+        CHECK(audio.delay==(i ? 0 : 65000));
+        if (!i) {
+            CHECK(audio.skip_at && audio.skip_at+1<b.n);
+            CHECK(b.data[audio.skip_at]==0x38 && b.data[audio.skip_at+1]==1);
+        } else CHECK(!audio.skip_at);
+        for (size_t j=0;j<b.n;j++) CHECK(!wd_mkv_audio(b.data,j,b.n).delay);
+    }
+    delay_track(&b,"A_VORBIS",2666667,0);
+    CHECK(wd_mkv_audio(b.data,b.n,b.n).delay==26667);
+    CHECK(!wd_mkv_audio(b.data,b.n,b.n).skip_at);
+    CHECK(get(&b)==MOVIE);
+    delay_track(&b,"A_OPUS",UINT64_MAX,0);
+    CHECK(!wd_mkv_audio(b.data,b.n,b.n).delay);
+    delay_track(&b,"A_AAC",6500000,0);
+    CHECK(!wd_mkv_audio(b.data,b.n,b.n).delay);
     puts("Matroska track selection, padding, precision, truncation and bounded metadata OK");
     return 0;
 }

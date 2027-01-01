@@ -73,7 +73,9 @@ static HRESULT decoder(Stream *s,HANDLE file)
     IMFMediaType *native=nullptr,*type=nullptr,*actual=nullptr;
     GUID guid;
     UINT32 bits;
-    WD_TRY(wd_stream(copy,&bytes,nullptr));
+    WdMkvAudio timing;
+    WD_TRY(wd_stream_pcm(copy,&bytes,&timing));
+    s->timeline.delay=timing.delay;
     WD_TRY(MFCreateSourceReaderFromByteStream(bytes,nullptr,&s->reader));
     WD_TRY(IMFSourceReader_SetStreamSelection(s->reader,MF_SOURCE_READER_ALL_STREAMS,FALSE));
     hr=IMFSourceReader_GetNativeMediaType(s->reader,track,0,&native);
@@ -201,15 +203,24 @@ static HRESULT mix(Stream *s,WdAudio *a,UINT frames,int64_t heard_at)
 {
     int16_t *dest=s->block;
     UINT left=frames;
-    int attempts=0;
+    unsigned attempts=0,blanks=0,decoded=0;
     uint64_t envelope=(uint64_t)InterlockedCompareExchange64(&a->shared->envelope,0,0);
     if (!envelope && a->shared->gain!=WD_UNITY) InterlockedExchange(&a->shared->gain,WD_UNITY);
     while (left && !a->stopping && a->requested) {
         if (!s->available && !s->end) {
-            if (++attempts>256) return MF_E_INVALIDMEDIATYPE;
+            // Seeking may land at the preceding cluster. At 2.5 ms per
+            // Opus packet a valid two-second pre-roll needs 800 reads.
+            // Allow up to six seconds of useful short packets, with
+            // separate limits for empty reads and total work.
+            if (++attempts>256 && (attempts>2560 || decoded>6*s->rate+frames || !s->timeline.delay))
+                return MF_E_INVALIDMEDIATYPE;
             HRESULT hr=read_sample(s);
             if (FAILED(hr)) return hr;
-            if (hr==S_FALSE) continue;
+            if (hr==S_FALSE) {
+                if (++blanks>256) return MF_E_INVALIDMEDIATYPE;
+                continue;
+            }
+            decoded+=s->available;
         }
         UINT n=left;
         if (!s->available || s->at>s->cursor+1) {
@@ -244,6 +255,25 @@ static HRESULT mix(Stream *s,WdAudio *a,UINT frames,int64_t heard_at)
     return left ? S_FALSE : S_OK;
 }
 
+static HRESULT align_audio(Stream *s,int64_t previous,int64_t origin,int64_t offset,UINT32 padding)
+{
+    int64_t target=ticks_to_frames(offset,s->rate)+padding;
+    int64_t lag=target-s->cursor;
+    if (previous==origin && llabs(lag)<=s->rate/8) return S_OK;
+    // A slow seek can return to the same early cluster over and over.
+    // For a small forward correction, consume only the remaining packets
+    // from our current decoder. A changed origin or a backwards jump
+    // still requires a real seek, even if the offset is almost unchanged.
+    bool forward=previous==origin && lag>0 && lag<=2*s->rate;
+    if (!forward && (previous || offset>WD_SECOND/4)) {
+        HRESULT hr=seek(s,offset);
+        if (FAILED(hr)) return hr;
+    }
+    // The next sample in the queue is heard after the current padding.
+    s->cursor=target;
+    return S_OK;
+}
+
 static HRESULT render(Stream *s,WdAudio *a)
 {
     HRESULT hr=decoder(s,a->source);
@@ -252,6 +282,7 @@ static HRESULT render(Stream *s,WdAudio *a)
     hr=output(s,a->ready);
     if (FAILED(hr)) return hr;
     int64_t last=0;
+    unsigned stale=0;
     HANDLE events[]={a->change,a->ready};
     while (!a->stopping && a->requested) {
         UINT32 padding;
@@ -261,18 +292,22 @@ static HRESULT render(Stream *s,WdAudio *a)
         int64_t origin=InterlockedCompareExchange64(&a->origin,0,0);
         int64_t offset=wd_clock()-origin;
         if (offset<0) offset=0;
-        if (last!=origin || llabs(s->cursor-(ticks_to_frames(offset,s->rate)+padding))>s->rate/8) {
-            if (last || offset>WD_SECOND/4) {
-                hr=seek(s,offset);
-                if (FAILED(hr)) return hr;
-            } else s->cursor=ticks_to_frames(offset,s->rate);
-            last=origin;
-        }
+        hr=align_audio(s,last,origin,offset,padding);
+        if (FAILED(hr)) return hr;
+        last=origin;
         UINT32 frames=s->frames-padding;
         if (frames) {
             hr=mix(s,a,frames,wd_clock()+padding*WD_SECOND/s->rate);
             if (FAILED(hr)) return hr;
             if (hr==S_FALSE || a->stopping || !a->requested) return S_OK;
+            // Seeking or looping while mix() was reading invalidates the
+            // entire buffer. Never queue that sound on the new timeline.
+            if (origin!=InterlockedCompareExchange64(&a->origin,0,0)) continue;
+            if (stale<2 && ticks_to_frames(wd_clock()-origin,s->rate)>s->cursor+s->rate/8) {
+                ++stale;
+                continue;
+            }
+            stale=0;
             BYTE *out=nullptr;
             hr=IAudioRenderClient_GetBuffer(s->render,frames,&out);
             if (FAILED(hr)) return hr;
