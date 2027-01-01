@@ -11,7 +11,7 @@
 static Slot *const s=&app.slots[0];
 static uint64_t origin;
 static int64_t ids[2];
-static bool short_loop,windows;
+static bool short_loop,windows,past_end;
 
 static int64_t import(const WCHAR *path)
 {
@@ -163,7 +163,19 @@ static bool cover(int hide,int show,int row,int start,bool overlap,bool resident
     int incoming=start+10000-(int)app.prefs.fade_ms;
     if (overlap) CHECK(check_picture(&s->stage,1-row,incoming,true));
     Sleep(180);
+    if (past_end && overlap && !start) until(10100);
     wd_refresh();
+    if (overlap && s->saved.id==ids[1-row]) {
+        // A slow cold start can put the second measurement past the end
+        // of the transition. Verify that only the correct successor remains.
+        CHECK(wd_clock_ms()>=origin+start+10000);
+        CHECK(!s->early && !s->blend.started);
+        CHECK(check_picture(&s->player,1-row,incoming,false));
+        CHECK(s->player.shared->state==WD_PLAYING && s->player.shared->opacity==255);
+        puts("Later measurement: transition completed, successor at full opacity");
+        ok=true;
+        goto done;
+    }
     CHECK(check_picture(&s->player,row,start,false));
     if (overlap) {
         CHECK(check_picture(&s->stage,1-row,incoming,false));
@@ -184,6 +196,8 @@ int wmain(int argc,WCHAR **argv)
     if (argc==3 && !wcscmp(argv[1],L"--panels")) return wd_clock_panels(argv[2]);
     windows=argc>3 && !wcscmp(argv[argc-1],L"--windows");
     if (windows) --argc;
+    past_end=argc>3 && !wcscmp(argv[argc-1],L"--past-end");
+    if (past_end) --argc;
     bool stalls=argc>3 && !wcscmp(argv[argc-1],L"--stall");
     if (stalls) --argc;
     short_loop=argc==4 && !wcscmp(argv[3],L"--short-loop");
@@ -219,6 +233,12 @@ int wmain(int argc,WCHAR **argv)
     uint64_t first=picture(&s->player,true);
     CHECK((uint16_t)first==1);
     origin=first>>16;
+    if (past_end) {
+        CHECK(cover(1400,short_loop ? 7610 : 8180,0,0,true,false));
+        CHECK(s->saved.id==ids[1] && !s->early && !s->blend.started);
+        result=0;
+        goto done;
+    }
     if (stalls) {
         until(400);
         CHECK(stall(380,false));

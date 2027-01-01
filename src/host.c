@@ -198,6 +198,10 @@ static HRESULT opacity(Host *p,DWORD *delay)
 
 static void count_frame(Host *p,unsigned mask)
 {
+#ifdef WD_VIDEO_HOST
+    if (p->timings && (!p->shown || p->seeking))
+        InterlockedExchange64(&p->timings->first_shown_ms,(int64_t)wd_clock_ms());
+#endif
 #ifdef WD_CLOCK_TEST
     wd_clock_publish(p->timings,!p->shown || p->seeking);
 #endif

@@ -99,18 +99,27 @@ static bool seek_latency(int64_t id,unsigned rounds)
             s->hidden_length<200) return false;
         Sleep(40);
         // Use the entire clip, including non-keyframes and loop boundaries.
-        uint64_t wanted=(73+1637u*i)%(s->hidden_length-90);
+        uint64_t length=s->hidden_length,wanted=(73+1637u*i)%(length-90);
         s->hidden.elapsed=s->hidden_length*2+wanted-(s->hidden_position%s->hidden_length);
-        s->hidden.since=wd_clock_ms();
+        uint64_t revealed=s->hidden.since=wd_clock_ms();
         int64_t begin=wd_clock();
         hide(false);
         if (!wait_for(id,false)) return false;
         samples[i]=(wd_clock()-begin)/10;
         if (GetProcessId(s->player.process)==old) kept++;
         int64_t position=first(&s->player);
-        int64_t error=llabs(position-(int64_t)wanted);
+        // The playhead advances during the seek. Compare the first
+        // presented frame to its actual presentation time, including wraps.
+        WdTimings *t=(WdTimings *)(s->player.shared+1);
+        uint64_t shown=(uint64_t)InterlockedCompareExchange64(&t->first_shown_ms,0,0);
+        if (shown<revealed || shown>wd_clock_ms() || position<0 || (uint64_t)position>=length)
+            return false;
+        int64_t target=(int64_t)((wanted+shown-revealed)%length);
+        int64_t error=llabs(position-target);
+        if ((uint64_t)error>length/2) error=(int64_t)length-error;
         if (error>90) {
-            fprintf(stderr,"seek %u wanted %llu got %lld\n",i,(unsigned long long)wanted,position);
+            fprintf(stderr,"seek %u at %llu + %llu ms, expected %lld got %lld\n",i,
+                    (unsigned long long)wanted,(unsigned long long)(shown-revealed),target,position);
             return false;
         }
         if (error>worst) worst=error;
