@@ -157,6 +157,12 @@ static bool drive_file(const WCHAR *path)
 // Use the final path and file ID from the same open handle used by the decoder.
 HANDLE wd_open_source(const WCHAR *path, WdStamp *out, WCHAR *normal)
 {
+    return wd_try_source(path,out,normal,nullptr);
+}
+
+HANDLE wd_try_source(const WCHAR *path, WdStamp *out, WCHAR *normal, bool *busy)
+{
+    if (busy) *busy=false;
     if (!path || !out) return INVALID_HANDLE_VALUE;
     if (!wcsncmp(path, L"\\\\?\\", 4)) path += 4;
     if (!drive_file(path) || wcslen(path) + 5 > WD_PATH) return INVALID_HANDLE_VALUE;
@@ -166,6 +172,10 @@ HANDLE wd_open_source(const WCHAR *path, WdStamp *out, WCHAR *normal)
     wcscpy(full+4,path);
     HANDLE file = CreateFileW(full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file==INVALID_HANDLE_VALUE && busy) {
+        DWORD error=GetLastError();
+        *busy=error==ERROR_SHARING_VIOLATION || error==ERROR_LOCK_VIOLATION;
+    }
     if (file != INVALID_HANDLE_VALUE) {
         FILE_ID_INFO id;
         BY_HANDLE_FILE_INFORMATION info;

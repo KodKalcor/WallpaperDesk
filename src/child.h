@@ -1,7 +1,7 @@
 #pragma once
 #include "image.h"
 
-enum { WD_CHANNEL_VERSION=0x5744000f, WD_READY_MS=12000 };
+enum { WD_CHANNEL_VERSION=0x57440010, WD_READY_MS=12000 };
 typedef enum { WD_MODE_DESKTOP, WD_MODE_PROBE, WD_MODE_TEST, WD_MODE_PREVIEW } WdHostMode;
 typedef enum { WD_STAGE, WD_SHOW, WD_FREEZE, WD_STOP } WdControl;
 typedef enum { WD_LOADING, WD_PREPARED, WD_PLAYING, WD_FROZEN, WD_SEEKING, WD_FAILED, WD_FINISHED } WdState;
@@ -86,6 +86,7 @@ typedef struct {
 
 typedef struct {
     uint32_t intervals[252], loops;
+    volatile LONG open_waits;
     int64_t previous, epoch, longest, longest_loop;
     WdFrameTrace slowest[8];
     uint32_t reader_late, dispatch_late, timer_late, submit_slow, blit_slow, swap_slow, rebased, expired;

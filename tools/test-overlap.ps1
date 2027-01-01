@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [string]$Build='out\x64',
-    [ValidateRange(4,100000)][int]$Transitions=40
+    [ValidateRange(4,100000)][int]$Transitions=40,
+    [switch]$BlockPhoto
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
@@ -17,7 +18,8 @@ try {
             -threads 2 -g 48 -sc_threshold 0 '-c:a' aac "motion-$fps.mp4"
         if ($LASTEXITCODE) {throw 'Failed to prepare silent video'}
     }
-    & $program --overlap $Transitions "$root/examples/Горное озеро.png" "$root/examples/Морской ветер.png" `
+    $scenario=if ($BlockPhoto) {'--locked-photo'} else {'--overlap'}
+    & $program $scenario $Transitions "$root/examples/Горное озеро.png" "$root/examples/Морской ветер.png" `
         motion-24.mp4 motion-30.mp4 | Tee-Object -FilePath "$dir/measurements.txt"
     if ($LASTEXITCODE) {throw "Transition test failed ($LASTEXITCODE)"}
 } finally {

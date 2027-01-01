@@ -10,8 +10,9 @@ HRESULT wd_source_file(WdSource *s, HANDLE *file)
     WdStamp stamp;
     *file = INVALID_HANDLE_VALUE;
     if (!wd_file_kind(s->path, &kind)) return WD_E_FORMAT;
-    *file = wd_open_source(s->path, &stamp, s->id ? nullptr : s->path);
-    if (*file == INVALID_HANDLE_VALUE) return WD_E_MOVED;
+    bool busy;
+    *file = wd_try_source(s->path, &stamp, s->id ? nullptr : s->path, &busy);
+    if (*file == INVALID_HANDLE_VALUE) return busy ? WD_E_BUSY : WD_E_MOVED;
     HRESULT hr = S_OK;
     if (s->id && (kind != s->kind || memcmp(&s->stamp, &stamp, sizeof(stamp)))) hr = WD_E_MOVED;
     else if (!stamp.bytes) hr = WD_E_FORMAT;

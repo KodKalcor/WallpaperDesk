@@ -64,6 +64,7 @@ const WCHAR *wd_basename(const WCHAR *path);
 const WCHAR *wd_file_label(const WCHAR *path);
 bool wd_file_kind(const WCHAR *path, WdKind *out);
 HANDLE wd_open_source(const WCHAR *path, WdStamp *out, WCHAR *normal);
+HANDLE wd_try_source(const WCHAR *path, WdStamp *out, WCHAR *normal, bool *busy);
 bool wd_changed(const WdSource *src);
 int wd_outputs(WdOutput *out);
 WdRect wd_rect(RECT rect);

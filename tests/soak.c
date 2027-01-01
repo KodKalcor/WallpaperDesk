@@ -255,7 +255,7 @@ static void trace_overlap(const char *point,const WdScreen *s)
 
 // Two real decoders with silent audio, two stills, one spanning desktop.
 // Measure continuous playlist operation without repeated CLI process starts.
-static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
+static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped,HANDLE *gate)
 {
     WdPlaylist list={.info={.name=L"Stability",.count=4,.mode=WD_LOOP},
         .steps={{3,5,0,WD_COVER},{4,5,0,WD_CONTAIN},{1,5,0,WD_COVER},{2,5,0,WD_CONTAIN}}};
@@ -269,6 +269,14 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
     uint64_t epoch=GetTickCount64();
     int step=0;
     WdScreen initial={},last={};
+    // Keep the last few seconds in the harness only. A decoder can fail
+    // and be replaced by a later item before the first sampled opacity.
+    // The final status alone then reports success for the wrong item.
+    static struct {uint64_t time; WdScreen panel;} history[96];
+    size_t records=0;
+    bool blocked=*gate!=nullptr;
+    DWORD waiting=0;
+    uint64_t seen_at=0;
     unsigned samples=0;
     CHECK(wd_list_save(db,&list)==S_OK);
     CHECK(request((WdCommand){.op=WD_PREFS,.prefs=prefs}));
@@ -293,6 +301,26 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
             if (now-previous>gap) gap=now-previous;
             previous=now;
             const WdScreen *s=state.screen,*other=s+1;
+            size_t slot=records++%WD_LEN(history);
+            history[slot].time=now-epoch;
+            history[slot].panel=*s;
+            // Hold a private copy through the first attempted video-to-photo
+            // preload. The same waiting process must present the photo.
+            if (blocked && step==1 && s->asset.id==from && s->incoming_pid) {
+                CHECK(s->incoming==to);
+                if (!waiting) {
+                    waiting=s->incoming_pid;
+                    seen_at=now;
+                    CHECK(!s->incoming_frames && !s->incoming_prepare_ms);
+                }
+                CHECK(s->incoming_pid==waiting);
+                if (*gate && now-seen_at>=120) {
+                    CloseHandle(*gate);
+                    *gate=nullptr;
+                    printf("Released test photo after %llu ms, waiting PID %lu\n",
+                           (unsigned long long)(now-seen_at),waiting);
+                }
+            }
             if (sent+250<now || (s->asset.id!=from && s->asset.id!=to)) {
                 fprintf(stderr,"Step %d expected %lld -> %lld at %.3f s, largest gap %llu ms, "
                         "reply %llu ms, %u samples, ready %llu ms, current %lld remaining %llu ms, "
@@ -335,6 +363,7 @@ static bool dissolve(WdStore *db,int steps,Times *spans,Times *stopped)
         }
         CHECK(state.screen[0].asset.id==to && samples>=3 && initial.opacity<112 && last.opacity>145 &&
               state.screen[0].pid==initial.incoming_pid);
+        if (blocked && step==1) CHECK(!*gate && waiting==state.screen[0].pid);
         if (from>=3) {
             CHECK(last.frames>initial.frames);
             CHECK(last.audio_frames>initial.audio_frames);
@@ -378,15 +407,24 @@ cleanup:
         trace_overlap("last",&last);
     }
     trace_overlap("now",state.screen);
+    for (size_t j=records>WD_LEN(history) ? records-WD_LEN(history) : 0;j<records;j++) {
+        size_t slot=j%WD_LEN(history);
+        const WdScreen *s=&history[slot].panel;
+        fprintf(stderr,"at %llu left %llu step %u pending %lld prepared %llu ms ",
+                (unsigned long long)history[slot].time,(unsigned long long)s->remaining,s->position,
+                (long long)s->pending,(unsigned long long)s->incoming_prepare_ms);
+        trace_overlap("active",s);
+    }
     return false;
 }
 
 int wmain(int argc,WCHAR **argv)
 {
-    bool overlap=argc==7 && !wcscmp(argv[1],L"--overlap");
+    bool blocked=argc==7 && !wcscmp(argv[1],L"--locked-photo");
+    bool overlap=argc==7 && (blocked || !wcscmp(argv[1],L"--overlap"));
     if (argc!=6 && !overlap) {
         fputs("wd_soak_test SWITCHES SECONDS IMAGE1 IMAGE2 VIDEO\n"
-              "wd_soak_test --overlap STEPS IMAGE1 IMAGE2 SILENT1 SILENT2\n",stderr);
+              "wd_soak_test --overlap|--locked-photo STEPS IMAGE1 IMAGE2 SILENT1 SILENT2\n",stderr);
         return 2;
     }
     int steps=_wtoi(argv[overlap ? 2 : 1]),duration=overlap ? 0 : _wtoi(argv[2]);
@@ -396,6 +434,8 @@ int wmain(int argc,WCHAR **argv)
     if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 3;
     int result=1;
     WdStore *db=nullptr;
+    HANDLE gate=nullptr;
+    bool copied=false;
     WCHAR dir[WD_PATH],temp[WD_PATH],name[120];
     Usage first={},current={};
     Times pictures={.values=calloc(steps+2,sizeof(double))},video={.values=calloc(steps+2,sizeof(double))},
@@ -407,11 +447,20 @@ int wmain(int argc,WCHAR **argv)
     expected_outputs=overlap ? 2 : 1;
     CHECK(SetEnvironmentVariableW(L"WALLPAPERDESK_TEST_OUTPUTS",overlap ? L"2" : L"1"));
     CHECK((job=wd_job()) && (db=wd_store_open()));
-    for (int i=1;i<=(overlap ? 4 : 3);i++) CHECK(add(db,argv[2+i],i));
+    if (blocked) {
+        CHECK(wd_join(temp,WD_PATH,dir,L"locked.png") && CopyFileW(argv[3],temp,TRUE));
+        copied=true;
+        CHECK(SetFileAttributesW(temp,FILE_ATTRIBUTE_NORMAL));
+    }
+    for (int i=1;i<=(overlap ? 4 : 3);i++) CHECK(add(db,blocked && i==1 ? temp : argv[2+i],i));
+    if (blocked) {
+        gate=CreateFileW(temp,GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        CHECK(gate!=INVALID_HANDLE_VALUE);
+    }
     CHECK(wd_spawn(L"WallpaperDesk.exe",L"--tray",job,nullptr,0,&controller) && wait_for(0));
     if (overlap) {
         printf("Controller %lu, two hidden outputs, %d automatic transitions\n",state.pid,steps);
-        CHECK(dissolve(db,steps,&pictures,&stopped));
+        CHECK(dissolve(db,steps,&pictures,&stopped,&gate));
         CHECK(request((WdCommand){.op=WD_QUIT}) && WaitForSingleObject(controller,4000)==WAIT_OBJECT_0);
         result=0;
         goto cleanup;
@@ -454,6 +503,8 @@ cleanup:
     if (job) CloseHandle(job);
     if (controller) CloseHandle(controller);
     wd_store_close(db);
+    if (gate && gate!=INVALID_HANDLE_VALUE) CloseHandle(gate);
+    if (copied && !DeleteFileW(temp)) result=1;
     if (!result) {
         if (wd_data(temp,L"library.db")) DeleteFileW(temp);
         RemoveDirectoryW(dir);

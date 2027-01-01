@@ -428,6 +428,9 @@ static HRESULT run(Host *p,HANDLE file,int64_t started)
     InterlockedExchange64(&ch->first_us,(ready-started)/10);
     InterlockedExchange64(&ch->prepared_ms,ready/WD_MS_100NS);
     report(p,WD_PREPARED,S_OK);
+    // A command may have arrived while opening the file. The control
+    // word is authoritative even if the wait consumed its wake-up.
+    if ((ch->control&255)!=WD_STAGE) SetEvent(p->control);
 #ifdef WD_VIDEO_HOST
     if (ch->volume && (ch->control&255)==WD_STAGE)
         wd_audio_update(&p->audio,file,ch,p->status,0,WD_AUDIO_PREPARE);
@@ -605,6 +608,20 @@ static HRESULT play(Host *p,int64_t started)
         (unsigned)ch->gpu>WD_GPU_SPEED || (unsigned)ch->fit>=WD_FIT_COUNT || ch->source.path[WD_PATH-1]!=0) return E_INVALIDARG;
     HANDLE file;
     HRESULT hr=wd_source_file(&ch->source,&file);
+    // A thumbnailer or an editor may hold a file exclusively for a
+    // fraction of the preload window. Keep this one host, allow STOP
+    // throughout the wait and check the full file identity on every try.
+    // Scans, imports and UI previews must never pay this retry budget.
+    if (hr==WD_E_BUSY && (ch->mode==WD_MODE_DESKTOP || ch->mode==WD_MODE_TEST)) {
+        static const DWORD waits[]={10,20,40,80,120,160};
+        for (size_t i=0;i<WD_LEN(waits) && hr==WD_E_BUSY;i++) {
+            if (ch->mode==WD_MODE_TEST) InterlockedIncrement(&((WdTimings *)(ch+1))->open_waits);
+            DWORD result=WaitForSingleObject(p->control,waits[i]);
+            if (result==WAIT_FAILED) return E_FAIL;
+            if ((ch->control&255)==WD_STOP) return S_OK;
+            hr=wd_source_file(&ch->source,&file);
+        }
+    }
     if (FAILED(hr)) return hr;
     if (ch->mode==WD_MODE_PROBE) hr=load_probe(p,file);
     else hr=run(p,file,started);
