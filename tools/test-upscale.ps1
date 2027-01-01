@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([string]$Build='out\x64',[switch]$Uhd,[switch]$AudioMatrix)
+param([string]$Build='out\x64',[switch]$Uhd,[switch]$AudioMatrix,[switch]$SaveAs)
 
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
@@ -47,6 +47,14 @@ try {
         -colorspace bt709 -color_range tv -c:a aac $inputFile
     if ($LASTEXITCODE) {throw 'Cannot generate source'}
     $original=(Get-FileHash -LiteralPath $inputFile).Hash
+    if ($SaveAs) {
+        $gui=(Resolve-Path "$Build/wd_gui_test.exe").Path
+        Push-Location -LiteralPath $dir
+        try {
+            & $gui --save-as $inputFile
+            if ($LASTEXITCODE) {throw 'Save As or playlist UI failed'}
+        } finally {Pop-Location}
+    }
     $id=(Invoke-ScaleCommand add $inputFile).id
     $master=Invoke-ScaleCommand upscale $id 2x
     Test-ScaleVideo $master 1280 720 48 $true

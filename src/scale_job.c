@@ -17,23 +17,29 @@ static bool storage(const WCHAR *path)
     return a!=INVALID_FILE_ATTRIBUTES && (a&FILE_ATTRIBUTE_DIRECTORY) && !(a&FILE_ATTRIBUTE_REPARSE_POINT);
 }
 
-static bool cache_path(WdScaleWork *w,const WdSource *source)
+// The suggested name and the reusable copy always describe the same filter.
+void wd_scale_filename(WCHAR name[static WD_SCALE_NAME],const WCHAR *path,int width,int height,WdDetail detail)
 {
-    WCHAR *dir=calloc(WD_PATH,sizeof(*dir));
-    if (!dir) return false;
-    WCHAR key[144],name[218];
-    const WdStamp *stamp=&source->stamp;
-    unsigned long long id[2];
-    memcpy(id,stamp->id,sizeof(id));
-    swprintf(key,WD_LEN(key),L"v1-%llx-%llx-%llx-%llx-%llx-%u",stamp->volume,id[0],id[1],stamp->modified,
-             stamp->bytes,(unsigned)w->detail);
-    const WCHAR *base=wd_basename(source->path);
+    const WCHAR *base=wd_basename(path);
     const WCHAR *dot=wcsrchr(base,L'.');
     int n=dot && dot>base ? (int)(dot-base) : (int)wcslen(base);
     if (n>158) n=158;
     if (n>0 && base[n-1]>=0xd800 && base[n-1]<=0xdbff) n--;
     const WCHAR *quality[]={L"мягко",L"баланс",L"чётко"};
-    swprintf(name,WD_LEN(name),L"%.*ls · %d×%d · %ls.mp4",n,base,w->width,w->height,quality[w->detail]);
+    swprintf(name,WD_SCALE_NAME,L"%.*ls · %d×%d · %ls.mp4",n,base,width,height,quality[detail]);
+}
+
+static bool cache_path(WdScaleWork *w,const WdSource *source)
+{
+    WCHAR *dir=calloc(WD_PATH,sizeof(*dir));
+    if (!dir) return false;
+    WCHAR key[144],name[WD_SCALE_NAME];
+    const WdStamp *stamp=&source->stamp;
+    unsigned long long id[2];
+    memcpy(id,stamp->id,sizeof(id));
+    swprintf(key,WD_LEN(key),L"v1-%llx-%llx-%llx-%llx-%llx-%u",stamp->volume,id[0],id[1],stamp->modified,
+             stamp->bytes,(unsigned)w->detail);
+    wd_scale_filename(name,source->path,w->width,w->height,w->detail);
     bool ok=wd_data(dir,L"Upscaled") && storage(dir) && wd_join(dir,WD_PATH,dir,key) && storage(dir) &&
             wd_join(w->destination,WD_PATH,dir,name);
     free(dir);

@@ -1374,6 +1374,10 @@ static void scale_view(Library *ui,int bottom)
     wd_border(c,BOX(x,y,width,box),12,p.line,1);
     int bw=page->output ? 202 : page->thread ? 125 : 163;
     int bx=right-bw-pad,available=bx-x-pad-12;
+    bool replace=page->output && ui_lists_can_replace(ui);
+    bool save_as=valid && !large && !v->missing && !page->thread && !replace;
+    bool stack=save_as && width<726;
+    if (save_as && !stack) available-=165;
     if (page->thread) {
         LONG progress=InterlockedCompareExchange(&page->work->progress,0,0);
         LONG frames=InterlockedCompareExchange(&page->work->frames,0,0);
@@ -1392,7 +1396,6 @@ static void scale_view(Library *ui,int bottom)
         return;
     }
     bool cancelled=page->error==HRESULT_FROM_WIN32(ERROR_CANCELLED);
-    bool replace=page->output && ui_lists_can_replace(ui);
     const WCHAR *title=L"Создать отдельный MP4";
     const WCHAR *note=L"Исходный файл сохранится.";
     unsigned ink=p.ink;
@@ -1414,6 +1417,9 @@ static void scale_view(Library *ui,int bottom)
     } else if (FAILED(page->error)) {
         title=L"Копия не создана";
         note=page->error==HRESULT_FROM_WIN32(ERROR_DISK_FULL) ? L"Недостаточно места на диске." :
+             page->error==HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) ||
+             page->error==HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS) ? L"Имя занято. Выберите другое." :
+             page->error==E_INVALIDARG ? L"Выберите новый MP4 на локальном диске." :
              page->error==WD_E_TOO_BIG ? L"Уменьшите размер видео." : wd_error(page->error);
         ink=p.danger;
     } else {
@@ -1423,16 +1429,19 @@ static void scale_view(Library *ui,int bottom)
     }
     wd_text(c,BOX(x+pad,y+box/2-29,available,28),title,narrow ? 14 : 16,WD_BOLD,WD_LEFT,ink);
     wd_text(c,BOX(x+pad,y+box/2+3,available,25),note,13,WD_NORMAL,WD_LEFT,p.muted);
+    WdRect primary=stack ? BOX(bx,y+6,bw,38) : BOX(bx,y+box/2-21,bw,42);
     if (page->output) {
         if (replace && wd_find_item(ui,page->output)) {
             button(ui,UI_SCALE_USE,BOX(bx,y+6,bw,38),0,L"Использовать в шаге",true);
             button(ui,UI_SCALE_RESULT,BOX(bx,y+box-44,bw,38),0,L"Открыть в библиотеке",false);
         } else if (wd_find_item(ui,page->output))
-            button(ui,UI_SCALE_RESULT,BOX(bx,y+box/2-21,bw,42),0,L"Открыть в библиотеке",true);
-        else button(ui,UI_SCALE_START,BOX(bx,y+box/2-21,bw,42),0,L"Добавить в библиотеку",true);
+            button(ui,UI_SCALE_RESULT,primary,0,L"Открыть в библиотеке",true);
+        else button(ui,UI_SCALE_START,primary,0,L"Добавить в библиотеку",true);
     }
     else if (valid && !large && !v->missing)
-        button(ui,UI_SCALE_START,BOX(bx,y+box/2-21,bw,42),0,L"Создать копию",true);
+        button(ui,UI_SCALE_START,primary,0,L"Создать копию",true);
+    if (save_as) button(ui,UI_SCALE_SAVE_AS,stack ? BOX(bx,y+box-44,bw,38) : BOX(bx-165,y+box/2-21,155,42),
+                        0,page->output ? L"Новая копия…" : L"Сохранить как…",false);
 }
 
 static void footer(Library *ui,int top)

@@ -3,7 +3,7 @@
 #include "upscale.h"
 #include "compare.h"
 
-enum { WD_ENCODE_ABI=0x57445302 };
+enum { WD_ENCODE_ABI=0x57445302, WD_SCALE_NAME=218 };
 typedef struct {
     unsigned abi;
     WdSource source;
@@ -41,5 +41,6 @@ typedef struct {
 } WdScaleWork;
 
 HRESULT wd_scale_run(WdScaleWork *work,WdStore *db);
+void wd_scale_filename(WCHAR name[static WD_SCALE_NAME],const WCHAR *path,int width,int height,WdDetail detail);
 int wd_encode_worker(const WCHAR *argument);
 unsigned wd_scale_bitrate(int w,int h,int fps1000);

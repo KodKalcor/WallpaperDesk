@@ -124,9 +124,96 @@ static double cpu(HANDLE p)
             (((uint64_t)kernel.dwHighDateTime<<32)|kernel.dwLowDateTime))/1e4;
 }
 
+// The shell dialog can take focus, so run this optional test on a separate
+// desktop. It is never switched to the input desktop.
+static int dialog_desktop(const WCHAR *movie)
+{
+    WCHAR name[96],path[WD_PATH],args[WD_PATH];
+    swprintf(name,WD_LEN(name),L"WdSaveAs-%lu-%llu",GetCurrentProcessId(),GetTickCount64());
+    DWORD length=GetModuleFileNameW(nullptr,path,WD_LEN(path));
+    if (!length || length>=WD_LEN(path) || wcschr(movie,L'"') ||
+        swprintf(args,WD_LEN(args),L"gui --private %ls \"%ls\"",name,movie)<=0) return 1;
+    HDESK desk=CreateDesktopW(name,nullptr,nullptr,0,DESKTOP_CREATEWINDOW|DESKTOP_READOBJECTS|
+        DESKTOP_WRITEOBJECTS|DESKTOP_ENUMERATE|DESKTOP_HOOKCONTROL|DESKTOP_CREATEMENU,nullptr);
+    if (!desk) return 1;
+    DWORD result=1;
+    STARTUPINFOW start={.cb=sizeof(start),.lpDesktop=name};
+    PROCESS_INFORMATION process={};
+    if (CreateProcessW(path,args,nullptr,nullptr,TRUE,0,nullptr,nullptr,&start,&process)) {
+        CloseHandle(process.hThread);
+        if (WaitForSingleObject(process.hProcess,180000)==WAIT_OBJECT_0)
+            GetExitCodeProcess(process.hProcess,&result);
+        else TerminateProcess(process.hProcess,1);
+        CloseHandle(process.hProcess);
+    }
+    CloseDesktop(desk);
+    return (int)result;
+}
+
+static BOOL CALLBACK filename_edit(HWND w,LPARAM data)
+{
+    WCHAR cls[64],text[WD_TITLE];
+    if (GetClassNameW(w,cls,WD_LEN(cls)) && !_wcsicmp(cls,L"Edit") && IsWindowVisible(w) &&
+        SendMessageW(w,WM_GETTEXT,WD_LEN(text),(LPARAM)text)>0 &&
+        !wcscmp(text,L"Движение · 1280×720 · чётко.mp4")) {
+        *(HWND *)data=w;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static bool choose_movie(const WCHAR *action,const WCHAR *path)
+{
+    if (!trigger(action)) return false;
+    HWND dialog=modal(L"Создать новую копию видео"),field=nullptr;
+    if (!dialog) return false;
+    for (int i=0;i<200 && !field;i++) {
+        EnumChildWindows(dialog,filename_edit,(LPARAM)&field);
+        if (!field) Sleep(15);
+    }
+    if (!field) { fputs("Missing suggested output filename\n",stderr); return false; }
+    if (path && !SendMessageW(field,WM_SETTEXT,0,(LPARAM)path)) return false;
+    if (!PostMessageW(dialog,WM_COMMAND,path ? IDOK : IDCANCEL,0)) return false;
+    for (int i=0;i<500 && (IsWindow(dialog) || !IsWindowEnabled(window));i++) Sleep(15);
+    return !IsWindow(dialog) && IsWindowEnabled(window);
+}
+
+static bool custom_export(const WCHAR *dir,WdStore *db,const WdSource *cached)
+{
+    bool ok=false;
+    WdSource *result=calloc(1,sizeof(*result));
+    WCHAR path[WD_PATH],folder[WD_PATH];
+    CHECK(result && wd_join(folder,WD_PATH,dir,L"Мои видео") && CreateDirectoryW(folder,nullptr));
+    CHECK(wd_join(path,WD_PATH,folder,L"Свежая копия"));
+    CHECK(invoke(L"Движение") && invoke(L"Апскейл видео") && invoke(L"720p") && invoke(L"Чётко"));
+    CHECK(choose_movie(L"Сохранить как…",nullptr) && wait_button(L"Создать копию"));
+    CHECK(FAILED(wd_store_get(db,4,result)));
+    CHECK(choose_movie(L"Сохранить как…",cached->path));
+    // The modal dialog can disappear just before the library has switched
+    // the same button proxies into their running state. Observe both.
+    CHECK(wait_button(L"Отменить") && wait_button(L"Создать копию"));
+    CHECK(!wd_changed(cached) && FAILED(wd_store_get(db,4,result)));
+    CHECK(invoke(L"Создать копию") && wait_button(L"Новая копия…"));
+    CHECK(choose_movie(L"Новая копия…",nullptr) && wait_button(L"Открыть в библиотеке"));
+    CHECK(choose_movie(L"Новая копия…",path));
+    CHECK(wait_button(L"Отменить"));
+    CHECK(wd_join(path,WD_PATH,folder,L"Свежая копия.mp4"));
+    for (int i=0;i<1000 && !button(L"Открыть в библиотеке");i++) Sleep(25);
+    CHECK(invoke(L"Открыть в библиотеке") && wait_button(L"Свежая копия"));
+    CHECK(wd_store_get(db,4,result)==S_OK && !wcscmp(path,result->path) &&
+          result->width==1280 && result->height==720 && result->kind==WD_VIDEO);
+    CHECK(!wd_changed(cached) && !wd_changed(result) && DeleteFileW(path) && RemoveDirectoryW(folder));
+    CHECK(wd_store_get(db,2,result)==S_OK && !wd_changed(result));
+    puts("Save As dialog: suggested name, cancel, collision, cache and fresh MP4 OK");
+    ok=true;
+cleanup:
+    free(result);
+    return ok;
+}
+
 // Optional 640x360 movie. Exercise the real asynchronous encoder through
 // the same button proxies used by keyboard and screen-reader navigation.
-static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE job)
+static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE job,bool save_as)
 {
     bool ok=false;
     WdSource *src=calloc(1,sizeof(*src)),*out=calloc(1,sizeof(*out));
@@ -207,6 +294,7 @@ static bool scale_movie(const WCHAR *file,const WCHAR *dir,WdStore *db,HANDLE jo
     puts("A selected playlist step can use the copy and keeps schedule, duration, fit and newer edits");
     size_t n=wcslen(dir);
     CHECK(!wcsncmp(out->path,dir,n) && !wcsncmp(out->path+n,L"\\Upscaled\\v1-",13));
+    if (save_as) CHECK(custom_export(dir,db,out));
     CHECK(DeleteFileW(out->path));
     WCHAR *end=wcsrchr(out->path,L'\\');
     CHECK(end && end>out->path+n+12);
@@ -226,6 +314,15 @@ cleanup:
 
 int wmain(int argc,WCHAR **argv)
 {
+    if (argc==3 && !wcscmp(argv[1],L"--save-as")) return dialog_desktop(argv[2]);
+    bool save_as=argc==4 && !wcscmp(argv[1],L"--private");
+    if (save_as) {
+        WCHAR actual[96];
+        DWORD length;
+        if (!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()),UOI_NAME,
+                actual,sizeof(actual),&length) || wcsncmp(actual,L"WdSaveAs-",9) || wcscmp(actual,argv[2]))
+            return 1;
+    }
     wd_initialize();
     if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return 1;
     WCHAR dir[WD_PATH],temp[WD_PATH],name[120];
@@ -445,7 +542,7 @@ int wmain(int argc,WCHAR **argv)
     CHECK(invoke(L"Библиотека") && wait_button(L"Применить к группе"));
     CHECK(invoke(L"Снять обои с группы") && status(&snapshot,0,30,WD_AUTO));
     CHECK(!snapshot.screen[1].asset.id && !snapshot.screen[2].asset.id);
-    if (argc==2) CHECK(scale_movie(argv[1],dir,db,job));
+    if (save_as || argc==2) CHECK(scale_movie(argv[argc-1],dir,db,job,save_as));
     Sleep(200);
     double start_cpu=cpu(ui);
     Sleep(800);

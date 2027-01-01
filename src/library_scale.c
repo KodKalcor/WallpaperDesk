@@ -1,4 +1,5 @@
 #include "library.h"
+#include <commdlg.h>
 #include <stdlib.h>
 
 // This thread owns its SQLite connection and never accesses the window or
@@ -99,7 +100,37 @@ void ui_scale_open(Library *ui,WdItem *v)
     ui->focus=0;
 }
 
-static void start(Library *ui,bool preview)
+static bool choose_destination(Library *ui,WdScaleWork *work,const WdItem *source,int width,int height)
+{
+    WdStamp before=source->stamp;
+    wd_scale_filename(work->destination,source->path,width,height,work->detail);
+    OPENFILENAMEW dialog={
+        .lStructSize=sizeof(dialog),.hwndOwner=ui->window,
+        .lpstrTitle=L"Создать новую копию видео",.lpstrDefExt=L"mp4",
+        .lpstrFilter=L"Видео MPEG-4 (*.mp4)\0*.mp4\0",
+        .lpstrFile=work->destination,.nMaxFile=WD_PATH,
+        .Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_HIDEREADONLY|
+               OFN_DONTADDTORECENT|OFN_NOTESTFILECREATE
+    };
+    // Never ask the user to confirm an overwrite. The worker refuses an
+    // occupied name both before encoding and when publishing the new file.
+    if (!GetSaveFileNameW(&dialog)) {
+        if (CommDlgExtendedError()) ui_toast(ui,L"Не удалось выбрать место для копии.",true);
+        return false;
+    }
+    // The modal dialog pumps messages. The catalog can change underneath it.
+    ScalePanel *p=&ui->scale;
+    WdItem *v=wd_find_item(ui,work->source);
+    if (!p->visible || p->thread || p->comparing || p->source!=work->source ||
+        p->target!=work->target || p->detail!=work->detail) return false;
+    if (!v || v->missing || memcmp(&before,&v->stamp,sizeof(before))) {
+        ui_toast(ui,L"Видео изменилось. Выберите его заново.",true);
+        return false;
+    }
+    return true;
+}
+
+static void start(Library *ui,bool preview,bool save_as)
 {
     ScalePanel *p=&ui->scale;
     WdItem *v=wd_find_item(ui,p->source);
@@ -113,7 +144,17 @@ static void start(Library *ui,bool preview)
         }
         return;
     }
-    p->work=calloc(1,sizeof(*p->work));
+    WdScaleWork *work=calloc(1,sizeof(*work));
+    if (work) {
+        work->source=p->source;
+        work->target=p->target;
+        work->detail=p->detail;
+        if (save_as && !choose_destination(ui,work,v,w,h)) {
+            free(work);
+            return;
+        }
+    }
+    p->work=work;
     p->stopping=false;
     if (preview) {
         p->sample_error=S_OK;
@@ -130,12 +171,8 @@ static void start(Library *ui,bool preview)
         p->cached=false;
         p->error=S_OK;
     }
-    if (p->work) {
-        p->work->source=p->source;
-        p->work->target=p->target;
-        p->work->detail=p->detail;
+    if (p->work)
         p->thread=CreateThread(nullptr,0,render,p->work,0,nullptr);
-    }
     if (!p->thread) {
         HRESULT hr=p->work ? HRESULT_FROM_WIN32(GetLastError()) : E_OUTOFMEMORY;
         if (preview) {
@@ -168,6 +205,11 @@ void ui_scale_slide(Library *ui,int x)
 void ui_scale_key(Library *ui,WPARAM key)
 {
     ScalePanel *p=&ui->scale;
+    if (key=='S' && GetKeyState(VK_CONTROL)<0 && GetKeyState(VK_SHIFT)<0 &&
+        !p->comparing && wd_action(ui,UI_SCALE_SAVE_AS)) {
+        ui_activate(ui,UI_SCALE_SAVE_AS);
+        return;
+    }
     if (!p->comparing) return;
     if (key==VK_HOME || key==VK_END) divide(ui,key==VK_HOME ? 0 : 1000);
     if (key==VK_LEFT || key==VK_RIGHT) divide(ui,p->split+(key==VK_RIGHT ? 25 : -25));
@@ -211,15 +253,16 @@ void ui_scale_action(Library *ui,int id)
             p->comparing=true;
             ui->focus=0;
         }
-        start(ui,true);
+        start(ui,true,false);
     }
     else if (id>=UI_SCALE_FRAME && id<UI_SCALE_FRAME_END && p->comparing) {
         unsigned sample=15+35*(unsigned)(id-UI_SCALE_FRAME);
         if (p->sample==sample && p->images[0] && SUCCEEDED(p->sample_error)) return;
         p->sample=sample;
-        start(ui,true);
+        start(ui,true,false);
     }
-    else if (id==UI_SCALE_START && !p->comparing) start(ui,false);
+    else if ((id==UI_SCALE_START || id==UI_SCALE_SAVE_AS) && !p->comparing)
+        start(ui,false,id==UI_SCALE_SAVE_AS);
     else if (id==UI_SCALE_USE && p->output && !p->comparing) {
         if (ui_lists_use_copy(ui)) *p=(ScalePanel){};
         else ui_toast(ui,L"Шаг изменился или копия недоступна. Проверьте плейлист.",true);
@@ -250,7 +293,7 @@ void ui_scale_action(Library *ui,int id)
             p->detail=detail;
             p->output=0;
             p->error=S_OK;
-            if (p->comparing) start(ui,true);
+            if (p->comparing) start(ui,true,false);
         }
     }
 }
