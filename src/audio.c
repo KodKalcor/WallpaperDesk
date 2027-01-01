@@ -1,6 +1,7 @@
 #include "audio.h"
 #include "stream.h"
 #include "com.h"
+#include "pcm_clock.h"
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -26,6 +27,7 @@ typedef struct {
     int16_t *pcm,*block;
     UINT32 rate, channels, frames, available;
     int64_t at, cursor;
+    WdPcmClock timeline;
     bool end, started;
 } Stream;
 
@@ -141,6 +143,7 @@ static HRESULT read_sample(Stream *s)
     if (FAILED(hr)) return hr;
     if (flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED|
                MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED)) return MF_E_INVALIDMEDIATYPE;
+    if (flags&MF_SOURCE_READERF_STREAMTICK) s->timeline.running=false;
     if (flags&MF_SOURCE_READERF_ENDOFSTREAM) s->end=true;
     if (!s->sample) return S_FALSE;
     if (pts < -WD_SECOND || pts>3601*WD_SECOND) return MF_E_INVALID_TIMESTAMP;
@@ -153,7 +156,8 @@ static HRESULT read_sample(Stream *s)
     s->pcm=(int16_t *)data;
     if (!length || length%(s->channels*2) || length>1024*1024) return MF_E_INVALIDMEDIATYPE;
     s->available=length/(s->channels*2);
-    s->at=ticks_to_frames(pts,s->rate);
+    int64_t at=wd_pcm_packet(&s->timeline,s->sample,pts,s->rate,s->available);
+    s->at=ticks_to_frames(at,s->rate);
     return S_OK;
 }
 
@@ -161,6 +165,7 @@ static HRESULT seek(Stream *s,int64_t offset)
 {
     release_sample(s);
     s->end=false;
+    s->timeline.running=false;
     s->cursor=ticks_to_frames(offset,s->rate);
     PROPVARIANT position={.vt=VT_I8};
     position.hVal.QuadPart=offset;

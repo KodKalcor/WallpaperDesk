@@ -1,6 +1,7 @@
 #include "scale_job.h"
 #include "stream.h"
 #include "com.h"
+#include "pcm_clock.h"
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -21,6 +22,8 @@ typedef struct {
     int64_t origin;
     WdUpscale *filter;
     DWORD video,audio;
+    WdPcmClock timeline;
+    UINT sample_rate,channels;
     UINT width,height,x,y,rotation;
     UINT color[4];
     UINT64 rate;
@@ -182,6 +185,8 @@ static HRESULT configure_audio(Encoder *p)
     WD_TRY(IMFMediaType_GetUINT32(actual,&MF_MT_AUDIO_NUM_CHANNELS,&channels));
     WD_TRY(IMFMediaType_GetUINT32(actual,&MF_MT_AUDIO_BITS_PER_SAMPLE,&bits));
     WD_REQUIRE((channels==1 || channels==2) && bits==16 && rate>=8000 && rate<=96000,WD_E_MEDIA);
+    p->sample_rate=rate;
+    p->channels=channels;
     WD_TRY(MFCreateMediaType(&aac));
     WD_TRY(IMFMediaType_SetGUID(aac,&MF_MT_MAJOR_TYPE,&MFMediaType_Audio));
     WD_TRY(IMFMediaType_SetGUID(aac,&MF_MT_SUBTYPE,&MFAudioFormat_AAC));
@@ -296,6 +301,13 @@ static HRESULT iterate(Encoder *p)
             else { hr=WD_E_FORMAT; goto cleanup; }
         }
         if (index==v && (flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)) WD_TRY(layout(p));
+        if (index==a && (flags&(MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED|
+                               MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED))) {
+            // The AAC writer's input format is fixed for this export.
+            hr=WD_E_FORMAT;
+            goto cleanup;
+        }
+        if (index==a && (flags&MF_SOURCE_READERF_STREAMTICK)) p->timeline.running=false;
         if (sample) {
             if (index==v) {
                 // Some MP4 decoders expose the reordering delay of the
@@ -307,6 +319,18 @@ static HRESULT iterate(Encoder *p)
                 WD_TRY(frame(p,sample,pts));
                 last=pts;
             } else {
+                if (!p->task->passthrough) {
+                    // Correct PCM before encoding it to AAC. Native AAC
+                    // packets and their original timing pass through intact.
+                    DWORD bytes=0;
+                    WD_TRY(IMFSample_GetTotalLength(sample,&bytes));
+                    UINT stride=p->channels*sizeof(int16_t);
+                    WD_REQUIRE(stride && bytes && !(bytes%stride) && bytes<=1024*1024 &&
+                               pts>=-WD_SECOND && pts<=3602*WD_SECOND,WD_E_MEDIA);
+                    int64_t at=wd_pcm_packet(&p->timeline,sample,pts,p->sample_rate,bytes/stride);
+                    WD_TRY(IMFSample_SetSampleTime(sample,at));
+                    WD_TRY(IMFSample_SetSampleDuration(sample,p->timeline.next-at));
+                }
                 WD_TRY(IMFSinkWriter_WriteSample(p->writer,p->audio,sample));
                 audio_packets++;
             }
