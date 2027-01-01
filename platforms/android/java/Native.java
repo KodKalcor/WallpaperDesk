@@ -52,7 +52,11 @@ final class Native {
     static native void release(long graphics);
     static native int texture(long graphics, int slot);
     static native void discard(long graphics, int slot);
-    static native boolean present(long graphics, int slot, int weight);
+    static native boolean render(long graphics, int slot, int weight, boolean defer);
+    static native boolean swap(long graphics);
+    static boolean present(long graphics, int slot, int weight) {
+        return render(graphics, slot, weight, false);
+    }
     static native boolean photo(long graphics, int slot, Bitmap bitmap, int fit);
     static native int frame(long graphics, int slot, float[] transform, int width, int height,
                             int fit, int fps, long timestampNanos, boolean force);

@@ -206,7 +206,8 @@ static bool draw(Graphics *g,const Layer *l,int w,int h)
 
 // Both layers sample the original GPU textures. Weighted addition on a black
 // surface also fades the uncovered letterbox regions without a third pass.
-JNIEXPORT jboolean JNICALL ENTRY(present)(JNIEnv *env,jclass type,jlong handle,jint slot,jint weight)
+JNIEXPORT jboolean JNICALL ENTRY(render)(JNIEnv *env,jclass type,jlong handle,jint slot,jint weight,
+                                        jboolean defer)
 {
     (void)env; (void)type;
     Graphics *g=GRAPHICS;
@@ -230,7 +231,14 @@ JNIEXPORT jboolean JNICALL ENTRY(present)(JNIEnv *env,jclass type,jlong handle,j
         ok=ok && draw(g,&g->layer[1-slot],w,h);
         glDisable(GL_BLEND);
     }
-    return ok && eglSwapBuffers(g->display,g->surface);
+    return ok && (defer || eglSwapBuffers(g->display,g->surface));
+}
+
+JNIEXPORT jboolean JNICALL ENTRY(swap)(JNIEnv *env,jclass type,jlong handle)
+{
+    (void)env; (void)type;
+    Graphics *g=GRAPHICS;
+    return g && eglSwapBuffers(g->display,g->surface);
 }
 
 JNIEXPORT jboolean JNICALL ENTRY(photo)(JNIEnv *env,jclass type,jlong handle,jint slot,jobject bitmap,jint fit)

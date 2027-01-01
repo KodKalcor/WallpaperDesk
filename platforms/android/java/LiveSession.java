@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.ToIntFunction;
 
 // All MediaPlayer, SurfaceTexture and EGL calls run on the engine's looper.
 // Still images and missing duration metadata are read on a file worker.
@@ -33,6 +34,8 @@ final class LiveSession {
     private final boolean preview;
     private final AudioManager sound;
     private final PowerManager power;
+    private final ToIntFunction<MediaPlayer> readPosition;
+    private final Runnable afterDraw;
     private final float[] matrix = new float[16];
     private final Runnable advance = this::resume;
     private final Runnable unload = this::dropSurface;
@@ -44,7 +47,7 @@ final class LiveSession {
     private boolean dark;
     private Runnable unavailable;
     void onUnavailable(Runnable listener) { unavailable = listener; }
-    private long deck, graphics, nextFrame;
+    private long deck, graphics, nextFrame, nextRecovery;
     private Surface surface;
     private int index = -1, width, height, rate, weight = -1;
     private boolean visible, manual, accepted, shown, closed, granted;
@@ -62,9 +65,9 @@ final class LiveSession {
         final Runnable retry = this::retryResident;
         MediaPlayer player;
         SurfaceTexture texture;
-        int w, h, offset;
+        int w, h, offset, knownDuration;
         boolean loading, prepared, playing, seeking, ready, hasSound, rewind;
-        long offsetAt, seekStarted, textureStamp, updatedAt;
+        long offsetAt, seekStarted, textureStamp, updatedAt, lastSingle, previousGap;
         int seekCost;
         boolean corrected, queuedFrame, retained;
         volatile int generation;
@@ -221,9 +224,9 @@ final class LiveSession {
 
         boolean refresh() {
             if (!playing || !ready || texture == null || now() - updatedAt < 16) return true;
-            // A second decoder can block our looper while the first one
-            // keeps enqueueing buffers. Its player clock is not proof of
-            // which image is actually bound to the external GL texture.
+            // Media calls can block our looper while the codec keeps
+            // enqueueing buffers. Its player clock is not proof of which
+            // image is actually bound to the external GL texture.
             try { if (updateTexture(texture) >= 0) return true; }
             catch (RuntimeException ignored) {}
             failed(this);
@@ -241,8 +244,22 @@ final class LiveSession {
                 if (result < 0) failed(this);
                 else if (result == 1) {
                     if (!ready) available();
-                    else if (this == front && shown && weight < 0 && !Native.present(graphics, slot, 0))
-                        failed(this);
+                    else if (this == front && shown && weight < 0) {
+                        if (back == null && show.syncHidden && accepted && !manual) {
+                            long time = now(), gap = lastSingle > 0 ? time - lastSingle : 0;
+                            lastSingle = time;
+                            // A sparse video can legitimately have long
+                            // intervals. Only check an unexpected gap, and
+                            // only when a new frame is already available.
+                            boolean late = gap >= Math.max(250, previousGap * 3);
+                            previousGap = gap;
+                            if (late && time >= nextRecovery) {
+                                recover(time);
+                                return;
+                            }
+                        }
+                        if (!Native.present(graphics, slot, 0)) failed(this);
+                    }
                 }
             } catch (RuntimeException e) { failed(this); }
         }
@@ -257,9 +274,10 @@ final class LiveSession {
                 seekCost = (int)Math.min(120, Math.max(0, now() - seekStarted) / 2);
                 seekStarted = 0;
             }
-            // Keep the first decoded frame in its original external texture.
-            // Never play the incoming sound or advance its time in preroll.
-            if (!visible || (!rebuilding && (this == back || (back != null && !shown)))) pause();
+            // A manual hold and a cold start have no running playhead yet.
+            // Keep the first frame in its external texture while GL starts.
+            // Only a synchronized reveal counts this time as playback.
+            if (!visible || (!rebuilding && (this == back || !shown))) pause();
             if (this == back) Native.stage(deck, step.video, duration(), now(), !front.step.video);
             if (!active()) return;
             if (rebuilding && back != null && front.ready && back.ready) {
@@ -271,6 +289,7 @@ final class LiveSession {
         }
 
         void pause() {
+            lastSingle = previousGap = 0;
             work.removeCallbacks(retry);
             work.removeCallbacks(timeout);
             if (playing && player != null) {
@@ -286,13 +305,18 @@ final class LiveSession {
         }
 
         int duration() {
-            if (prepared) try { return Math.max(0, player.getDuration()); } catch (RuntimeException ignored) {}
-            return 0;
+            // These are local files. Avoid another synchronous IPC round
+            // trip on every clock correction for the same prepared source.
+            if (prepared && knownDuration == 0) {
+                try { knownDuration = Math.max(0, player.getDuration()); }
+                catch (RuntimeException ignored) {}
+            }
+            return knownDuration;
         }
 
         int position() {
             if (prepared && !seeking && !rewind) {
-                try { return Math.max(0, player.getCurrentPosition()); }
+                try { return loopPosition(readPosition.applyAsInt(player), knownDuration); }
                 catch (RuntimeException ignored) {}
             }
             return offset;
@@ -326,14 +350,22 @@ final class LiveSession {
             if (graphics != 0) Native.discard(graphics, slot);
             loading = prepared = seeking = playing = ready = hasSound = rewind = false;
             offsetAt = seekStarted = textureStamp = updatedAt = 0;
+            knownDuration = 0;
             corrected = queuedFrame = retained = false;
         }
     }
 
     LiveSession(Context application, Handler handler, boolean inPreview) {
+        this(application, handler, inPreview, MediaPlayer::getCurrentPosition, null);
+    }
+
+    LiveSession(Context application, Handler handler, boolean inPreview,
+                ToIntFunction<MediaPlayer> position, Runnable drawn) {
         context = application;
         work = handler;
         preview = inPreview;
+        readPosition = position;
+        afterDraw = drawn;
         sound = context.getSystemService(AudioManager.class);
         power = context.getSystemService(PowerManager.class);
         dark = nightMode(context);
@@ -345,6 +377,13 @@ final class LiveSession {
     }
 
     static long now() { return SystemClock.elapsedRealtime(); }
+
+    // At a loop boundary some players briefly report duration + a few
+    // milliseconds. Save a valid seek offset if the surface is lost here.
+    static int loopPosition(int reported, int duration) {
+        if (reported <= 0) return 0;
+        return duration > 0 && reported >= duration ? reported % duration : reported;
+    }
 
     void appearance(boolean darkNow) {
         if (closed || dark == darkNow) return;
@@ -407,6 +446,7 @@ final class LiveSession {
         show = snapshot;
         deck = show.createDeck();
         following = rebuilding = measuring = false;
+        nextRecovery = 0;
         measured = 0;
         lengths = new int[show.steps.size()];
         for (int i = 0; i < lengths.length; ++i) noteLength(i, show.steps.get(i).duration);
@@ -439,6 +479,8 @@ final class LiveSession {
 
     private void freeze() {
         if (deck == 0) return;
+        // A planned hold is not a missed dissolve callback.
+        nextFrame = 0;
         long time = now();
         Native.tick(deck, time, Show.local(), false, show.fadeMs);
         boolean count = accepted && !manual && show.syncHidden;
@@ -558,13 +600,11 @@ final class LiveSession {
     void resume() {
         work.removeCallbacks(advance);
         if (!active()) return;
+        rate = power.isPowerSaveMode() ? 15 : Show.RATES[show.rate];
         long sampledAt = 0;
         if (following) sampledAt = followTimeline(true);
-        else if (rebuilding && front != null && front.ready && (back == null || back.ready)) {
-            if (back != null && (!front.refresh() || !back.refresh())) return;
+        else if (rebuilding && front != null && front.ready && (back == null || back.ready))
             sampledAt = followTimeline(false);
-        }
-        rate = power.isPowerSaveMode() ? 15 : Show.RATES[show.rate];
         if (graphics == 0) graphics = Native.surface(surface);
         if (graphics == 0) {
             Log.w("WallpaperDesk", "EGL surface unavailable");
@@ -582,10 +622,35 @@ final class LiveSession {
             }
             return;
         }
-        rebuilding = false;
+        if (sampledAt != 0) {
+            // Read the latest queued buffers *after* all player queries,
+            // for a single video as well as both sides of a dissolve.
+            if (!front.refresh() || (back != null && !back.refresh())) return;
+            // A delayed IPC reply can also cross an entire scene boundary.
+            // Resample before the first swap. The shared resume state
+            // limits these passes even on permanently slow devices.
+            if (rebuilding && now() - sampledAt >= 16) {
+                work.post(advance);
+                return;
+            }
+        }
         if (!shown) {
-            if (!Native.present(graphics, front.slot, Math.max(0, weight))) { failed(front); return; }
+            if (!Native.render(graphics, front.slot, Math.max(0, weight), true)) { failed(front); return; }
+            if (afterDraw != null) afterDraw.run();
+            // A cold GL draw may compile a shader or wait for a buffer.
+            // Until swap this frame is private. Resample both players and
+            // the mix (even for two photos) if it expired while drawing.
+            // The final pass in wd_resume_step always commits.
+            if (rebuilding && sampledAt != 0 && now() - sampledAt >= 100) {
+                work.post(advance);
+                return;
+            }
+            if (!Native.swap(graphics)) { failed(front); return; }
             shown = true;
+            if (front.step.video && back == null && show.syncHidden) front.lastSingle = now();
+            // A fast first swap already displayed this blend interval.
+            if (sampledAt != 0 && weight >= 0 && back != null)
+                nextFrame = sampledAt + (1000 + rate / 2) / rate;
             if (!accepted) {
                 Native.ready(deck, front.step.video, front.duration(), now(), Show.local());
                 accepted = true;
@@ -593,6 +658,7 @@ final class LiveSession {
             // A lone photo never needs another swap while its surface survives.
             if (!front.step.video && show.steps.size() == 1) Native.discard(graphics, front.slot);
         }
+        rebuilding = false;
         measureNext();
         if (manual) {
             Native.tick(deck, now(), Show.local(), false, show.fadeMs);
@@ -631,10 +697,38 @@ final class LiveSession {
         back.load();
     }
 
+    // Let the same native clock used on reveal select the layers. Keep
+    // live players and seek only the one that is late. Yield once so the
+    // media queue drains and the held clock acquires an elapsed interval.
+    private void recover(long time) {
+        nextRecovery = time + 2000;
+        Native.tick(deck, time, Show.local(), false, show.fadeMs);
+        Native.hidden(deck, time, true);
+        front.corrected = false;
+        if (back != null) back.corrected = false;
+        shown = false;
+        rebuilding = true;
+        work.removeCallbacks(advance);
+        work.postDelayed(advance, 1);
+    }
+
     private void blend() {
         work.removeCallbacks(dissolve);
         if (!active() || !shown || back == null || !back.ready) return;
         long time = now();
+        int interval = (1000 + rate / 2) / rate;
+        if (weight >= 0 && nextFrame > 0 && time - nextFrame >= 250 && time >= nextRecovery &&
+                show.syncHidden && accepted && !manual && (front.playing || back.playing)) {
+            recover(time);
+            return;
+        }
+        if (weight >= 0 && time - nextFrame >= interval) {
+            // When the looper missed a whole interval, video callbacks can
+            // still be queued behind this very timer. Drain both textures
+            // before applying the current gain and opacity to the picture.
+            if (!front.refresh() || !back.refresh()) return;
+            time = now();
+        }
         int at = Native.weight(deck, time);
         if (at < 0) { schedule(); return; }
         boolean beginning = weight < 0;
@@ -648,7 +742,7 @@ final class LiveSession {
         if (granted) gain(true);
         if (at == UNITY || time >= nextFrame) {
             if (at > 0 && !Native.present(graphics, front.slot, at)) { failed(back); return; }
-            nextFrame = time + (1000 + rate / 2) / rate;
+            nextFrame = time + interval;
         }
         if (at == UNITY) {
             promote();

@@ -5,9 +5,11 @@ import android.content.res.AssetFileDescriptor;
 import android.graphics.PixelFormat;
 import android.media.Image;
 import android.media.ImageReader;
+import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Message;
 import android.os.SystemClock;
 import android.util.Log;
 import android.widget.TextView;
@@ -25,6 +27,7 @@ public final class SessionTest extends Activity {
     private Show themed, quick, retained, dissolve, synced;
     private long anchor, overlapBegan, lastBlendFrame, longestBlendGap, revealed;
     private int[] before, middle;
+    private int secondPhoto;
     private int fraction, intermediate, a = -1, b, directions;
     private boolean held, advanced;
     private Handler worker;
@@ -32,7 +35,12 @@ public final class SessionTest extends Activity {
     private int frames, first, phase, pausedAt;
     private long restored;
     private boolean done, changed;
-    private boolean clock, longRun, loops;
+    private boolean clock, longRun, loops, delayedReply;
+    private boolean delayedBlend, stallDecoder, delayedDraw;
+    private int drawPhase;
+    private MediaPlayer lagging;
+    private int positionChecks;
+    private long deliveryMs;
     private final int[] levels = new int[20];
     private long againAt;
     private Runnable afterSample;
@@ -45,7 +53,25 @@ public final class SessionTest extends Activity {
         setContentView(status);
         thread = new HandlerThread("WallpaperDesk test player");
         thread.start();
-        worker = new Handler(thread.getLooper());
+        worker = new Handler(thread.getLooper()) {
+            @Override public void dispatchMessage(Message message) {
+                if (delayedReply && !delayedBlend && phase == 14 && afterSample != null &&
+                        message.getCallback() != null) {
+                    // Delay one already scheduled mix before it runs. The
+                    // incoming texture notifications queue behind this call.
+                    delayedBlend = true;
+                    Log.i(TAG, "Delay active transition by 380 ms");
+                    if (stallDecoder) {
+                        if (lagging == null) { finishTest(false, "second decoder not captured"); return; }
+                        Log.i(TAG, "Hold one video during the delayed callback");
+                        lagging.pause();
+                    }
+                    SystemClock.sleep(380);
+                    if (stallDecoder) { lagging.start(); lagging = null; }
+                }
+                super.dispatchMessage(message);
+            }
+        };
         boolean scale = getIntent().getBooleanExtra("scale", false);
         worker.post(() -> {
             try {
@@ -88,6 +114,12 @@ public final class SessionTest extends Activity {
         } finally {
             Native.dispose(deck);
         }
+        check(LiveSession.loopPosition(-1, 1000) == 0 &&
+                LiveSession.loopPosition(1014, 0) == 1014 &&
+                LiveSession.loopPosition(999, 1000) == 999 &&
+                LiveSession.loopPosition(1000, 1000) == 0 &&
+                LiveSession.loopPosition(1014, 1000) == 14 &&
+                LiveSession.loopPosition(7014, 1000) == 14, "media service loop offset");
         Log.i(TAG, "Short movie position and four-second overlap OK");
     }
 
@@ -195,24 +227,80 @@ public final class SessionTest extends Activity {
         Log.i(TAG, "Settings, filenames, playlists and APK assets passed");
         sink = ImageReader.newInstance(320, 180, PixelFormat.RGBA_8888, 3);
         sink.setOnImageAvailableListener(this::frame, worker);
-        engine = new LiveSession(getApplicationContext(), worker, true);
+        engine = new LiveSession(getApplicationContext(), worker, true, this::readPosition, this::afterDraw);
         longRun = getIntent().getBooleanExtra("sync", false);
+        delayedReply = getIntent().getBooleanExtra("delayedReply", false);
+        delayedDraw = getIntent().getBooleanExtra("delayedDraw", false);
+        stallDecoder = getIntent().getBooleanExtra("stallDecoder", false);
         if (longRun) phase = 12;
-        engine.configure(phase == 12 ? synced : demo);
+        if (getIntent().getBooleanExtra("photoReturn", false)) {
+            phase = 18;
+            delayedDraw = true;
+            Show photos = new Show();
+            photos.fadeMs = 2000;
+            photos.unloadSeconds = 1;
+            for (int i = 0; i < 2; i++) {
+                Show.Step step = new Show.Step(dissolve.steps.get(i));
+                step.seconds = 6;
+                photos.steps.add(step);
+            }
+            photos.validate();
+            engine.configure(photos);
+        } else engine.configure(phase == 12 ? synced : demo);
         engine.attach(sink.getSurface(), 320, 180);
         engine.visible(true);
         worker.postDelayed(() -> finishTest(false, "timeout at phase " + phase), 90000);
     }
 
+    private int stallAt() {
+        if (!delayedReply) return 0;
+        if (phase == 13) return 1;
+        return phase == 14 || phase == 16 ? 2 : 0;
+    }
+
+    private void afterDraw() {
+        if (phase == 31 && drawPhase != phase) {
+            drawPhase = phase;
+            Log.i(TAG, "Delay cold draw after manual hold by 1000 ms");
+            SystemClock.sleep(1000);
+            return;
+        }
+        if (!delayedDraw || drawPhase == phase ||
+                (phase != 13 && phase != 14 && phase != 16 && phase != 19 && phase != 21 && phase != 22)) return;
+        drawPhase = phase;
+        int delay = phase == 22 ? 5100 : phase == 16 || phase == 21 ? 500 : 380;
+        Log.i(TAG, "Phase " + phase + " delay draw by " + delay + " ms");
+        SystemClock.sleep(delay);
+    }
+
+    private int readPosition(MediaPlayer player) {
+        int position = player.getCurrentPosition();
+        // Simulate a delayed reply from the media service after it
+        // sampled the last layer. The real decoders keep running.
+        int at = stallAt();
+        if (!done && at > 0 && ++positionChecks == at) {
+            if ((phase == 13 || phase == 14) && stallDecoder) lagging = player;
+            int delay = phase == 16 ? 500 : 380;
+            Log.i(TAG, "Phase " + phase + " delay position reply " + at + " by " + delay + " ms");
+            SystemClock.sleep(delay);
+        }
+        return position;
+    }
+
     private void frame(ImageReader reader) {
         if (done) return;
         int hash = 1;
-        int[] pixels = phase == 10 ? new int[260 * 3] : null;
+        int[] pixels = phase == 10 || (phase >= 18 && phase <= 20) ? new int[260 * 3] : null;
         try (Image image = reader.acquireLatestImage()) {
             if (image == null) return;
             Image.Plane plane = image.getPlanes()[0];
             ByteBuffer data = plane.getBuffer();
             if (clock && phase >= 12) {
+                // Diagnostic only. EGL normally timestamps a queued buffer
+                // on CLOCK_MONOTONIC. Do not rely on that time base for the
+                // pass/fail decision or subtract a delayed callback.
+                long timestamp = image.getTimestamp(), age = System.nanoTime() - timestamp;
+                deliveryMs = timestamp > 0 && age >= 0 && age < 90000000000L ? age / 1000000 : -1;
                 for (int i = 0; i < 20; ++i) {
                     int x = 16 + (i % 10) * 32, y = 45 + (i / 10) * 90;
                     levels[i] = data.get(y * plane.getRowStride() + x * plane.getPixelStride()) & 255;
@@ -227,6 +315,10 @@ public final class SessionTest extends Activity {
                 }
         }
         ++frames;
+        if (phase >= 18 && phase <= 22) {
+            photoReturn(hash, pixels);
+            return;
+        }
         if (clock && phase >= 13 && phase <= 17) {
             if (afterSample != null) {
                 if (LiveSession.now() < againAt || !checkPixels(true)) return;
@@ -270,6 +362,7 @@ public final class SessionTest extends Activity {
                 worker.postDelayed(this::hidden, 1450);
             }
         } else if (phase == 31) {
+            if (drawPhase != phase) { finishTest(false, "missing cold draw"); return; }
             int position = engine.position();
             if (Math.abs(position - pausedAt) > 700) {
                 finishTest(false, "position mismatch " + pausedAt + " -> " + position);
@@ -437,13 +530,67 @@ public final class SessionTest extends Activity {
             if (!checkTimeline()) return;
             if (phase == 13) verifyRunning(() -> skipHidden(14, loops ? 8350 : 8200, false));
             else if (phase == 14) verifyRunning(() -> skipHidden(15, loops ? 14320 : 13400, false));
-            // Reveal just before B expires. A cold start may cross the boundary.
-            else if (phase == 15) verifyRunning(() -> skipHidden(16, loops ? 20400 : 17980, false));
+            // In the delayed case cross the end of the dissolve while
+            // waiting for the second reply, including a one-second loop.
+            else if (phase == 15) verifyRunning(() -> skipHidden(16, delayedReply || delayedDraw
+                    ? (loops ? 21700 : 17700) : (loops ? 20400 : 17980), false));
             // Remain covered for more than a full cycle and return halfway
             // through a new dissolve, with no reset of the time origin.
             else if (phase == 16 && longRun && !loops) verifyRunning(() -> skipHidden(17, 41000, false));
             else verifyRunning(() -> finishTest(true, "visible timeline, step " + engine.selected()
                     + " at " + engine.position() + " ms, weight " + engine.opacity()));
+        }
+    }
+
+    // Measure the mix in the actual queued buffer, independently of the
+    // opacity reported by the deck. A and B are six seconds each, with
+    // two seconds of overlap starting at seconds four and eight.
+    private void photoReturn(int hash, int[] pixels) {
+        if (phase == 18) {
+            anchor = LiveSession.now();
+            first = hash;
+            before = pixels;
+            skipHidden(19, 4350, false);
+        } else if (phase == 19) {
+            fraction = elapsed() - 4000;
+            if (drawPhase != 19 || fraction < 380 || fraction >= 1900 || engine.selected() != 0) {
+                finishTest(false, "missed photo overlap at " + elapsed());
+                return;
+            }
+            middle = pixels;
+            phase = 20;
+        } else if (phase == 20) {
+            if (engine.selected() != 1) return;
+            long projection = 0, contrast = 0;
+            for (int i = 0; i < pixels.length; ++i) {
+                int delta = pixels[i] - before[i];
+                projection += delta * (middle[i] - before[i]);
+                contrast += delta * delta;
+            }
+            long measured = contrast == 0 ? -1 : (projection * 2000 + contrast / 2) / contrast;
+            Log.i(TAG, "Photo mix at " + fraction + " ms, RGB " + measured + " ms");
+            if (Math.abs(measured - fraction) > 140) {
+                finishTest(false, "stale photo opacity");
+                return;
+            }
+            secondPhoto = hash;
+            skipHidden(21, 9700, false);
+        } else {
+            // On the second reveal a five-second stall skips the end
+            // of B -> A and the whole following A -> B transition.
+            int time = elapsed(), start = phase == 21 ? 10000 : 22000;
+            int want = phase == 21 ? 0 : 1;
+            if (drawPhase != phase || time < start || time >= start + 2000) {
+                finishTest(false, "missed photo window " + start + " at " + time);
+                return;
+            }
+            if (engine.selected() != want || engine.opacity() >= 0 || hash != (want == 0 ? first : secondPhoto)) {
+                finishTest(false, "wrong still " + engine.selected() + " at " + time);
+                return;
+            }
+            Log.i(TAG, "Photo " + want + " matched pixels at " + time + " ms");
+            if (phase == 21) skipHidden(22, 17700, false);
+            else finishTest(true, "both photo boundaries");
         }
     }
 
@@ -488,6 +635,16 @@ public final class SessionTest extends Activity {
         if (!clock) { next.run(); return; }
         againAt = LiveSession.now() + 180;
         afterSample = next;
+        if (phase == 13 && stallDecoder) {
+            if (lagging == null) { finishTest(false, "single decoder not captured"); return; }
+            // Drop media time immediately after a correct first swap.
+            // The engine itself receives no pause or visibility event.
+            Log.i(TAG, "Hold single video after reveal for 520 ms");
+            lagging.pause();
+            SystemClock.sleep(520);
+            lagging.start();
+            lagging = null;
+        }
     }
 
     private int elapsed() { return (int)(LiveSession.now() - anchor); }
@@ -503,11 +660,27 @@ public final class SessionTest extends Activity {
     }
 
     private boolean checkPixels(boolean later) {
+        if (later && phase == 14 && delayedReply && !delayedBlend) {
+            finishTest(false, "transition callback was not delayed");
+            return false;
+        }
+        if (positionChecks < stallAt()) {
+            finishTest(false, "missing delayed position reply at phase " + phase);
+            return false;
+        }
         int now = elapsed(), top = frameTime(0), bottom = frameTime(1);
         int span = synced.fadeMs, stride = 10000 - span, cycle = 2 * stride;
         int first = now % cycle, second = (now + stride) % cycle;
         Log.i(TAG, (later ? "Later" : "Visible") + " frame at " + now + " ms: " + top + " / " + bottom +
-                " ms, white levels " + levels[9] + " / " + levels[19]);
+                " ms, white levels " + levels[9] + " / " + levels[19] + ", delivery " + deliveryMs + " ms");
+        // The scheduled delay crosses the end of one dissolve. If cold
+        // startup also crossed 24 s, another dissolve is due. Validate
+        // that pair and its actual opacity below, using the same clock.
+        if ((delayedReply || delayedDraw) && phase == 16 && now < 24000 &&
+                (engine.opacity() >= 0 || (loops ? top : bottom) >= 0)) {
+            finishTest(false, "expired layer survived a slow reveal");
+            return false;
+        }
         boolean firstDue = first < 9700 && (now < stride || first > 300);
         boolean secondDue = now > stride + 300 && second > 300 && second < 9700;
         int mix = now < stride ? 0 : first < stride ? Math.max(0, span - first) : Math.min(span, first - stride);
@@ -542,6 +715,7 @@ public final class SessionTest extends Activity {
                 finishTest(false, "before " + target + " extra frames=" + (frames - frozen) +
                         " resident=" + engine.resident() + " expected=" + resident); return;
             }
+            positionChecks = 0;
             phase = target;
             revealed = LiveSession.now();
             Log.i(TAG, "Show phase " + target + ", scheduler delay " + (revealed - anchor - point) + " ms");

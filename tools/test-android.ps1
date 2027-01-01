@@ -7,11 +7,18 @@ param(
     [int]$Port=5037,
     [switch]$ScaleTest,
     [switch]$SyncTest,
+    [switch]$DelayedReply,
+    [switch]$DelayedDraw,
+    [switch]$PhotoReturn,
+    [switch]$StalledDecoder,
     [switch]$ShortLoop,
     [string]$TestApk=(Join-Path $PSScriptRoot '../out/android/SessionTest.apk')
 )
 $ErrorActionPreference='Stop'
-if ($ShortLoop) {$SyncTest=$true}
+if ($StalledDecoder) {$DelayedReply=$true}
+if ($ShortLoop -or $DelayedReply -or $DelayedDraw) {$SyncTest=$true}
+if ($DelayedDraw -and $DelayedReply) {throw 'Select one delay per test run'}
+if ($PhotoReturn -and ($ScaleTest -or $SyncTest)) {throw 'Run the still image check separately'}
 if ($ScaleTest -and $SyncTest) {throw 'Choose either the upscale test or the playback clock test'}
 $adb=Join-Path $Sdk 'platform-tools/adb.exe'
 $package='io.github.kodkalcor.wallpaperdesk.tests'
@@ -28,7 +35,7 @@ try {
 } finally { $archive.Dispose() }
 if ($SyncTest -and !$clock) {throw 'Build the test APK with tools/build-android.ps1 -ClockTest to check actual frames'}
 if ($ScaleTest -and !$clock) {throw 'Rebuild with tools/build-android.ps1 -ScaleTest to include marked preview frames'}
-if ($clock -and !$ScaleTest) {Write-Output 'Checking on-screen frame IDs and opacity'}
+if ($clock -and !$ScaleTest -and !$PhotoReturn) {Write-Output 'Checking on-screen frame IDs and opacity'}
 if ($ScaleTest) {
     $dir=(New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot "../out/android/scale-$([Guid]::NewGuid())")).FullName
     $archive=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $TestApk).Path)
@@ -50,6 +57,10 @@ foreach ($target in $Abi) {
     $extra=@()
     if ($ScaleTest) {$extra+=@('--ez','scale','true')}
     if ($SyncTest) {$extra+=@('--ez','sync','true')}
+    if ($DelayedReply) {$extra+=@('--ez','delayedReply','true')}
+    if ($DelayedDraw) {$extra+=@('--ez','delayedDraw','true')}
+    if ($PhotoReturn) {$extra+=@('--ez','photoReturn','true')}
+    if ($StalledDecoder) {$extra+=@('--ez','stallDecoder','true')}
     if ($ShortLoop) {$extra+=@('--ez','loops','true')}
     if ($clock -and !$ScaleTest) {$extra+=@('--ez','clock','true')}
     Invoke-DeskTestDevice shell am start -W -S -n "$package/io.github.kodkalcor.wallpaperdesk.SessionTest" @extra
@@ -63,6 +74,20 @@ foreach ($target in $Abi) {
     }
     $state
     if (!(($state -join ' ') -match 'WdSessionTest: PASS')) {throw "Test failed for $target"}
+    if ($PhotoReturn -and !($state -match 'PASS both photo boundaries')) {throw "Missing still frames on $target"}
+    if ($DelayedDraw) {
+        foreach ($phase in 13,14,16) {
+            if (!($state -match "Phase $phase delay draw")) {throw "Missing slow draw $phase on $target"}
+        }
+    }
+    if ($DelayedReply) {
+        if ($StalledDecoder -and !($state -match 'Hold single video')) {throw "Missing stopped single video on $target"}
+        if ($StalledDecoder -and !($state -match 'Hold one video')) {throw "Missing stopped decoder in transition on $target"}
+        if (!($state -match 'Delay active transition')) {throw "Missing slow transition on $target"}
+        foreach ($phase in 13,14,16) {
+            if (!($state -match "Phase $phase delay position reply")) {throw "Missing slow reply $phase on $target"}
+        }
+    }
     if ($ScaleTest) {
         foreach ($row in 0,1) {
             $sample=0
