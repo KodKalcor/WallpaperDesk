@@ -191,14 +191,39 @@ static int64_t sent(WdChild *child)
     return child->shared ? InterlockedCompareExchange64(&child->shared->audio_frames,0,0) : 0;
 }
 
+static int64_t since_reveal(volatile LONG64 *event,int show)
+{
+    int64_t at=InterlockedCompareExchange64(event,0,0);
+    // A negative value belongs to a previous visit or to preroll.
+    return at ? at-(int64_t)origin-show : INT64_MIN;
+}
+
+static void sound_trace(WdChild *child,int show,int64_t previous)
+{
+    WdTimings *t=metrics(child);
+    WdChannel *ch=child->shared;
+    if (!ch || !t) return;
+    fprintf(stderr,"  audio PID %lu at %+lld ms, decoder %+lld, closed %+lld, endpoint %+lld, "
+            "PCM %+lld, frames %lld -> %lld, sound %ld/%08lx, volume %ld, gain %ld\n",
+            GetProcessId(child->process),(int64_t)wd_clock_ms()-(int64_t)origin-show,
+            since_reveal(&t->decoder_ms,show),since_reveal(&t->decoder_closed_ms,show),
+            since_reveal(&t->endpoint_ms,show),since_reveal(&t->first_audio_ms,show),
+            previous,sent(child),ch->sound,(DWORD)ch->sound_error,ch->volume,ch->gain);
+}
+
 // The fixtures contain only silence. Check actual WASAPI submissions and
 // the gains applied to them without modifying or recording system sound.
 static bool sound_after(int show,int64_t lower,int64_t upper,bool overlap)
 {
     int a=-1,b=-1;
-    uint64_t end=wd_clock_ms()+180;
+    uint64_t begin=wd_clock_ms(),end=begin+180,prior=begin,gap=0;
+    unsigned samples=0;
     do {
-        int elapsed=(int)(wd_clock_ms()-origin)-show;
+        uint64_t now=wd_clock_ms();
+        if (now-prior>gap) gap=now-prior;
+        prior=now;
+        ++samples;
+        int elapsed=(int)(now-origin)-show;
         if (a<0 && sent(&s->player)>lower) a=elapsed;
         if (overlap && b<0 && sent(&s->stage)>upper) b=elapsed;
         Sleep(3);
@@ -207,10 +232,23 @@ static bool sound_after(int show,int64_t lower,int64_t upper,bool overlap)
     if (!first || (overlap && !second)) return false;
     LONG g=first->gain,h=second ? second->gain : 0;
     printf("  First PCM after %d/%d ms, gains %ld + %ld\n",a,b,g,h);
-    if (a<0 || first->sound!=WD_SOUND_PLAYING || g<=0) return false;
-    if (!overlap) return g==WD_UNITY;
-    return b>=0 && second->sound==WD_SOUND_PLAYING && h>0 && h<WD_UNITY &&
-           labs(g+h-WD_UNITY)<WD_UNITY/16;
+    bool ok=a>=0 && first->sound==WD_SOUND_PLAYING && g>0 &&
+        (!overlap ? g==WD_UNITY : b>=0 && second->sound==WD_SOUND_PLAYING && h>0 &&
+         h<WD_UNITY && labs(g+h-WD_UNITY)<WD_UNITY/16);
+    if (!ok) {
+        uint64_t now=wd_clock_ms();
+        if (now-prior>gap) gap=now-prior;
+        fprintf(stderr,"  audio check after %lld ms, %u samples over %llu ms, max gap %llu ms\n",
+                (int64_t)begin-(int64_t)origin-show,samples,now-begin,gap);
+        // Keep the 180 ms verdict. A second trace distinguishes delayed
+        // activation from a lost cue without turning either into a pass.
+        sound_trace(&s->player,show,lower);
+        if (overlap) sound_trace(&s->stage,show,upper);
+        Sleep(500);
+        sound_trace(&s->player,show,lower);
+        if (overlap) sound_trace(&s->stage,show,upper);
+    }
+    return ok;
 }
 
 static bool cover(int hide,int show,int row,int start,bool overlap,bool resident)
